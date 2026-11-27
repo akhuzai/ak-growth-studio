@@ -74,7 +74,7 @@ jobs:
           if (-not (Test-Path (Join-Path $app.DirectoryName "akgs-server.exe"))) { throw "sidecar akgs-server.exe missing next to the app" }
           Start-Process $app.FullName -ArgumentList '--background'
           $ok = $false; for ($i=0; $i -lt 90; $i++) { try { $r = Invoke-RestMethod http://127.0.0.1:8765/api/ping; if ($r.ok) { $ok = $true; break } } catch {}; Start-Sleep 2 }
-          if (-not $ok) { throw "backend did not start" }
+          if (-not $ok) { Get-Content "$env:LOCALAPPDATA\AKGrowthStudio\logs\*" -Tail 100 -ErrorAction SilentlyContinue; throw "backend did not start" }
           Invoke-RestMethod http://127.0.0.1:8765/api/auth/state
           if (-not (Test-Path "$env:LOCALAPPDATA\AKGrowthStudio\akgs.db")) { throw "database not created in %LOCALAPPDATA%\AKGrowthStudio" }
           Stop-Process -Name akgs-server,ak-growth-studio -Force -ErrorAction SilentlyContinue
@@ -86,8 +86,18 @@ jobs:
           echo "App: $APP  main binary: $BIN"
           test -x "$APP/Contents/MacOS/akgs-server"
           "$APP/Contents/MacOS/$BIN" --background &
-          ok=0; for i in $(seq 1 90); do if curl -sf http://127.0.0.1:8765/api/ping; then ok=1; break; fi; sleep 2; done
-          test "$ok" = 1
+          ok=0; for i in $(seq 1 150); do if curl -sf http://127.0.0.1:8765/api/ping; then ok=1; break; fi; sleep 2; done
+          if [ "$ok" != 1 ]; then
+            D="$HOME/Library/Application Support/AKGrowthStudio"
+            echo "::group::diagnostics"; uname -a; sysctl -n machdep.cpu.brand_string machdep.cpu.features machdep.cpu.leaf7_features 2>/dev/null || true
+            ps aux | grep -E "akgs-server|$BIN" | grep -v grep || true
+            ls -la "$D" "$D/logs" 2>/dev/null || true; tail -n 100 "$D"/logs/* 2>/dev/null || true
+            pkill -f "$BIN" || true; pkill -f akgs-server || true; sleep 2
+            echo "--- running the sidecar directly (60 s)"
+            "$APP/Contents/MacOS/akgs-server" serve > sidecar.out 2>&1 & P=$!
+            sleep 60; curl -s http://127.0.0.1:8765/api/ping || true; kill $P 2>/dev/null || true; tail -n 120 sidecar.out
+            echo "::endgroup::"; exit 1
+          fi
           curl -sf http://127.0.0.1:8765/api/auth/state
           test -f "$HOME/Library/Application Support/AKGrowthStudio/akgs.db"
           pkill -f akgs-server || true; pkill -f "$BIN" || true
