@@ -18,13 +18,6 @@ jobs:
           - { os: macos-15-intel, target: x86_64-apple-darwin, bundles: "app,dmg", ext: "", asset: AK-Growth-Studio-macOS-Intel.dmg }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
-    env:
-      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -46,17 +39,26 @@ jobs:
       - name: Smoke test sidecar
         shell: bash
         run: '"desktop/sidecar/dist/akgs-server${{ matrix.ext }}" --version'
-      - name: Import Apple certificate (optional)
-        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
-        run: |
-          echo "$APPLE_CERTIFICATE" | base64 --decode > cert.p12
-          security create-keychain -p tmp build.keychain && security default-keychain -s build.keychain
-          security unlock-keychain -p tmp build.keychain
-          security import cert.p12 -k build.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k tmp build.keychain
       - name: Build desktop app
         working-directory: desktop
-        run: npm ci && npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+        shell: bash
+        # Secrets that don't exist arrive as empty strings, and Tauri treats an empty APPLE_CERTIFICATE as a
+        # certificate to import (and fails). Export only the ones that are set. Tauri imports the certificate,
+        # signs the app and the sidecar, and notarizes when APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID are present.
+        # Without a certificate the Mac app is ad-hoc signed ("-"), which Apple Silicon needs to launch it.
+        env:
+          S_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          S_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          S_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          S_APPLE_ID: ${{ secrets.APPLE_ID }}
+          S_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          S_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for v in APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            s="S_$v"; unset "$v"; if [ -n "${!s}" ]; then export "$v=${!s}"; fi
+          done
+          if [ "$RUNNER_OS" = "macOS" ] && [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then export APPLE_SIGNING_IDENTITY="-"; fi
+          npm ci && npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
       - name: Install + smoke test the packaged app (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
