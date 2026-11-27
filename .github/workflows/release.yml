@@ -32,13 +32,40 @@ jobs:
       - name: Build backend sidecar (PyInstaller)
         shell: bash
         run: |
+          if [ "$RUNNER_OS" = "macOS" ] && [ "$(uname -m)" = "x86_64" ]; then
+            # cryptography has no Intel-Mac wheel, so pip builds it from source. Linked dynamically against
+            # Homebrew's libssl.3.dylib, it clashes in the PyInstaller bundle with Python's own (older)
+            # libssl.3.dylib ("Symbol not found: _SSL_get0_group_name"). Link OpenSSL statically instead.
+            export OPENSSL_DIR="$(brew --prefix openssl@3)" OPENSSL_STATIC=1
+            ls "$OPENSSL_DIR"/lib/libssl.a "$OPENSSL_DIR"/lib/libcrypto.a
+          fi
           pip install -r backend/requirements.txt pyinstaller
+          python - <<'PY'
+          import subprocess, sys
+          import cryptography.hazmat.bindings._rust as r
+          from cryptography.fernet import Fernet
+          Fernet(Fernet.generate_key()).encrypt(b"ok")
+          if sys.platform == "darwin":
+              deps = subprocess.run(["otool", "-L", r.__file__], capture_output=True, text=True).stdout
+              print(deps)
+              if "libssl" in deps or "libcrypto" in deps:
+                  sys.exit("cryptography is linked to a shared OpenSSL; the PyInstaller bundle would break")
+          PY
           pyinstaller desktop/sidecar/akgs-server.spec --distpath desktop/sidecar/dist --noconfirm
           mkdir -p desktop/src-tauri/binaries
           cp "desktop/sidecar/dist/akgs-server${{ matrix.ext }}" "desktop/src-tauri/binaries/akgs-server-${{ matrix.target }}${{ matrix.ext }}"
-      - name: Smoke test sidecar
+      - name: Smoke test sidecar (starts the server from a temporary data folder)
         shell: bash
-        run: '"desktop/sidecar/dist/akgs-server${{ matrix.ext }}" --version'
+        run: |
+          S="desktop/sidecar/dist/akgs-server${{ matrix.ext }}"
+          "$S" --version
+          export AKGS_DATA_DIR="$RUNNER_TEMP/akgs-smoke" AKGS_PORT=8799
+          "$S" serve > "$RUNNER_TEMP/sidecar.out" 2>&1 & P=$!
+          ok=0; for i in $(seq 1 90); do if curl -sf http://127.0.0.1:8799/api/ping; then ok=1; break; fi; sleep 2; done
+          kill $P 2>/dev/null || true
+          if [ "$RUNNER_OS" = "Windows" ]; then taskkill //F //IM "akgs-server.exe" 2>/dev/null || true; fi
+          if [ "$ok" != 1 ]; then tail -n 80 "$RUNNER_TEMP/sidecar.out"; tail -n 80 "$AKGS_DATA_DIR"/logs/* 2>/dev/null; exit 1; fi
+          test -f "$AKGS_DATA_DIR/akgs.db"
       - name: Build desktop app
         working-directory: desktop
         shell: bash
