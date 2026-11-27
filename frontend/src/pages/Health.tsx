@@ -1,0 +1,25 @@
+import { bh, post, useApi } from "../api";
+import { Badge, Button, Card, Loading, Page, statusTone, Table } from "../components/ui";
+import { useI18n } from "../i18n";
+
+export default function Health() {
+  const { t } = useI18n();
+  const { data, loading, reload } = useApi<any>("/api/health", [], 30000);
+  if (loading) return <Loading />;
+  return (
+    <Page title={t("Account Health")} subtitle={data?.shadowban_note} actions={<Button onClick={async () => { await post("/api/jobs/run", { kind: "health_check" }); setTimeout(reload, 2000); }}>Check now</Button>}>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title="Verified problems">{data?.verified_problems?.length ? data.verified_problems.map((p: string) => <div key={p} className="text-sm text-bad">• {p}</div>) : <div className="text-sm text-ok">None detected{data?.checked && ` (checked ${bh(data.checked)})`}.</div>}</Card>
+        <Card title="Inferred concerns (not verified)">{data?.inferred_concerns?.length ? data.inferred_concerns.map((p: string) => <div key={p} className="text-sm text-warn">• {p}</div>) : <div className="text-sm text-muted">None.</div>}</Card>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card title="Authorization">{data?.token ? <div className="space-y-1 text-sm"><div>Status <Badge tone={statusTone(data.token.status)}>{data.token.status}</Badge></div><div>Login: {data.token.login_type}</div><div>Token expiry: {data.token.expires_at ? bh(data.token.expires_at) : "non-expiring Page token"}</div></div> : <div className="text-sm text-muted">Not connected.</div>}</Card>
+        <Card title="Meta API usage"><div className="text-sm">Peak usage: <b className="num">{Math.round(data?.api_usage?.max_pct || 0)}%</b> {data?.api_usage?.throttled && <Badge tone="warn">throttled</Badge>}</div><div className="text-xs text-muted">{data?.api_usage?.calls} calls since start. Polling slows automatically as usage rises.</div></Card>
+        <Card title="Circuit breakers">{Object.entries(data?.breakers || {}).map(([k, v]: any) => <div key={k} className="text-sm">{k}: {v && new Date(v + "Z") > new Date() ? <Badge tone="warn">paused until {bh(v + "Z")}</Badge> : <Badge tone="ok">closed</Badge>}</div>)}</Card>
+      </div>
+      <Card title="Live capability matrix" right={<Button small onClick={async () => { await post("/api/capabilities/refresh"); reload(); }}>Re-check</Button>} pad={false}>
+        <Table rows={data?.capabilities || []} cols={[{ key: "label", label: "Capability" }, { key: "status", label: "Status", render: (c) => <Badge tone={statusTone(c.status)}>{c.status.replace(/_/g, " ")}</Badge> }, { key: "detail", label: "Detail", render: (c) => <span className="text-xs text-muted">{c.detail}</span> }, { key: "t", label: "Checked", render: (c) => bh(c.checked_at) }]} />
+      </Card>
+    </Page>
+  );
+}

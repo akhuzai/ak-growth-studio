@@ -1,0 +1,576 @@
+"""Job handlers - the concrete tools each agent runs. Importing this module registers them."""
+from __future__ import annotations
+
+from datetime import timedelta
+
+from .. import activity, backup, policy, settings
+from ..ai.router import BudgetExceeded, budget_status
+from ..comments import engine as cengine
+from ..ig import account as igacct
+from ..ig import sync, webhooks
+from ..ig.graph import GraphError, usage_state
+from ..intel import content, external, growth, plan
+from ..media import service as media
+from ..models import (Comment, CommentAction, Job, LocalAsset, Media, PublishItem, SecurityEvent, WatchedFolder, utcnow)
+from .core import Blocked, JobContext, Retry, enqueue, handler
+
+
+def _need_account(ctx: JobContext):
+    acct = igacct.active_account(ctx.db)
+    if not acct:
+        raise Blocked("Instagram not connected", until_s=1800)
+    if acct.status == "demo":
+        raise Blocked("demo account - no live Instagram API calls", until_s=24 * 3600)
+    if acct.status == "needs_reconnect":
+        raise Blocked("Instagram authorization expired - reconnect required", until_s=3600)
+    return acct
+
+
+def _graph_guard(ctx: JobContext, e: GraphError):
+    if e.kind == "token":
+        raise Blocked(f"token: {e}", until_s=3600)
+    if e.kind in ("throttled", "network", "transient"):
+        raise Retry(f"{e.kind}: {e}", delay_s=300 if e.kind == "throttled" else 60)
+    raise e
+
+
+# --------------------------------------------------------------------------- account auditor
+@handler("ig_historical_sync")
+def h_historical(ctx: JobContext):
+    ctx.require("sync_media")
+    _need_account(ctx)
+    try:
+        r = sync.historical_sync(ctx.db)
+    except GraphError as e:
+        _graph_guard(ctx, e)
+    if r.get("added") or r.get("done"):
+        ctx.log("Historical account audit progress", result=f"{r.get('added', 0)} posts indexed, complete={r.get('done')}",
+                source="instagram_graph_api")
+    return r
+
+
+@handler("ig_incremental_sync")
+def h_incremental(ctx: JobContext):
+    ctx.require("sync_media")
+    _need_account(ctx)
+    try:
+        r = sync.incremental_sync(ctx.db)
+    except GraphError as e:
+        _graph_guard(ctx, e)
+    ctx.log("Instagram synchronization completed", result=f"{r.get('new_live_media', 0)} new post(s)", source="instagram_graph_api")
+    return r
+
+
+@handler("ig_stories_sync")
+def h_stories(ctx: JobContext):
+    ctx.require("sync_media")
+    _need_account(ctx)
+    try:
+        return sync.stories_sync(ctx.db)
+    except GraphError as e:
+        _graph_guard(ctx, e)
+
+
+@handler("ig_account_snapshot")
+def h_snapshot(ctx: JobContext):
+    ctx.require("read_analytics")
+    _need_account(ctx)
+    try:
+        r = sync.account_snapshot(ctx.db)
+    except GraphError as e:
+        _graph_guard(ctx, e)
+    ctx.log("Account metrics snapshot recorded", result=f"followers={r.get('followers')}", source="instagram_graph_api")
+    return r
+
+
+# --------------------------------------------------------------------------- metrics / viral
+@handler("ig_media_metrics")
+def h_media_metrics(ctx: JobContext):
+    ctx.require("read_analytics")
+    acct = _need_account(ctx)
+    m = ctx.db.get(Media, ctx.payload["media_id"])
+    if not m:
+        return {"missing": True}
+    try:
+        r = sync.capture_media_metrics(ctx.db, m, igacct.client_for(ctx.db, acct))
+    except GraphError as e:
+        _graph_guard(ctx, e)
+    return r
+
+
+@handler("metrics_sweep")
+def h_metrics_sweep(ctx: JobContext):
+    ctx.require("read_analytics")
+    _need_account(ctx)
+    try:
+        r = sync.metrics_sweep(ctx.db)
+    except GraphError as e:
+        _graph_guard(ctx, e)
+    if r.get("media_measured"):
+        ctx.log("Performance checkpoints captured", result=f"{r['media_measured']} post(s)", source="instagram_graph_api")
+    return r
+
+
+@handler("viral_radar")
+def h_viral(ctx: JobContext):
+    ctx.require("read_analytics")
+    return growth.viral_radar(ctx.db)
+
+
+# --------------------------------------------------------------------------- comments
+@handler("comment_sync")
+def h_comment_sync(ctx: JobContext):
+    _need_account(ctx)
+    mode = settings.get(ctx.db, "ig.webhook_mode")
+    out = {}
+    if mode == "relay":
+        try:
+            out["relay"] = webhooks.pull_relay(ctx.db)
+        except Exception as e:  # noqa: BLE001
+            out["relay_error"] = str(e)
+    try:
+        out["poll"] = sync.comments_sweep(ctx.db, ctx.payload.get("media_id"),
+                                          limit=6 if mode == "relay" else 15)
+    except GraphError as e:
+        _graph_guard(ctx, e)
+    return out
+
+
+@handler("comment_reconcile")
+def h_comment_reconcile(ctx: JobContext):
+    """After downtime: sweep all recent media for missed comments (webhook or poll gaps)."""
+    acct = _need_account(ctx)
+    recent = ctx.db.query(Media).filter(Media.account_id == acct.id, Media.is_story.is_(False),
+                                        Media.timestamp >= utcnow() - timedelta(days=14)).all()
+    for m in recent:
+        m.next_comments_at = utcnow()
+    try:
+        r = sync.comments_sweep(ctx.db, limit=40)
+    except GraphError as e:
+        _graph_guard(ctx, e)
+    if r.get("new_live"):
+        ctx.log("Missed comments reconciled", result=f"{r['new_live']} new comment(s) found", source="instagram_graph_api")
+    return r
+
+
+@handler("comment_process")
+def h_comment_process(ctx: JobContext):
+    c = ctx.db.get(Comment, ctx.payload["comment_id"])
+    if not c:
+        return {"missing": True}
+    r = cengine.process(ctx.db, c, ctx.agent.key)
+    ctx.add_cost(r.get("cost", 0.0) if isinstance(r, dict) else 0.0)
+    enqueue(ctx.db, "comment_action_execute", {}, priority=9, dedupe_key="sched:action_executor")
+    return {"decision": (r.get("decision") or {}).get("decision") if isinstance(r, dict) else None}
+
+
+@handler("comment_action_execute")
+def h_action_execute(ctx: JobContext):
+    if not ctx.db.query(CommentAction.id).filter(CommentAction.status == "queued").first():
+        return {"idle": True}
+    return cengine.execute_due(ctx.db, set(ctx.agent.actions))
+
+
+@handler("voice_learn")
+def h_voice_learn(ctx: JobContext):
+    """Back-fill style examples from historical owner replies (human provenance only)."""
+    n = 0
+    for c in ctx.db.query(Comment).filter(Comment.from_owner.is_(True), Comment.parent_ig_id.isnot(None)).limit(5000):
+        cengine.on_owner_reply(ctx.db, c)
+        n += 1
+    return {"examined": n}
+
+
+# --------------------------------------------------------------------------- media
+@handler("folder_scan")
+def h_folder_scan(ctx: JobContext):
+    ctx.require("analyze_local")
+    q = ctx.db.query(WatchedFolder).filter(WatchedFolder.enabled.is_(True))
+    if ctx.payload.get("folder_id"):
+        q = q.filter(WatchedFolder.id == ctx.payload["folder_id"])
+    out = {}
+    for f in q.all():
+        out[f.id] = media.scan_folder(ctx.db, f)
+    return {"folders": out}
+
+
+def _idle_ok(ctx: JobContext) -> bool:
+    hours = settings.get(ctx.db, "media.idle_hours") or [1, 7]
+    now_h = (utcnow() + timedelta(hours=3)).hour
+    return hours[0] <= now_h < hours[1]
+
+
+@handler("analyze_asset")
+def h_analyze_asset(ctx: JobContext):
+    ctx.require("analyze_local")
+    a = ctx.db.get(LocalAsset, ctx.payload["asset_id"])
+    if not a:
+        return {"missing": True}
+    # urgent comment work first: defer heavy analysis while comment jobs are waiting
+    if ctx.db.query(Job.id).filter(Job.status == "queued", Job.priority >= 8, Job.run_after <= utcnow()).count() > 5:
+        raise Blocked("comment queue busy - deferring heavy analysis", until_s=120)
+    try:
+        r, cost = media.analyze_asset(ctx.db, a)
+    except BudgetExceeded as e:
+        raise Blocked(str(e), until_s=3600)
+    except Exception as e:  # noqa: BLE001
+        a.status, a.status_note = "failed", str(e)[:500]
+        raise
+    ctx.add_cost(cost)
+    if not r.get("cached"):
+        ctx.log("Video analysis completed", result=a.filename, source="local_file",
+                evidence={"asset_id": a.id, "recommendations": (a.analysis or {}).get("recommendations", [])[:3]})
+        if settings.get(ctx.db, "media.generate_edit_previews"):
+            enqueue(ctx.db, "edit_previews", {"asset_id": a.id}, priority=1, dedupe_key=f"edits:{a.id}")
+        enqueue(ctx.db, "captions_generate", {"asset_id": a.id}, priority=2, dedupe_key=f"cap:{a.id}")
+        enqueue(ctx.db, "publish_next", {}, priority=3, dedupe_key="sched:publish_next",
+                run_after=utcnow() + timedelta(minutes=2))
+    return r
+
+
+@handler("analyze_photo")
+def h_analyze_photo(ctx: JobContext):
+    ctx.require("analyze_local")
+    a = ctx.db.get(LocalAsset, ctx.payload["asset_id"])
+    if not a:
+        return {"missing": True}
+    r, cost = media.analyze_photo_asset(ctx.db, a)
+    ctx.add_cost(cost)
+    return r
+
+
+@handler("analyze_published_media")
+def h_analyze_published(ctx: JobContext):
+    ctx.require("analyze_published")
+    acct = _need_account(ctx)
+    m = ctx.db.get(Media, ctx.payload["media_id"])
+    if not m or m.analysis_status == "done":
+        return {"skipped": True}
+    if m.origin == "historical" and not _idle_ok(ctx) and \
+            ctx.db.query(Job.id).filter(Job.status == "queued", Job.kind == "analyze_published_media").count() > 20:
+        # big historical backlog runs mostly in idle hours; recent posts still progress
+        if m.timestamp and utcnow() - m.timestamp > timedelta(days=90):
+            raise Blocked("historical backlog - waiting for idle hours", until_s=1800)
+    client = igacct.client_for(ctx.db, acct)
+    r, cost = media.analyze_published(ctx.db, m, client=client)
+    ctx.add_cost(cost)
+    ctx.log("Published media analysed" + (" (partial)" if r["level"] != "full" else ""), result=f"level={r['level']}",
+            source="instagram_graph_api", evidence={"media_id": m.id, "note": r.get("note")})
+    if m.origin == "new":
+        enqueue(ctx.db, "content_dna", {}, priority=3, dedupe_key="sched:content_dna", run_after=utcnow() + timedelta(minutes=5))
+    return r
+
+
+@handler("edit_previews")
+def h_edit_previews(ctx: JobContext):
+    ctx.require("prepare_edits")
+    from ..media import creative
+    from ..models import EditPreview
+    from pathlib import Path
+    a = ctx.db.get(LocalAsset, ctx.payload["asset_id"])
+    if not a or not a.analysis:
+        return {"skipped": True}
+    plans = creative.plan_variants(a.analysis, a.probe or {})
+    made = 0
+    out_dir = media._paths(a.id)["previews"]
+    for p in plans:
+        if ctx.db.query(EditPreview.id).filter_by(asset_id=a.id, variant=p["variant"], status="done").first():
+            continue
+        ep = EditPreview(asset_id=a.id, variant=p["variant"], segments=p["segments"], rationale=p["rationale"], status="running")
+        ctx.db.add(ep)
+        ctx.db.flush()
+        try:
+            res = creative.render_variant(Path(a.path), p, out_dir, a.probe or {})
+            ep.output_path, ep.otio_path, ep.ffmpeg_cmd, ep.status = res["output"], res["otio"], res["ffmpeg_cmd"], "done"
+            made += 1
+        except Exception as e:  # noqa: BLE001
+            ep.status, ep.error = "failed", str(e)[:500]
+        ctx.check_cancel()
+    if made:
+        ctx.log("Editing previews generated", result=f"{made} non-destructive preview(s) for {a.filename}", source="ffmpeg")
+    return {"previews": made}
+
+
+@handler("recognize_vehicle")
+def h_recognize(ctx: JobContext):
+    ctx.require("analyze_local")
+    from PIL import Image
+    from ..media import recognition
+    a = ctx.db.get(LocalAsset, ctx.payload["asset_id"])
+    frames = [Image.open(c["path"]) for c in (a.covers or [])[:3]] if a else []
+    rec, cost = recognition.recognize(ctx.db, frames, asset_id=a.id)
+    a.recognition = rec
+    a.tags = media.derive_tags(a.analysis or {}, rec, a.probe or {}, a.filename)
+    ctx.add_cost(cost)
+    return {"status": rec.get("status")}
+
+
+@handler("captions_generate")
+def h_captions(ctx: JobContext):
+    ctx.require("prepare_captions")
+    a = ctx.db.get(LocalAsset, ctx.payload["asset_id"]) if ctx.payload.get("asset_id") else None
+    m = ctx.db.get(Media, ctx.payload["media_id"]) if ctx.payload.get("media_id") else None
+    try:
+        caps, cost = content.generate_captions(ctx.db, a, m)
+    except BudgetExceeded as e:
+        raise Blocked(str(e))
+    ctx.add_cost(cost)
+    return {"captions": len(caps)}
+
+
+# --------------------------------------------------------------------------- intelligence
+@handler("publish_next")
+def h_publish_next(ctx: JobContext):
+    ctx.require("recommend")
+    return content.publish_next(ctx.db)
+
+
+@handler("posting_times")
+def h_posting_times(ctx: JobContext):
+    ctx.require("recommend")
+    r = growth.posting_times(ctx.db)
+    return {"posts_used": r["posts_used"]}
+
+
+@handler("content_dna")
+def h_dna(ctx: JobContext):
+    ctx.require("recommend")
+    r = growth.content_dna(ctx.db)
+    ctx.log("Content DNA updated", result=f"{len(r['findings'])} finding(s) from {r['posts_with_metrics']} measured posts")
+    return {"findings": len(r["findings"])}
+
+
+@handler("fatigue_check")
+def h_fatigue(ctx: JobContext):
+    ctx.require("recommend")
+    return growth.fatigue_check(ctx.db)
+
+
+@handler("conversion_analysis")
+def h_conversion(ctx: JobContext):
+    ctx.require("recommend")
+    r = growth.conversion_analysis(ctx.db)
+    return {"posts": len(r.get("posts", []))}
+
+
+@handler("audience_requests")
+def h_requests(ctx: JobContext):
+    ctx.require("recommend")
+    r = content.audience_requests(ctx.db)
+    return {"clusters": len(r["clusters"])}
+
+
+@handler("strategy_review")
+def h_strategy(ctx: JobContext):
+    ctx.require("update_draft_strategy")
+    r = plan.strategy_review(ctx.db, ctx.agent.key)
+    enqueue(ctx.db, "plan_generate", {"days": 7}, priority=3, dedupe_key="plan7")
+    return r
+
+
+@handler("plan_generate")
+def h_plan(ctx: JobContext):
+    ctx.require("update_draft_strategy")
+    return plan.generate_plan(ctx.db, int(ctx.payload.get("days", 7)))
+
+
+@handler("experiments_review")
+def h_experiments(ctx: JobContext):
+    ctx.require("recommend")
+    return plan.experiments_review(ctx.db)
+
+
+@handler("ideas_generate")
+def h_ideas(ctx: JobContext):
+    ctx.require("recommend")
+    return plan.ideas_generate(ctx.db)
+
+
+@handler("series_engine")
+def h_series(ctx: JobContext):
+    ctx.require("recommend")
+    return plan.ideas_generate(ctx.db)
+
+
+@handler("daily_brief")
+def h_daily(ctx: JobContext):
+    ctx.require("recommend")
+    return plan.daily_brief(ctx.db)
+
+
+@handler("coordinate")
+def h_coordinate(ctx: JobContext):
+    """Chief of Staff: dedupe stuck work and surface what needs attention."""
+    stuck = ctx.db.query(Job).filter(Job.status == "queued", Job.attempts >= 3).count()
+    return {"stuck": stuck}
+
+
+@handler("trends_refresh")
+def h_trends(ctx: JobContext):
+    ctx.require("monitor_trends")
+    r = external.trends_refresh(ctx.db)
+    r2 = external.events_refresh(ctx.db)
+    if igacct.cap_ok(ctx.db, "audio_api") or igacct.active_account(ctx.db):
+        try:
+            enqueue(ctx.db, "audio_trends", {}, priority=2, dedupe_key="audio_trends")
+        except Exception:  # noqa: BLE001
+            pass
+    return {"trends": r, "events": r2}
+
+
+@handler("audio_trends")
+def h_audio(ctx: JobContext):
+    ctx.require("monitor_trends")
+    if not igacct.active_account(ctx.db):
+        return {"skipped": True}
+    try:
+        return external.audio_trends(ctx.db)
+    except GraphError as e:
+        _graph_guard(ctx, e)
+
+
+@handler("competitors_refresh")
+def h_competitors(ctx: JobContext):
+    ctx.require("monitor_trends")
+    if not igacct.active_account(ctx.db):
+        return {"skipped": True}
+    return external.competitors_refresh(ctx.db)
+
+
+@handler("sponsor_scan")
+def h_sponsor(ctx: JobContext):
+    ctx.require("generate_reports")
+    return external.sponsor_scan(ctx.db)
+
+
+@handler("report_generate")
+def h_report(ctx: JobContext):
+    ctx.require("generate_reports")
+    if ctx.payload.get("sponsor_id"):
+        p = external.sponsor_report(ctx.db, ctx.payload["sponsor_id"], ctx.payload.get("format", "pdf"))
+    else:
+        p = external.monthly_report(ctx.db)
+    return {"path": str(p)}
+
+
+# --------------------------------------------------------------------------- publishing
+@handler("publish_execute")
+def h_publish(ctx: JobContext):
+    from ..ig import publish
+    mode = settings.get(ctx.db, "publishing.mode")
+    if mode == "prepare_only":
+        return {"prepare_only": True}
+    out = []
+    for item in publish.due_items(ctx.db):
+        try:
+            out.append(publish.publish_item(ctx.db, item, agent_actions=set(ctx.agent.actions)))
+        except policy.PolicyViolation as e:
+            item.error = str(e)
+            out.append({"blocked": str(e)})
+        except GraphError as e:
+            item.status, item.error = "failed", f"{e.kind}: {e}"
+            ctx.log("Publishing failed", "failed", error=str(e), source="instagram_graph_api")
+            activity.notify(ctx.db, "publish_failed", "Publishing failed", str(e)[:200], level="warning")
+    return {"items": out}
+
+
+# --------------------------------------------------------------------------- health / cost / policy / system
+@handler("health_check")
+def h_health(ctx: JobContext):
+    db = ctx.db
+    caps = igacct.refresh_capabilities(db)
+    acct = igacct.active_account(db)
+    problems = []
+    if acct and igacct.token_expiring_soon(acct):
+        problems.append("Instagram token expires within 7 days")
+        enqueue(db, "token_refresh", {}, priority=6, dedupe_key="token_refresh")
+    since = utcnow() - timedelta(hours=6)
+    failed = db.query(CommentAction).filter(CommentAction.status == "failed", CommentAction.executed_at >= since).count()
+    if failed >= 10:
+        problems.append(f"{failed} failed comment actions in 6h")
+    pf = db.query(PublishItem).filter(PublishItem.status == "failed", PublishItem.created_at >= since).count()
+    if pf:
+        problems.append(f"{pf} failed publishing attempt(s)")
+    neg = db.query(Comment).filter(Comment.received_at >= utcnow() - timedelta(days=2), Comment.sentiment == "negative").count()
+    tot = db.query(Comment).filter(Comment.received_at >= utcnow() - timedelta(days=2), Comment.origin == "live").count()
+    inferred = []
+    if tot >= 20 and neg / tot > 0.3:
+        inferred.append(f"negative comment share {neg}/{tot} in 48h (inferred concern)")
+    if usage_state().pressure() > 0.8:
+        problems.append("Meta API usage above 80% - polling slowed automatically")
+    settings.set_(db, "health.last", {"verified_problems": problems, "inferred_concerns": inferred, "checked": utcnow().isoformat(),
+                                      "capabilities": {c["key"]: c["status"] for c in caps}})
+    for p in problems:
+        activity.notify(db, "health", p, level="warning", dedupe_key=f"health:{p[:60]}", dedupe_hours=12)
+    return {"problems": problems, "inferred": inferred}
+
+
+@handler("capability_probe")
+def h_probe(ctx: JobContext):
+    return {"caps": len(igacct.refresh_capabilities(ctx.db))}
+
+
+@handler("token_refresh")
+def h_token(ctx: JobContext):
+    from ..ig.oauth import refresh_instagram_token
+    from ..security.core import secret_store
+    acct = igacct.active_account(ctx.db)
+    if not acct or acct.login_type != "instagram":
+        return {"skipped": "page tokens from Facebook Login do not expire; nothing to refresh"}
+    if acct.token_expires_at and acct.token_expires_at - utcnow() > timedelta(days=20):
+        return {"skipped": "not due"}
+    tok = secret_store.get(ctx.db, acct.token_secret_name)
+    new, exp = refresh_instagram_token(tok, transport=igacct.TRANSPORT)
+    secret_store.put(ctx.db, acct.token_secret_name, new)
+    acct.token_expires_at = exp
+    ctx.log("Instagram token refreshed", result=f"valid until {exp:%Y-%m-%d}")
+    return {"refreshed": True}
+
+
+@handler("cost_review")
+def h_cost(ctx: JobContext):
+    b = budget_status(ctx.db)
+    if b["daily_exhausted"] or b["monthly_exhausted"]:
+        activity.notify(ctx.db, "budget", "AI budget reached - expensive jobs paused",
+                        "Deterministic/local work continues. Raise the limit in AI Costs if you want.", level="action",
+                        dedupe_key="budget_reached", dedupe_hours=12)
+    return b
+
+
+@handler("policy_audit")
+def h_policy(ctx: JobContext):
+    from ..ig.oauth import FB_SCOPES, IG_SCOPES
+    policy.assert_scopes_allowed(FB_SCOPES + IG_SCOPES)
+    acct = igacct.active_account(ctx.db)
+    findings = []
+    if acct:
+        bad = policy.FORBIDDEN_SCOPES.intersection(acct.granted_scopes or [])
+        if bad:
+            findings.append(f"token carries messaging scopes {sorted(bad)} - they are never used; remove them in Meta settings")
+    sec = ctx.db.query(SecurityEvent).filter(SecurityEvent.ts >= utcnow() - timedelta(days=1), SecurityEvent.kind == "login_failed").count()
+    if sec >= 10:
+        findings.append(f"{sec} failed logins in 24h")
+    ctx.log("Policy audit", "ok" if not findings else "warn", result="; ".join(findings) or "DM exclusion and autonomy matrix intact")
+    return {"findings": findings}
+
+
+@handler("backup")
+def h_backup(ctx: JobContext):
+    ctx.require("backup")
+    p = backup.create_backup("auto")
+    n = backup.prune(int(settings.get(ctx.db, "backup.keep")))
+    ctx.log("Database backup created and verified", result=f"{p.name} (pruned {n})")
+    return {"backup": p.name}
+
+
+@handler("retention")
+def h_retention(ctx: JobContext):
+    ctx.require("backup")
+    return backup.retention(ctx.db)
+
+
+@handler("recover")
+def h_recover(ctx: JobContext):
+    ctx.require("recover_jobs")
+    from .core import recover
+    return {"recovered": recover(ctx.db)}

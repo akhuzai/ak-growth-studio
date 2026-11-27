@@ -1,0 +1,274 @@
+"""Authentication, devices, first-run setup, Instagram OAuth."""
+from __future__ import annotations
+
+import secrets as pysecrets
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from .. import activity, policy, settings
+from ..config import get_config
+from ..ig import account as igacct
+from ..ig import oauth
+from ..jobs.core import enqueue
+from ..models import AuthSession, Device, IGAccount, Owner, utcnow
+from ..security.core import (SESSION_COOKIE, SESSION_TTL, audit, create_session, hash_password, rate_limiter,
+                             revoke_device, revoke_session, secret_store, verify_password)
+from .deps import Auth, client_ip, get_db, iso, row
+
+router = APIRouter(prefix="/api")
+
+
+class SetupIn(BaseModel):
+    password: str = Field(min_length=10, max_length=200)
+    device_name: str = Field(default="Host computer", max_length=120)
+
+
+class LoginIn(BaseModel):
+    password: str = Field(max_length=200)
+    device_name: str = Field(default="Browser", max_length=120)
+
+
+def _set_cookie(resp: Response, request: Request, token: str) -> None:
+    resp.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", secure=request.url.scheme == "https",
+                    max_age=int(SESSION_TTL.total_seconds()), path="/")
+
+
+@router.get("/auth/state")
+def auth_state(request: Request, db: Session = Depends(get_db)):
+    from ..security.core import resolve_session
+    s = resolve_session(db, request.cookies.get(SESSION_COOKIE), client_ip(request))
+    return {"has_owner": db.query(Owner).count() > 0, "logged_in": bool(s), "csrf": s.csrf_token if s else None,
+            "setup_completed": bool(settings.get(db, "setup.completed")), "mode": get_config().boot.data_mode}
+
+
+@router.post("/auth/setup")
+def first_run(body: SetupIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    if db.query(Owner).count():
+        raise HTTPException(409, "Owner password already set")
+    db.add(Owner(password_hash=hash_password(body.password)))
+    token, csrf, _dev = create_session(db, body.device_name, request.headers.get("user-agent"), client_ip(request))
+    audit(db, "owner_created", client_ip(request))
+    _set_cookie(response, request, token)
+    return {"ok": True, "csrf": csrf}
+
+
+@router.post("/auth/login")
+def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    ip = client_ip(request) or "?"
+    if not rate_limiter.allow(f"login:{ip}", 8, 300):
+        audit(db, "login_rate_limited", ip, "warning")
+        raise HTTPException(429, "Too many attempts - wait 5 minutes")
+    owner = db.query(Owner).first()
+    if not owner or not verify_password(body.password, owner.password_hash):
+        audit(db, "login_failed", ip, "warning")
+        db.commit()
+        raise HTTPException(401, "Wrong password")
+    token, csrf, dev = create_session(db, body.device_name, request.headers.get("user-agent"), ip)
+    audit(db, "login_ok", ip, device_id=dev.id)
+    _set_cookie(response, request, token)
+    return {"ok": True, "csrf": csrf}
+
+
+@router.post("/auth/logout")
+def logout(request: Request, response: Response, s: AuthSession = Auth, db: Session = Depends(get_db)):
+    revoke_session(db, request.cookies.get(SESSION_COOKIE) or "")
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return {"ok": True}
+
+
+class PasswordIn(BaseModel):
+    current: str
+    new: str = Field(min_length=10, max_length=200)
+
+
+@router.post("/auth/password")
+def change_password(body: PasswordIn, request: Request, s: AuthSession = Auth, db: Session = Depends(get_db)):
+    owner = db.query(Owner).first()
+    if not verify_password(body.current, owner.password_hash):
+        raise HTTPException(401, "Current password is wrong")
+    owner.password_hash = hash_password(body.new)
+    owner.password_changed_at = utcnow()
+    # revoke every other session
+    db.query(AuthSession).filter(AuthSession.id != s.id).update({"revoked": True})
+    audit(db, "password_changed", client_ip(request), "warning")
+    return {"ok": True}
+
+
+@router.get("/devices")
+def devices(s: AuthSession = Auth, db: Session = Depends(get_db)):
+    return [{**row(d, ["id", "name", "user_agent", "first_ip", "last_ip", "created_at", "last_seen", "revoked"]),
+             "current": d.id == s.device_id} for d in db.query(Device).order_by(Device.last_seen.desc())]
+
+
+@router.delete("/devices/{device_id}")
+def remove_device(device_id: int, request: Request, s: AuthSession = Auth, db: Session = Depends(get_db)):
+    revoke_device(db, device_id)
+    audit(db, "device_revoked", client_ip(request), device_id=device_id)
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- setup
+class MetaAppIn(BaseModel):
+    app_id: str = Field(min_length=3, max_length=64)
+    app_secret: str | None = Field(default=None, max_length=128)
+    login_type: str = "facebook"
+    redirect_uri: str = Field(max_length=300)
+    webhook_verify_token: str | None = Field(default=None, max_length=128)
+
+
+@router.get("/setup/status")
+def setup_status(s: AuthSession = Auth, db: Session = Depends(get_db)):
+    acct = igacct.active_account(db)
+    from ..ai.router import resolve_route
+    from ..models import WatchedFolder
+    return {
+        "owner_password": True,
+        "meta_app": bool(settings.get(db, "ig.app_id")) and secret_store.has(db, "ig:app_secret"),
+        "login_type": settings.get(db, "ig.login_type"), "redirect_uri": settings.get(db, "ig.redirect_uri"),
+        "instagram": acct and {**row(acct, ["username", "ig_user_id", "login_type", "status", "connected_at", "token_expires_at"]),
+                               "granted_scopes": acct.granted_scopes, "declined_scopes": acct.declined_scopes},
+        "ai_configured": any(resolve_route(db, p) for p in ("comment_reply", "strategy", "caption")),
+        "folders": db.query(WatchedFolder).count(),
+        "prohibited_confirmed": bool(settings.get(db, "setup.prohibited_actions_confirmed")),
+        "autonomous_comments": bool(settings.get(db, "comments.autonomous")),
+        "autopilot": bool(settings.get(db, "autopilot.enabled")),
+        "budget": {"daily": settings.get(db, "ai.daily_budget_usd"), "monthly": settings.get(db, "ai.monthly_budget_usd")},
+        "completed": bool(settings.get(db, "setup.completed")),
+        "scopes_requested": oauth.FB_SCOPES if settings.get(db, "ig.login_type") == "facebook" else oauth.IG_SCOPES,
+        "prohibited": [a.label for a in policy.ACTIONS.values() if a.tier is policy.Tier.PROHIBITED],
+    }
+
+
+@router.post("/setup/meta-app")
+def save_meta_app(body: MetaAppIn, request: Request, s: AuthSession = Auth, db: Session = Depends(get_db)):
+    if body.login_type not in ("facebook", "instagram"):
+        raise HTTPException(400, "login_type must be facebook or instagram")
+    if not body.redirect_uri.startswith(("https://", "http://localhost", "http://127.0.0.1")):
+        raise HTTPException(400, "Meta requires an https redirect URI (or localhost)")
+    settings.set_(db, "ig.app_id", body.app_id.strip())
+    settings.set_(db, "ig.login_type", body.login_type)
+    settings.set_(db, "ig.redirect_uri", body.redirect_uri.strip())
+    if body.app_secret:
+        secret_store.put(db, "ig:app_secret", body.app_secret.strip())
+    if body.webhook_verify_token:
+        secret_store.put(db, "ig:verify_token", body.webhook_verify_token.strip())
+    audit(db, "meta_app_configured", client_ip(request))
+    return {"ok": True}
+
+
+@router.get("/ig/oauth/start")
+def oauth_start(s: AuthSession = Auth, db: Session = Depends(get_db)):
+    app_id = settings.get(db, "ig.app_id")
+    if not app_id or not secret_store.has(db, "ig:app_secret"):
+        raise HTTPException(400, "Configure your Meta app first")
+    state = oauth.new_state()
+    settings.set_(db, "oauth.pending_state", {"state": state, "exp": (utcnow() + timedelta(minutes=15)).isoformat()})
+    return {"url": oauth.authorize_url(settings.get(db, "ig.login_type"), app_id, settings.get(db, "ig.redirect_uri"),
+                                       state, settings.get(db, "ig.graph_version")), "state": state}
+
+
+def _finish_oauth(db: Session, code: str, state: str, ip: str | None) -> IGAccount:
+    pend = settings.get(db, "oauth.pending_state") or {}
+    from datetime import datetime
+    if not pend or not pysecrets.compare_digest(pend.get("state", ""), state or "") or \
+            datetime.fromisoformat(pend["exp"]) < utcnow():
+        audit(db, "oauth_state_mismatch", ip, "warning")
+        raise HTTPException(400, "OAuth state invalid or expired - start again")
+    settings.set_(db, "oauth.pending_state", None)
+    try:
+        tr = oauth.exchange_code(settings.get(db, "ig.login_type"), settings.get(db, "ig.app_id"),
+                                 secret_store.get(db, "ig:app_secret"), settings.get(db, "ig.redirect_uri"), code,
+                                 settings.get(db, "ig.graph_version"), transport=igacct.TRANSPORT)
+    except policy.ProhibitedAction as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+    acct = db.query(IGAccount).filter_by(ig_user_id=tr.ig_user_id).first()
+    if not acct:
+        acct = IGAccount(ig_user_id=tr.ig_user_id, login_type=tr.login_type, token_secret_name=f"ig:token:{tr.ig_user_id}")
+        db.add(acct)
+    acct.username, acct.page_id, acct.login_type = tr.username, tr.page_id, tr.login_type
+    acct.granted_scopes, acct.declined_scopes, acct.token_expires_at = tr.granted, tr.declined, tr.expires_at
+    acct.status, acct.connected_at = "connected", utcnow()
+    secret_store.put(db, acct.token_secret_name, tr.access_token)
+    db.flush()
+    igacct.refresh_capabilities(db)
+    audit(db, "instagram_connected", ip, username=tr.username, login_type=tr.login_type)
+    activity.log(db, "account_auditor", f"Instagram account connected (@{tr.username})", "ok", source="oauth")
+    # historical audit starts immediately
+    enqueue(db, "ig_incremental_sync", {}, priority=7, dedupe_key="sched:incremental_sync", trigger="owner")
+    enqueue(db, "ig_historical_sync", {}, priority=4, dedupe_key="sched:historical_sync", trigger="owner")
+    enqueue(db, "ig_account_snapshot", {}, priority=5, dedupe_key="sched:account_snapshot", trigger="owner")
+    return acct
+
+
+@router.get("/ig/oauth/callback", response_class=HTMLResponse)
+def oauth_callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None,
+                   db: Session = Depends(get_db)):
+    if error or not code:
+        return HTMLResponse(f"<h3>Instagram authorization was not completed.</h3><p>{(error or 'no code')[:100]}</p>", 400)
+    acct = _finish_oauth(db, code, state or "", client_ip(request))
+    return HTMLResponse(f"<h3>Connected @{acct.username}</h3><p>You can close this tab and return to AK Growth Studio.</p>"
+                        "<script>setTimeout(()=>location.href='/#/setup',1500)</script>")
+
+
+class ManualCodeIn(BaseModel):
+    code: str = Field(max_length=2000)
+    state: str = Field(max_length=200)
+
+
+@router.post("/ig/oauth/manual")
+def oauth_manual(body: ManualCodeIn, request: Request, s: AuthSession = Auth, db: Session = Depends(get_db)):
+    code = body.code.strip().split("code=")[-1].split("&")[0].rstrip("#_")
+    acct = _finish_oauth(db, code, body.state, client_ip(request))
+    return {"ok": True, "username": acct.username}
+
+
+@router.post("/ig/disconnect")
+def disconnect(request: Request, s: AuthSession = Auth, db: Session = Depends(get_db)):
+    acct = igacct.active_account(db)
+    if acct:
+        secret_store.delete(db, acct.token_secret_name)
+        acct.status = "disconnected"
+        audit(db, "instagram_disconnected", client_ip(request), "warning")
+        igacct.refresh_capabilities(db)
+    return {"ok": True}
+
+
+class RelayIn(BaseModel):
+    url: str = Field(pattern=r"^https://", max_length=300)
+    shared_secret: str = Field(min_length=24, max_length=200)
+
+
+@router.post("/setup/relay")
+def setup_relay(body: RelayIn, request: Request, s: AuthSession = Auth, db: Session = Depends(get_db)):
+    settings.set_(db, "ig.relay_url", body.url.rstrip("/"))
+    secret_store.put(db, "relay:shared_secret", body.shared_secret)
+    settings.set_(db, "ig.webhook_mode", "relay")
+    audit(db, "relay_configured", client_ip(request), "warning")
+    return {"ok": True}
+
+
+class ConfirmIn(BaseModel):
+    confirmed: bool
+
+
+@router.post("/setup/confirm-prohibited")
+def confirm_prohibited(body: ConfirmIn, s: AuthSession = Auth, db: Session = Depends(get_db)):
+    settings.set_(db, "setup.prohibited_actions_confirmed", bool(body.confirmed))
+    return {"ok": True}
+
+
+@router.post("/setup/complete")
+def setup_complete(request: Request, s: AuthSession = Auth, db: Session = Depends(get_db)):
+    if not settings.get(db, "setup.prohibited_actions_confirmed"):
+        raise HTTPException(400, "Please confirm the prohibited actions first")
+    settings.set_(db, "setup.completed", True)
+    for kind in ("folder_scan", "health_check", "daily_brief"):
+        enqueue(db, kind, {}, priority=5, dedupe_key=f"setup:{kind}", trigger="owner")
+    activity.log(db, "chief_of_staff", "Setup completed - autonomous operation started", "ok")
+    return {"ok": True}

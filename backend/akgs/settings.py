@@ -1,0 +1,117 @@
+"""Typed access to the settings table with safe defaults.
+
+Permission-related keys are validated by akgs.policy on write; AI agents have no write path
+to settings at all (enforced in akgs.agents).
+"""
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from .models import Setting
+
+DEFAULTS: dict[str, Any] = {
+    "setup.completed": False,
+    "setup.prohibited_actions_confirmed": False,
+    "owner.username": "Akhuzai",
+    "owner.timezone": "Asia/Bahrain",
+    "owner.languages": ["en", "ar", "ar-BH"],
+    # Master + per-category automation switches (emergency stop = autopilot.enabled False)
+    "autopilot.enabled": False,
+    "autopilot.read_only_analysis": True,
+    "comments.autonomous": False,
+    "comments.auto_like": True,
+    "comments.auto_reply": True,
+    "comments.follow_up_replies": False,
+    "comments.moderation": False,  # hiding obvious spam - separately authorized
+    "comments.reply_grace_seconds": 90,  # wait for a manual owner reply before posting
+    "comments.max_replies_per_thread": 2,
+    "comments.max_ai_replies_per_hour": 30,
+    "comments.max_likes_per_hour": 120,
+    "comments.max_ai_replies_per_day": 200,
+    "comments.min_confidence_to_reply": 0.75,
+    "comments.historical_engagement": False,  # never mass-engage old comments by default
+    "comments.live_window_hours": 48,  # comments older than this at discovery are 'historical'
+    "publishing.mode": "prepare_only",  # prepare_only | approved_queue | restricted_autopilot
+    "publishing.trial_reels_allowed": False,
+    "publishing.autopilot_policy": {
+        "categories": [],
+        "max_per_day": 1,
+        "max_per_week": 4,
+        "windows": [],  # [{"dow": 0-6, "start": "19:00", "end": "22:00"}] Bahrain time
+        "min_quality": 0.65,
+        "require_original_audio": True,
+        "allow_sponsored": False,
+    },
+    "ig.app_id": "",
+    "ig.login_type": "facebook",  # facebook (full capability) | instagram
+    "ig.graph_version": "v26.0",
+    "ig.redirect_uri": "",
+    "ig.webhook_mode": "polling",  # polling | relay | direct
+    "ig.relay_url": "",
+    "ig.like_endpoint_style": "user_likes",  # see API_CAPABILITIES.md - verified on first use
+    "ai.providers": {
+        "anthropic": {"enabled": False},
+        "openai": {"enabled": False},
+        "gemini": {"enabled": False},
+        "ollama": {"enabled": False, "base_url": "http://127.0.0.1:11434"},
+    },
+    # Model routing per task. "provider:model". Empty -> deterministic/local fallback.
+    "ai.routing": {
+        "strategy": "anthropic:claude-opus-5-5",
+        "summarization": "anthropic:claude-opus-5-5",
+        "comment_classification": "anthropic:claude-haiku-5-5",
+        "comment_reply": "anthropic:claude-haiku-5-5",
+        "caption": "anthropic:claude-opus-5-5",
+        "image_analysis": "anthropic:claude-opus-5-5",
+        "chat": "anthropic:claude-opus-5-5",
+    },
+    "ai.allow_cloud_media": False,  # never send frames/thumbnails to cloud AI without consent
+    "ai.allow_cloud_text": True,
+    "ai.daily_budget_usd": 2.0,
+    "ai.monthly_budget_usd": 30.0,
+    "ai.agent_budgets_usd": {},  # agent -> daily budget override
+    "media.idle_hours": [1, 7],  # heavy analysis preferred between 01:00 and 07:00 Bahrain
+    "media.max_concurrent_analysis": 1,
+    "media.proxy_height": 480,
+    "media.hwaccel": "auto",
+    "media.generate_edit_previews": True,
+    "captions.camera_handle": "@insta360",
+    "captions.mount_handle": "@theghostmount",
+    "captions.fixed_hashtags": ["#risingtalents", "#Bahrain"],
+    "captions.masha_allah_line": True,
+    "trends.sources": [],  # [{"name":..., "url":..., "kind":"rss"}]
+    "events.sources": [],  # [{"name": "BIC", "url": "...ics or rss"}]
+    "backup.interval_hours": 24,
+    "backup.keep": 14,
+    "retention.comment_days": 365,
+    "retention.activity_days": 180,
+    "notifications.min_level": "action",
+}
+
+
+def get(db: Session, key: str, default: Any = None) -> Any:
+    row = db.get(Setting, key)
+    if row is not None:
+        return row.value
+    if key in DEFAULTS:
+        return copy.deepcopy(DEFAULTS[key])
+    return default
+
+
+def set_(db: Session, key: str, value: Any) -> None:
+    row = db.get(Setting, key)
+    if row is None:
+        db.add(Setting(key=key, value=value))
+    else:
+        row.value = value
+    db.flush()
+
+
+def all_settings(db: Session) -> dict[str, Any]:
+    out = copy.deepcopy(DEFAULTS)
+    for row in db.query(Setting).all():
+        out[row.key] = row.value
+    return out

@@ -1,0 +1,236 @@
+"""Webhooks + relay, backup/restore/migration, publishing modes, captions, API contract smoke (MOCKED APIs)."""
+import hashlib
+import hmac
+import json
+import time
+from datetime import timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+
+from akgs import settings
+from akgs.ig import sync, webhooks
+from akgs.models import Comment, LocalAsset, Media, PublishItem, WatchedFolder, utcnow
+from akgs.security.core import secret_store
+
+from .conftest import login, make_video
+
+
+def _sig(secret, body):
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def test_webhook_signature_verification():
+    body = b'{"object":"instagram"}'
+    assert webhooks.verify_signature("s3cret", body, _sig("s3cret", body))
+    assert not webhooks.verify_signature("s3cret", body, _sig("other", body))
+    assert not webhooks.verify_signature("s3cret", body, None)
+    assert webhooks.verify_challenge({"hub.mode": "subscribe", "hub.verify_token": "vt", "hub.challenge": "42"}, "vt") == "42"
+    assert webhooks.verify_challenge({"hub.mode": "subscribe", "hub.verify_token": "bad", "hub.challenge": "42"}, "vt") is None
+
+
+def test_direct_webhook_endpoint_dedupes_and_ingests(client, db, connected, meta):
+    settings.set_(db, "ig.webhook_mode", "direct")
+    secret_store.put(db, "ig:app_secret", "appsecret")
+    meta.add_media(1, age_h=1)
+    sync.incremental_sync(db)
+    m = db.query(Media).one()
+    db.commit()
+    payload = {"object": "instagram", "entry": [{"id": meta.ig_user, "time": int(time.time()), "changes": [
+        {"field": "comments", "value": {"id": "wc1", "text": "Insane shot", "from": {"id": "9", "username": "fan9"},
+                                        "media": {"id": m.ig_media_id, "media_product_type": "REELS"}}}]}]}
+    raw = json.dumps(payload).encode()
+    bad = client.post("/api/webhooks/instagram", content=raw, headers={"x-hub-signature-256": _sig("wrong", raw)})
+    assert bad.status_code == 403
+    ok = client.post("/api/webhooks/instagram", content=raw, headers={"x-hub-signature-256": _sig("appsecret", raw)})
+    assert ok.status_code == 200 and ok.json()["accepted"] == 1
+    again = client.post("/api/webhooks/instagram", content=raw, headers={"x-hub-signature-256": _sig("appsecret", raw)})
+    assert again.json()["duplicates"] == 1
+    db.expire_all()
+    c = db.query(Comment).one()
+    assert c.via == "webhook" and c.origin == "live"
+
+
+def test_webhooks_disabled_unless_direct_mode(client):
+    assert client.post("/api/webhooks/instagram", content=b"{}").status_code == 404
+
+
+def test_relay_end_to_end(db, connected, meta, monkeypatch, tmp_path):
+    """Meta -> relay (verifies signature, keeps only comment fields) -> home app pulls with HMAC auth."""
+    import importlib
+    import sys
+    monkeypatch.setenv("META_APP_SECRET", "appsecret")
+    monkeypatch.setenv("META_VERIFY_TOKEN", "vt")
+    monkeypatch.setenv("RELAY_SHARED_SECRET", "shared")
+    monkeypatch.setenv("RELAY_DB", str(tmp_path / "relay.db"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "relay"))
+    relay_app = importlib.reload(importlib.import_module("relay_app"))
+    from fastapi.testclient import TestClient
+    rc = TestClient(relay_app.app)
+    assert rc.get("/webhook", params={"hub.mode": "subscribe", "hub.verify_token": "vt", "hub.challenge": "c"}).text == "c"
+    meta.add_media(1, age_h=1)
+    sync.incremental_sync(db)
+    m = db.query(Media).one()
+    ev = {"object": "instagram", "entry": [{"id": "1", "time": int(time.time()), "changes": [
+        {"field": "comments", "value": {"id": "rc1", "text": "what camera?", "from": {"username": "fan"}, "media": {"id": m.ig_media_id}}}]}]}
+    dm = {"object": "instagram", "entry": [{"id": "1", "time": int(time.time()), "messaging": [{"message": {"text": "private"}}]}]}
+    for p in (ev, dm):
+        raw = json.dumps(p).encode()
+        assert rc.post("/webhook", content=raw, headers={"x-hub-signature-256": _sig("appsecret", raw)}).status_code == 200
+    assert rc.post("/webhook", content=b"{}", headers={"x-hub-signature-256": "sha256=bad"}).status_code == 403
+    assert rc.get("/events").status_code == 401
+    settings.set_(db, "ig.relay_url", "http://relay.test")
+    secret_store.put(db, "relay:shared_secret", "shared")
+    secret_store.put(db, "ig:app_secret", "appsecret")
+    db.commit()
+
+    def bridge(req: httpx.Request):
+        r = rc.get(req.url.raw_path.decode(), headers={"authorization": req.headers["authorization"]})
+        return httpx.Response(r.status_code, content=r.content)
+    res = webhooks.pull_relay(db, transport=httpx.MockTransport(bridge))
+    db.commit()
+    assert res["accepted"] == 1 and res["rejected_messaging"] == 0  # DM event never stored by relay
+    assert db.query(Comment).one().via == "relay"
+    assert webhooks.pull_relay(db, transport=httpx.MockTransport(bridge))["accepted"] == 0  # cursor advanced
+
+
+def test_backup_restore_and_migration_roundtrip(cfg, db):
+    from akgs import backup
+    from akgs.db import SessionLocal
+    from akgs.models import VoiceExample
+    db.add(VoiceExample(comment_text="a", reply_text="Appreciate it", source="owner_correction"))
+    secret_store.put(db, "ai:anthropic", "sk-ant-test")
+    db.commit()
+    z = backup.create_backup("manual")
+    rep = backup.inspect_backup(z)
+    assert rep["verify"]["ok"] and rep["verify"]["sha256_match"]
+    db.add(VoiceExample(comment_text="b", reply_text="later", source="human_reply"))
+    db.commit()
+    db.close()
+    backup.restore_backup(z)
+    s = SessionLocal()
+    assert s.query(VoiceExample).count() == 1
+    assert secret_store.get(s, "ai:anthropic") == "sk-ant-test"
+    s.close()
+    bundle = backup.export_migration("correct horse battery")
+    with pytest.raises(Exception):
+        backup.import_migration(bundle, "wrong passphrase!!")
+    assert backup.import_migration(bundle, "correct horse battery")["imported"]
+    # corrupted backup is refused
+    bad = z.with_name("akgs-real-bad-x.zip")
+    bad.write_bytes(z.read_bytes()[:200])
+    with pytest.raises(Exception):
+        backup.restore_backup(bad)
+
+
+def test_publishing_modes(db, connected, meta, cfg, tmp_path):
+    from akgs.ig import publish
+    from akgs import policy
+    folder = tmp_path / "publish"
+    v = make_video(folder / "ready.mp4", seconds=3)
+    f = WatchedFolder(path=str(folder), is_publish_folder=False)
+    db.add(f)
+    db.flush()
+    a = LocalAsset(folder_id=f.id, path=str(v), filename="ready.mp4", kind="video", ext=".mp4", size=v.stat().st_size,
+                   mtime=0, status="analyzed", scores={"quality": 0.9}, tags={})
+    db.add(a)
+    db.flush()
+    item = PublishItem(asset_id=a.id, caption="Test\n#risingtalents #Bahrain #jdm", mode="approved_queue", approved_by_owner=True)
+    db.add(item)
+    settings.set_(db, "autopilot.enabled", True)
+    db.commit()
+    actions = {"publish_approved", "publish_autopilot", "publish_trial_reel"}
+    with pytest.raises(policy.PolicyViolation):  # default = prepare only
+        publish.publish_item(db, item, agent_actions=actions, sleep=lambda s: None)
+    settings.set_(db, "publishing.mode", "approved_queue")
+    res = publish.publish_item(db, item, agent_actions=actions, sleep=lambda s: None)
+    assert res.get("published") and meta.published
+    assert any("rupload" in r[1] for r in meta.requests)
+    # restricted autopilot refuses files outside the designated publish folder
+    item2 = PublishItem(asset_id=a.id, caption="x", mode="restricted_autopilot")
+    db.add(item2)
+    settings.set_(db, "publishing.mode", "restricted_autopilot")
+    db.commit()
+    r2 = publish.publish_item(db, item2, agent_actions=actions, sleep=lambda s: None)
+    assert "blocked" in r2 and any("publish folder" in b for b in r2["blocked"])
+    # trial reels need separate authorization
+    item3 = PublishItem(asset_id=a.id, caption="x", mode="approved_queue", approved_by_owner=True, trial=True)
+    db.add(item3)
+    settings.set_(db, "publishing.mode", "approved_queue")
+    db.commit()
+    with pytest.raises(policy.PolicyViolation):
+        publish.publish_item(db, item3, agent_actions=actions, sleep=lambda s: None)
+
+
+def test_caption_format(db, cfg):
+    from akgs.intel.content import assemble
+    from akgs.models import Fact
+    txt = assemble(db, "Late laps", "#jdm", {"camera": "Insta360 X5", "mount": "Ghost mount"})
+    lines = txt.split("\n")
+    assert lines[0] == "Late laps" and lines[1] == "ما شاء الله"
+    assert lines[2] == "Camera: @insta360 #insta360x5" and lines[3] == "mount: @theghostmount"
+    tags = lines[-1].split()
+    assert len(tags) == 3 and "#risingtalents" in tags and "#Bahrain" in tags
+    no_cam = assemble(db, "Late laps", "#jdm", {})
+    assert "Camera" not in no_cam and "mount" not in no_cam  # only when verified for that clip
+    _ = Fact
+
+
+def test_api_contract_smoke_all_get_endpoints(client, db, connected):
+    login(client)
+    paths = ["/api/settings", "/api/policy", "/api/ai/providers", "/api/ai/costs", "/api/today", "/api/viral", "/api/media",
+             "/api/assets", "/api/folders", "/api/publish-next", "/api/captions/history", "/api/dna", "/api/trial-reels",
+             "/api/analytics?range=7d", "/api/analytics?range=all", "/api/calendar", "/api/comments", "/api/comments/stats",
+             "/api/audience", "/api/audience/requests", "/api/voice", "/api/facts", "/api/chat", "/api/strategy", "/api/ideas",
+             "/api/trends", "/api/competitors", "/api/experiments", "/api/events", "/api/sponsors", "/api/reports",
+             "/api/publish-queue", "/api/activity", "/api/agents", "/api/jobs", "/api/schedules", "/api/health",
+             "/api/security/events", "/api/backups", "/api/network", "/api/notifications", "/api/system", "/api/devices",
+             "/api/setup/status", "/api/search?q=night gtr unpublished"]
+    for p in paths:
+        r = client.get(p)
+        assert r.status_code == 200, (p, r.status_code, r.text[:300])
+    assert client.post("/api/chat", json={"q": "What did you do today?"}).status_code == 200
+    assert client.post("/api/jobs/run", json={"kind": "send_dm"}).status_code == 400
+
+
+def test_path_traversal_blocked(client, cfg):
+    login(client)
+    for p in ["/api/files/cover/1/..%2F..%2Fmaster.key", "/api/reports/..%2Fmaster.key", "/api/backups/..%2Fakgs.db/download"]:
+        assert client.get(p).status_code in (400, 404)
+    r = client.post("/api/folders", json={"path": "/"})
+    assert r.status_code == 400
+
+
+def test_scheduler_threads_start_and_stop(cfg):
+    from akgs.jobs import handlers  # noqa: F401
+    from akgs.jobs.core import Scheduler
+    s = Scheduler(workers=1, tick_s=0.2)
+    s.start()
+    time.sleep(1.5)
+    assert s.running
+    s.stop(timeout=5)
+    assert not s.running
+
+
+def test_fallback_replies_vary_and_use_owner_voice(db, cfg):
+    from akgs.comments import reply, voice
+    from akgs.models import CommentAction, IGAccount
+    voice.ensure_seed(db)
+    for t in ("Appreciate it bro", "Thanks bro means a lot", "Appreciate you"):
+        db.add(voice.VoiceExample(comment_text="Amazing shot bro", reply_text=t, language="en", intent="compliment", source="human_reply"))
+    acct = IGAccount(ig_user_id="x", login_type="facebook", token_secret_name="t")
+    db.add(acct)
+    db.flush()
+    seen = set()
+    for i in range(6):
+        c = Comment(ig_comment_id=f"v{i}", text="Amazing shot bro", origin="live")
+        db.add(c)
+        db.flush()
+        d = reply.fallback(db, c, {"intent": "compliment", "language": "en", "confidence": 0.8}, {})
+        assert d["should_reply"]
+        seen.add(d["reply"])
+        db.add(CommentAction(comment_id=c.id, action="reply", idempotency_key=f"reply:v{i}", payload={"text": d["reply"]}, status="done"))
+        db.flush()
+    assert len(seen) >= 2  # not one canned template
+    _ = timedelta, utcnow

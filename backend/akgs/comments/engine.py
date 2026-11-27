@@ -1,0 +1,474 @@
+"""Comment pipeline: ingest -> screen -> understand -> decide -> queue -> (grace) -> verify -> execute.
+
+Guarantees
+* Historical comments (imported or older than the live window) are used for learning only.
+* Every like/reply is an idempotent CommentAction (unique key per comment+action).
+* A manual owner reply, comment deletion, emergency stop, policy switch, thread limit,
+  hourly budget or tripped circuit breaker cancels/blocks queued AI actions.
+* No action ever involves Direct Messages (see akgs.policy).
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy.orm import Session
+
+from .. import activity, policy, settings
+from ..ig import account as igacct
+from ..ig.graph import GraphError
+from ..models import Comment, CommentAction, Media, ReplyRecord, utcnow
+from . import quality, reply, understand, voice
+from .lang import is_emoji_only
+from .safety import screen
+
+ESCALATE_INTENTS = {"sponsorship_inquiry", "legal", "complaint", "accusation", "sensitive", "safety_question"}
+FACT_INTENTS = {"camera_question", "mount_question", "location_question", "automotive_question",
+                "editing_question", "race_question"}
+SOCIAL_INTENTS = {"compliment", "congratulations", "greeting", "friendly_joke", "emoji_reaction", "tag_friend"}
+
+
+# --------------------------------------------------------------------------- decision
+def decide(db: Session, c: Comment, u: dict, scr) -> dict:
+    """Pure decision function -> {decision, like, reply, escalate, reason}."""
+    intent, risk = u.get("intent", "unknown"), u.get("risk", "low")
+    conf = float(u.get("confidence") or 0)
+    sentiment = u.get("sentiment", "neutral")
+    out = {"like": False, "reply": False, "escalate": False, "decision": "no_action", "reason": ""}
+
+    if scr.injection:
+        out.update(decision="no_action", escalate=False, reason="prompt-injection attempt ignored")
+        return out
+    if intent in ("spam", "scam") or scr.spam or scr.scam:
+        out.update(decision="flag_spam", reason="spam/scam - never liked or replied")
+        if settings.get(db, "comments.moderation"):
+            out["decision"] = "recommend_moderation"
+        return out
+    if risk in ("high", "elevated") or scr.hard_block_like:
+        out.update(decision="escalate", escalate=True, reason="unsafe content: " + ", ".join(scr.reasons or [risk]))
+        return out
+    if intent in ESCALATE_INTENTS or u.get("reply_could_cause_harm"):
+        out.update(decision="escalate", escalate=True, like=sentiment != "negative" and intent == "sponsorship_inquiry",
+                   reason=f"{intent} needs the owner")
+        return out
+    if intent == "bot_or_ai_question":
+        out.update(decision="ask_owner", escalate=True, like=False, reason="asked about automation - owner answers")
+        return out
+    if intent == "negative":
+        out.update(decision="monitor", reason="negative but not abusive - no automatic engagement")
+        return out
+    if intent == "constructive_criticism":
+        out.update(decision="like_only", like=True, reason="constructive criticism - acknowledged with a like; owner sees it")
+        out["escalate"] = conf < 0.7
+        return out
+
+    like_ok = sentiment in ("positive", "neutral", "mixed") and not scr.hard_block_like
+    out["like"] = like_ok
+    if intent in ("emoji_reaction", "tag_friend") or is_emoji_only(c.text):
+        out.update(decision="like_only" if like_ok else "no_action", reason="a like is the natural response")
+        return out
+    if intent in ("pricing_inquiry", "booking_inquiry"):
+        out.update(decision="like_and_reply", reply=True, escalate=True,
+                   reason="business lead - invite to DM publicly, owner notified (no prices quoted)")
+        return out
+    if intent in FACT_INTENTS:
+        out.update(decision="like_and_reply", reply=True, reason="question - answer only from verified facts")
+        return out
+    if intent in SOCIAL_INTENTS or intent == "content_request":
+        if conf >= float(settings.get(db, "comments.min_confidence_to_reply")):
+            out.update(decision="like_and_reply", reply=True, reason=f"{intent} - short reply in owner's voice")
+        else:
+            out.update(decision="like_only", reason=f"{intent} with low confidence - like only")
+        return out
+    # unknown / ambiguous
+    out.update(decision="monitor" if not like_ok else "like_only", like=like_ok and conf >= 0.5,
+               escalate=conf < 0.4, reason="ambiguous intent - no written reply")
+    return out
+
+
+# --------------------------------------------------------------------------- ingest
+def owner_username(db: Session) -> str:
+    acct = igacct.active_account(db)
+    return ((acct.username if acct else None) or settings.get(db, "owner.username") or "").lower()
+
+
+def ingest(db: Session, data: dict, *, media: Media | None, via: str, historical: bool) -> tuple[Comment, bool]:
+    """Upsert a comment from API/webhook payload. Returns (comment, is_new)."""
+    cid = str(data["id"])
+    existing = db.query(Comment).filter_by(ig_comment_id=cid).first()
+    text = data.get("text") or ""
+    user = data.get("username") or (data.get("from") or {}).get("username")
+    if existing:
+        if text and existing.text != text:
+            existing.text = text
+        if "hidden" in data:
+            existing.hidden = bool(data.get("hidden"))
+        return existing, False
+    ts = _parse_ts(data.get("timestamp"))
+    live_window = timedelta(hours=int(settings.get(db, "comments.live_window_hours")))
+    if not historical and ts and utcnow() - ts > live_window:
+        historical = True
+    from_owner = bool(user and user.lower() == owner_username(db))
+    c = Comment(ig_comment_id=cid, media_id=media.id if media else None,
+                ig_media_id=(media.ig_media_id if media else (data.get("media") or {}).get("id")),
+                parent_ig_id=str(data["parent_id"]) if data.get("parent_id") else None, text=text[:4000],
+                username=user, from_owner=from_owner, timestamp=ts, origin="historical" if historical else "live",
+                via=via, hidden=bool(data.get("hidden")),
+                process_state="learning_only" if (historical or from_owner) else "new")
+    db.add(c)
+    db.flush()
+    if from_owner and c.parent_ig_id:
+        on_owner_reply(db, c)
+    return c, True
+
+
+def _parse_ts(v) -> datetime | None:
+    if not v:
+        return None
+    if isinstance(v, (int, float)):
+        return datetime.utcfromtimestamp(v)
+    try:
+        dt = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def on_owner_reply(db: Session, c: Comment) -> None:
+    """A public reply authored by the owner account appeared. Determine provenance and learn."""
+    rec = db.query(ReplyRecord).filter_by(ig_comment_id=c.ig_comment_id).first()
+    if rec:
+        return  # we already know it (our own AI reply)
+    ai_match = db.query(CommentAction).filter(CommentAction.action == "reply", CommentAction.status == "done",
+                                              CommentAction.ig_object_id == c.ig_comment_id).first()
+    provenance = "ai" if ai_match else "human"
+    db.add(ReplyRecord(ig_comment_id=c.ig_comment_id, parent_ig_id=c.parent_ig_id, text=c.text,
+                       provenance=provenance, ai_action_id=ai_match.id if ai_match else None))
+    parent = db.query(Comment).filter_by(ig_comment_id=c.parent_ig_id).first()
+    if provenance == "human":
+        # Cancel any pending AI reply for that comment - the owner answered personally.
+        n = cancel_pending(db, parent, "owner replied manually", actions=("reply",)) if parent else 0
+        if parent:
+            parent.reply_status = "cancelled" if n else parent.reply_status
+            voice.learn_human_reply(db, parent.text, c.text, parent.intent)
+        activity.log(db, "brand_voice", "Learned from owner's manual public reply", "ok",
+                     source="instagram_graph_api", result=f"cancelled {n} pending AI reply(ies)" if n else "style example stored",
+                     evidence={"comment_id": c.parent_ig_id})
+
+
+def cancel_pending(db: Session, c: Comment | None, reason: str, actions=("like", "reply", "hide")) -> int:
+    if not c:
+        return 0
+    n = 0
+    for a in db.query(CommentAction).filter(CommentAction.comment_id == c.id, CommentAction.status == "queued",
+                                            CommentAction.action.in_(actions)):
+        a.status, a.cancel_reason = "cancelled", reason
+        n += 1
+    return n
+
+
+def mark_deleted(db: Session, c: Comment) -> None:
+    c.deleted = True
+    n = cancel_pending(db, c, "comment deleted by commenter")
+    activity.log(db, "community_engagement", "Comment deleted - pending actions cancelled", "ok",
+                 result=f"{n} cancelled", evidence={"comment_id": c.ig_comment_id})
+
+
+# --------------------------------------------------------------------------- process
+def process(db: Session, c: Comment, agent: str = "comment_understanding") -> dict:
+    """Understand + decide + queue actions. Returns summary (and cost)."""
+    if c.process_state not in ("new", "processing"):
+        return {"skipped": c.process_state}
+    c.process_state = "processing"
+    scr = screen(c.text)
+    u, cost = understand.understand(db, c, scr, agent)
+    c.language, c.dialect = u.get("language"), u.get("dialect")
+    c.sentiment, c.intent, c.risk = u.get("sentiment"), u.get("intent"), u.get("risk")
+    c.confidence, c.classifier = u.get("confidence"), u.get("classifier")
+    c.understanding = {**u, "screen": scr.reasons}
+    d = decide(db, c, u, scr)
+
+    # thread & loop guards
+    if c.parent_ig_id and d["reply"]:
+        parent_is_owner = db.query(Comment).filter_by(ig_comment_id=c.parent_ig_id, from_owner=True).first()
+        if (parent_is_owner or _is_reply_to_our_reply(db, c)) and not settings.get(db, "comments.follow_up_replies"):
+            d["reply"], d["reason"] = False, d["reason"] + "; follow-up replies disabled"
+        if _ai_replies_in_thread(db, c.parent_ig_id) >= int(settings.get(db, "comments.max_replies_per_thread")):
+            d["reply"], d["reason"] = False, d["reason"] + "; thread reply limit reached"
+    if _commenter_reply_count(db, c.username, hours=24) >= 3:
+        d["reply"], d["reason"] = False, d["reason"] + "; commenter already received 3 AI replies today (loop guard)"
+
+    reply_text = None
+    if d["reply"]:
+        dr, rc = reply.draft(db, c, u)
+        cost += rc
+        reply_text = reply.strip_noise(dr.get("reply", ""))
+        if not dr.get("should_reply") or not reply_text:
+            d["reply"] = False
+            d["reason"] += "; drafting chose like-only"
+            if dr.get("needs_owner"):
+                d["escalate"], d["decision"] = True, "ask_owner"
+                d["reason"] += " (needs an unverified fact)"
+        else:
+            qc = quality.check(db, c, reply_text, u)
+            c.understanding = {**c.understanding, "qc": {"blocking": qc.blocking, "warnings": qc.warnings},
+                               "reply_generator": dr.get("generator")}
+            if not qc.ok:
+                d["reply"] = False
+                d["escalate"] = d["escalate"] or any("unverified" in b for b in qc.blocking)
+                d["reason"] += "; QC blocked reply: " + "; ".join(qc.blocking)
+            elif dr.get("needs_owner"):
+                d["escalate"] = True
+        c.ai_reply_text = reply_text
+
+    if d["like"] and not d["reply"] and d["decision"] == "like_and_reply":
+        d["decision"] = "like_only"
+    if not d["like"] and not d["reply"] and d["decision"] in ("like_and_reply", "like_only"):
+        d["decision"] = "no_action"
+    c.decision, c.decision_reason = d["decision"], d["reason"]
+    c.needs_owner = bool(d["escalate"])
+    c.escalation_reason = d["reason"] if d["escalate"] else None
+
+    queued = []
+    if d["like"] and policy.evaluate(db, "like_comment").allowed and igacct.cap_ok(db, "comment_likes"):
+        if queue_action(db, c, "like", {}, delay_s=0):
+            queued.append("like")
+            c.like_status = "queued"
+    elif d["like"]:
+        c.like_status = "skipped"
+    if d["reply"] and reply_text:
+        grace = int(settings.get(db, "comments.reply_grace_seconds"))
+        if policy.evaluate(db, "reply_comment").allowed and igacct.cap_ok(db, "comments_reply"):
+            if queue_action(db, c, "reply", {"text": reply_text}, delay_s=grace):
+                queued.append("reply")
+                c.reply_status = "queued"
+        else:
+            c.reply_status = "drafted"  # visible in Comment Center, owner can post with one click
+    if d["decision"] == "recommend_moderation" and policy.evaluate(db, "hide_spam").allowed:
+        queue_action(db, c, "hide", {}, delay_s=0)
+        queued.append("hide")
+    if c.needs_owner:
+        activity.notify(db, "comment_escalation", f"Comment needs you: {c.intent or 'unknown'}",
+                        (c.text or "")[:200], level="action", ref={"comment_id": c.id},
+                        dedupe_key=f"esc:{c.ig_comment_id}")
+    c.process_state = "done"
+    c.handled_at = utcnow()
+    activity.log(db, agent, f"Public comment understood: {c.intent} -> {c.decision}", "ok",
+                 source=c.classifier, cost_usd=cost,
+                 result=", ".join(queued) + " queued" if queued else d["reason"][:300],
+                 evidence={"comment_id": c.ig_comment_id, "decision": d, "understanding": {
+                     k: u.get(k) for k in ("language", "dialect", "sentiment", "intent", "risk", "confidence", "meaning")}})
+    return {"decision": d, "queued": queued, "cost": cost}
+
+
+def _ai_replies_in_thread(db: Session, root_id: str) -> int:
+    return db.query(ReplyRecord).filter(ReplyRecord.parent_ig_id == root_id, ReplyRecord.provenance == "ai").count()
+
+
+def _is_reply_to_our_reply(db: Session, c: Comment) -> bool:
+    return db.query(ReplyRecord).filter(ReplyRecord.parent_ig_id == c.parent_ig_id,
+                                        ReplyRecord.provenance == "ai").count() > 0
+
+
+def _commenter_reply_count(db: Session, username: str | None, hours: int) -> int:
+    if not username:
+        return 0
+    since = utcnow() - timedelta(hours=hours)
+    return (db.query(CommentAction).join(Comment, Comment.id == CommentAction.comment_id)
+            .filter(Comment.username == username, CommentAction.action == "reply",
+                    CommentAction.status.in_(("queued", "done")), CommentAction.created_at >= since).count())
+
+
+def queue_action(db: Session, c: Comment, action: str, payload: dict, delay_s: int = 0,
+                 initiated_by: str = "autopilot") -> CommentAction | None:
+    key = f"{action}:{c.ig_comment_id}"
+    if action == "unlike":
+        key = f"unlike:{c.ig_comment_id}:{int(utcnow().timestamp())}"
+    if db.query(CommentAction).filter_by(idempotency_key=key).first():
+        return None  # duplicate prevention
+    a = CommentAction(comment_id=c.id, action=action, idempotency_key=key, payload=payload,
+                      not_before=utcnow() + timedelta(seconds=delay_s), reversible=action in ("like", "unlike", "hide"),
+                      initiated_by=initiated_by)
+    db.add(a)
+    db.flush()
+    return a
+
+
+# --------------------------------------------------------------------------- execution
+POLICY_FOR = {"like": "like_comment", "unlike": "unlike_comment", "reply": "reply_comment", "hide": "hide_spam"}
+HOURLY_SETTING = {"like": "comments.max_likes_per_hour", "reply": "comments.max_ai_replies_per_hour"}
+
+
+def breaker_open(db: Session, action: str) -> bool:
+    until = settings.get(db, f"breaker.{action}")
+    return bool(until and datetime.fromisoformat(until) > utcnow())
+
+
+def _trip_breaker_if_needed(db: Session, action: str) -> None:
+    since = utcnow() - timedelta(minutes=30)
+    recent = (db.query(CommentAction).filter(CommentAction.action == action, CommentAction.executed_at >= since)
+              .order_by(CommentAction.executed_at.desc()).limit(5).all())
+    if len(recent) == 5 and all(a.status == "failed" for a in recent):
+        until = utcnow() + timedelta(hours=1)
+        settings.set_(db, f"breaker.{action}", until.isoformat())
+        activity.notify(db, "circuit_breaker", f"Automatic {action}s paused for 1 hour",
+                        "5 consecutive failures - paused automatically. See Account Health.", level="warning",
+                        dedupe_key=f"breaker:{action}", dedupe_hours=1)
+        activity.log(db, "account_health", f"Circuit breaker opened for {action}", "warn")
+
+
+def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_factory=None) -> dict:
+    """Execute queued actions whose grace period elapsed. Safe to call repeatedly."""
+    now = utcnow()
+    due = (db.query(CommentAction).filter(CommentAction.status == "queued", CommentAction.not_before <= now)
+           .order_by(CommentAction.action.asc(), CommentAction.id).limit(limit).all())  # hide, like, reply, unlike
+    stats = {"done": 0, "failed": 0, "cancelled": 0, "deferred": 0}
+    if not due:
+        return stats
+    acct = igacct.active_account(db)
+    client = None
+    for a in due:
+        c = db.get(Comment, a.comment_id)
+        pol = POLICY_FOR[a.action]
+        owner_initiated = a.initiated_by == "owner"
+        if pol not in agent_actions:
+            a.status, a.error = "failed", "agent not permitted"
+            stats["failed"] += 1
+            continue
+        d = policy.evaluate(db, pol, owner_approved=owner_initiated)
+        if not d.allowed:
+            a.status, a.cancel_reason = "cancelled", d.reason
+            stats["cancelled"] += 1
+            _sync_status(c, a)
+            continue
+        if c.deleted:
+            a.status, a.cancel_reason = "cancelled", "comment deleted"
+            stats["cancelled"] += 1
+            continue
+        if breaker_open(db, a.action) and not owner_initiated:
+            stats["deferred"] += 1
+            continue
+        if a.action in HOURLY_SETTING and not owner_initiated:
+            hour_ago = now - timedelta(hours=1)
+            done_hour = db.query(CommentAction).filter(CommentAction.action == a.action, CommentAction.status == "done",
+                                                       CommentAction.executed_at >= hour_ago).count()
+            if done_hour >= int(settings.get(db, HOURLY_SETTING[a.action])):
+                a.not_before = now + timedelta(minutes=10)
+                stats["deferred"] += 1
+                continue
+            if a.action == "reply":
+                day_ago = now - timedelta(days=1)
+                done_day = db.query(CommentAction).filter(CommentAction.action == "reply", CommentAction.status == "done",
+                                                          CommentAction.executed_at >= day_ago).count()
+                if done_day >= int(settings.get(db, "comments.max_ai_replies_per_day")):
+                    a.not_before = now + timedelta(hours=1)
+                    stats["deferred"] += 1
+                    continue
+        if a.action == "reply":
+            # Owner replied manually meanwhile? (local knowledge)
+            human = db.query(ReplyRecord).filter_by(parent_ig_id=c.ig_comment_id, provenance="human").first()
+            if human:
+                a.status, a.cancel_reason = "cancelled", "owner replied manually"
+                c.reply_status = "cancelled"
+                stats["cancelled"] += 1
+                continue
+            if c.reply_status == "posted":
+                a.status, a.cancel_reason = "cancelled", "already replied"
+                stats["cancelled"] += 1
+                continue
+        try:
+            client = client or (client_factory(db) if client_factory else igacct.client_for(db, acct))
+            if a.action == "reply":
+                # Fresh check against Instagram: comment still exists + no owner reply yet.
+                try:
+                    live = client.get_comment(c.ig_comment_id)
+                except GraphError as e:
+                    if e.kind == "unsupported" or e.status == 404:
+                        mark_deleted(db, c)
+                        a.status, a.cancel_reason = "cancelled", "comment no longer exists"
+                        stats["cancelled"] += 1
+                        continue
+                    raise
+                if live.get("hidden"):
+                    a.status, a.cancel_reason = "cancelled", "comment is hidden"
+                    stats["cancelled"] += 1
+                    continue
+                owner = owner_username(db)
+                for page, _ in client.paginate(f"{c.ig_comment_id}/replies", fields="id,text,username,timestamp"):
+                    for r in page:
+                        if (r.get("username") or "").lower() == owner:
+                            rc, _new = ingest(db, {**r, "parent_id": c.ig_comment_id}, media=db.get(Media, c.media_id) if c.media_id else None,
+                                              via="poll", historical=False)
+                            if not db.query(ReplyRecord).filter_by(ig_comment_id=rc.ig_comment_id, provenance="ai").first():
+                                a.status, a.cancel_reason = "cancelled", "owner replied manually"
+                    break
+                if a.status == "cancelled":
+                    c.reply_status = "cancelled"
+                    stats["cancelled"] += 1
+                    continue
+                res = client.reply_to_comment(c.ig_comment_id, a.payload["text"])
+                a.ig_object_id = str(res.get("id")) if res.get("id") else None
+                db.add(ReplyRecord(ig_comment_id=a.ig_object_id or f"pending:{a.id}", parent_ig_id=c.ig_comment_id,
+                                   text=a.payload["text"], provenance="ai", ai_action_id=a.id))
+                c.reply_status = "posted"
+            elif a.action == "like":
+                style = settings.get(db, "ig.like_endpoint_style")
+                client.like_comment(acct.ig_user_id, c.ig_comment_id, style)
+                c.like_status = "liked"
+                igacct.set_cap(db, "comment_likes", "authorized", "verified by a successful live like")
+            elif a.action == "unlike":
+                client.unlike_comment(acct.ig_user_id, c.ig_comment_id, settings.get(db, "ig.like_endpoint_style"))
+                c.like_status = "unliked"
+            elif a.action == "hide":
+                client.hide_comment(c.ig_comment_id, True)
+                c.hidden = True
+            a.status, a.executed_at, a.result = "done", utcnow(), {"ok": True}
+            stats["done"] += 1
+            activity.log(db, "community_engagement",
+                         {"like": "Comment successfully liked", "reply": "Context-aware public reply published",
+                          "unlike": "Comment unliked (owner request)", "hide": "Spam comment hidden"}[a.action],
+                         "ok", source="instagram_graph_api", external_write=True,
+                         evidence={"comment_id": c.ig_comment_id, "action_id": a.id, "text": a.payload.get("text")})
+        except GraphError as e:
+            a.attempts += 1
+            a.executed_at = utcnow()
+            a.error = f"{e.kind}: {e}"
+            if e.kind == "token" and acct:
+                igacct.mark_token_failure(db, acct, e)
+            if a.action == "like" and e.kind in ("unsupported", "permission"):
+                igacct.set_cap(db, "comment_likes", "requires_app_review" if e.kind == "permission" else "unavailable",
+                               f"probe: {e}")
+            if e.kind in ("throttled", "network", "transient") and a.attempts < 5:
+                a.not_before = utcnow() + timedelta(minutes=2 * a.attempts)
+                stats["deferred"] += 1
+            else:
+                a.status = "failed"
+                stats["failed"] += 1
+                _sync_status(c, a)
+                activity.log(db, "community_engagement", f"{a.action} failed", "failed", source="instagram_graph_api",
+                             error=str(e), external_write=True, evidence={"comment_id": c.ig_comment_id})
+                _trip_breaker_if_needed(db, a.action)
+    return stats
+
+
+def _sync_status(c: Comment, a: CommentAction) -> None:
+    if a.action == "like":
+        c.like_status = "failed" if a.status == "failed" else ("skipped" if a.status == "cancelled" else c.like_status)
+    elif a.action == "reply":
+        c.reply_status = "failed" if a.status == "failed" else ("cancelled" if a.status == "cancelled" else c.reply_status)
+
+
+def emergency_stop(db: Session) -> int:
+    """AUTOPILOT OFF: cancel every pending external write."""
+    settings.set_(db, "autopilot.enabled", False)
+    n = 0
+    for a in db.query(CommentAction).filter(CommentAction.status == "queued", CommentAction.initiated_by != "owner"):
+        a.status, a.cancel_reason = "cancelled", "emergency stop"
+        n += 1
+    from ..models import PublishItem
+    for p in db.query(PublishItem).filter(PublishItem.status == "pending"):
+        p.status, p.error = "cancelled", "emergency stop"
+        n += 1
+    activity.log(db, "security_policy", "AUTOPILOT OFF - emergency stop", "ok", result=f"{n} pending external writes cancelled")
+    return n

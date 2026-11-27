@@ -1,0 +1,53 @@
+"""Metric definitions. Every metric shown in the UI carries source + definition.
+
+Names follow the Instagram Media/User Insights references (Graph API v26.0). Metrics that
+are not returned for a given media item are stored with available=False and shown as N/A.
+"""
+from __future__ import annotations
+
+MEDIA_METRICS: dict[str, dict] = {
+    "views": {"label": "Views", "def": "Total times the media was played or displayed (Instagram).", "unique": False},
+    "reach": {"label": "Reach", "def": "Unique accounts that saw the media at least once (estimated). Not additive across posts or periods.", "unique": True},
+    "likes": {"label": "Likes", "def": "Likes on the media.", "unique": False},
+    "comments": {"label": "Comments", "def": "Comments on the media.", "unique": False},
+    "shares": {"label": "Shares", "def": "Times the media was shared.", "unique": False},
+    "saved": {"label": "Saves", "def": "Unique saves of the media.", "unique": False},
+    "reposts": {"label": "Reposts", "def": "Times the media was reposted (added to Insights Dec 2025).", "unique": False},
+    "total_interactions": {"label": "Interactions", "def": "Likes + saves + comments + shares (minus unlikes/unsaves/deleted comments).", "unique": False},
+    "ig_reels_avg_watch_time": {"label": "Avg watch time", "def": "Average time spent playing the Reel (ms).", "unique": False, "unit": "ms"},
+    "ig_reels_video_view_total_time": {"label": "Total watch time", "def": "Total time the Reel was played, including replays (ms).", "unique": False, "unit": "ms"},
+    "reels_skip_rate": {"label": "Skip rate", "def": "Share of initial views that skipped in the first 3 seconds. Only returned with enough views.", "unique": False, "unit": "pct"},
+    "facebook_views": {"label": "Facebook views", "def": "Views from Facebook only (crossposted / recommended).", "unique": False, "cross_platform": True},
+    "crossposted_views": {"label": "Crossposted views", "def": "Total plays across Instagram AND Facebook for crossposted Reels - cross-platform aggregate.", "unique": False, "cross_platform": True},
+    "follows": {"label": "Follows", "def": "Accounts that followed after viewing this post (where Instagram attributes it).", "unique": False},
+    "profile_visits": {"label": "Profile visits", "def": "Profile visits from this media (where supported).", "unique": False},
+}
+
+# Metrics requested per media product type. Unknown/unsupported ones come back as errors and
+# are recorded as unavailable for that item - never zero.
+REEL_METRICS = ["views", "reach", "likes", "comments", "shares", "saved", "total_interactions",
+                "ig_reels_avg_watch_time", "ig_reels_video_view_total_time", "reels_skip_rate", "reposts"]
+REEL_OPTIONAL = ["crossposted_views", "facebook_views"]
+FEED_METRICS = ["views", "reach", "likes", "comments", "shares", "saved", "total_interactions", "follows", "profile_visits"]
+STORY_METRICS = ["views", "reach", "shares", "total_interactions", "follows", "profile_visits"]
+
+ACCOUNT_METRICS: dict[str, dict] = {
+    "followers_count": {"label": "Followers", "def": "Current follower count (field on IG User). Snapshot - history only exists from when this app started recording.", "period": "snapshot"},
+    "follower_count": {"label": "New followers (daily)", "def": "Net new followers per day reported by Instagram (last 30 days only).", "period": "day"},
+    "reach": {"label": "Account reach", "def": "Unique accounts reached in the period. Never summed across periods.", "period": "day", "unique": True},
+    "views": {"label": "Account views", "def": "Total views of content in the period.", "period": "day", "metric_type": "total_value"},
+    "accounts_engaged": {"label": "Accounts engaged", "def": "Unique accounts that interacted with content in the period.", "period": "day", "metric_type": "total_value", "unique": True},
+    "total_interactions": {"label": "Interactions", "def": "Interactions in the period.", "period": "day", "metric_type": "total_value"},
+    "profile_links_taps": {"label": "Profile link taps", "def": "Taps on profile links.", "period": "day", "metric_type": "total_value"},
+    "follows_and_unfollows": {"label": "Follows / unfollows", "def": "Follows and unfollows in the period (breakdown follow_type).", "period": "day", "metric_type": "total_value"},
+}
+
+CHECKPOINTS_H = [1, 3, 6, 12, 24, 48, 72, 168, 720]
+
+
+def checkpoint_for_age(age_h: float, tolerance: float = 0.25) -> str | None:
+    """Return the checkpoint label if a snapshot taken at age_h is close enough to one."""
+    for cp in CHECKPOINTS_H:
+        if abs(age_h - cp) <= max(0.5, cp * tolerance):
+            return f"{cp}h"
+    return None

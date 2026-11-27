@@ -1,0 +1,10 @@
+AK Growth Studio 2.0 - private software for the owner of @Akhuzai.
+
+Included third-party components keep their own licenses:
+- Python 3.12 (PSF License)            runtime\python\LICENSE.txt
+- FFmpeg / FFprobe (LGPL/GPL builds)   https://ffmpeg.org/legal.html
+- Python packages listed in docs\LICENSES.md of the source package
+  (FastAPI, SQLAlchemy, NumPy, OpenCV, Pillow, cryptography, ...).
+
+The application uses only official Meta (Instagram) APIs and never accesses
+Instagram Direct Messages. Data stays on this computer.

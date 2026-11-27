@@ -1,0 +1,138 @@
+"""Official Content Publishing (Reels via resumable upload - no public media hosting needed).
+
+Modes (settings 'publishing.mode'):
+  prepare_only         - default. Nothing is ever published by the app.
+  approved_queue       - publishes only PublishItems the owner approved, at their scheduled time.
+  restricted_autopilot - may also publish from the designated publish folder within the owner's
+                         explicit policy (categories, frequency, windows, quality, audio, sponsors).
+Trial Reels (trial_params) require 'publishing.trial_reels_allowed'. Existing posts are never deleted.
+"""
+from __future__ import annotations
+
+import time
+from datetime import timedelta
+from pathlib import Path
+
+from sqlalchemy.orm import Session
+
+from .. import activity, policy, settings
+from ..models import LocalAsset, PublishItem, WatchedFolder, utcnow
+from .account import active_account, client_for, set_cap
+from .graph import GraphClient, GraphError
+
+RUPLOAD = "https://rupload.facebook.com/ig-api-upload"
+
+
+def autopilot_violations(db: Session, item: PublishItem, asset: LocalAsset) -> list[str]:
+    pol = settings.get(db, "publishing.autopilot_policy") or {}
+    v = []
+    folder = db.get(WatchedFolder, asset.folder_id) if asset.folder_id else None
+    if not folder or not folder.is_publish_folder:
+        v.append("asset is not in the designated approved publish folder")
+    cats = pol.get("categories") or []
+    cat = ((asset.tags or {}).get("category") or {}).get("value")
+    if cats and cat not in cats:
+        v.append(f"category '{cat}' not in approved categories")
+    q = float((asset.scores or {}).get("quality", 0))
+    if q < float(pol.get("min_quality", 0.65)):
+        v.append(f"quality {q:.2f} below policy minimum")
+    if pol.get("require_original_audio") and ((asset.tags or {}).get("music_like") or {}).get("value"):
+        v.append("music-like audio detected; policy requires original audio (copyright safety)")
+    if item.partnership_sponsor_ids and not pol.get("allow_sponsored"):
+        v.append("sponsored content not allowed on autopilot")
+    now_bh = utcnow() + timedelta(hours=3)
+    wins = pol.get("windows") or []
+    if wins and not any(w.get("dow") in (None, now_bh.weekday()) and w["start"] <= now_bh.strftime("%H:%M") < w["end"] for w in wins):
+        v.append("outside allowed posting windows")
+    day = db.query(PublishItem).filter(PublishItem.status == "published", PublishItem.created_at >= utcnow() - timedelta(days=1)).count()
+    week = db.query(PublishItem).filter(PublishItem.status == "published", PublishItem.created_at >= utcnow() - timedelta(days=7)).count()
+    if day >= int(pol.get("max_per_day", 1)):
+        v.append("daily publishing limit reached")
+    if week >= int(pol.get("max_per_week", 4)):
+        v.append("weekly publishing limit reached")
+    return v
+
+
+def _wait_container(client: GraphClient, cid: str, timeout_s: int = 900, sleep=time.sleep) -> dict:
+    t0 = time.time()
+    while True:
+        st = client.get(cid, fields="status_code,status")
+        code = st.get("status_code")
+        if code in ("FINISHED", "PUBLISHED"):
+            return st
+        if code in ("ERROR", "EXPIRED"):
+            raise GraphError(f"container {code}: {st.get('status')}", kind="error")
+        if time.time() - t0 > timeout_s:
+            raise GraphError("container processing timed out", kind="transient")
+        sleep(10)
+
+
+def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], client: GraphClient | None = None,
+                 sleep=time.sleep) -> dict:
+    asset = db.get(LocalAsset, item.asset_id)
+    if not asset or not Path(asset.path).exists():
+        item.status, item.error = "failed", "source file not available"
+        return {"failed": item.error}
+    mode = settings.get(db, "publishing.mode")
+    if item.mode == "restricted_autopilot":
+        action = "publish_autopilot"
+        bad = autopilot_violations(db, item, asset)
+        if bad:
+            item.error = "; ".join(bad)
+            return {"blocked": bad}
+    else:
+        action = "publish_approved"
+        if not item.approved_by_owner:
+            return {"blocked": ["not approved by owner"]}
+    if action not in agent_actions:
+        raise policy.PolicyViolation("agent not permitted to publish")
+    policy.require(db, action)
+    if item.trial:
+        policy.require(db, "publish_trial_reel")
+    if mode == "prepare_only":
+        return {"blocked": ["prepare only"]}
+    acct = active_account(db)
+    client = client or client_for(db, acct)
+    lim = client.publishing_limit(acct.ig_user_id)
+    usage = (lim.get("data") or [{}])[0]
+    if usage.get("quota_usage", 0) >= (usage.get("config") or {}).get("quota_total", 50):
+        item.error = "Instagram 24h publishing quota reached"
+        return {"blocked": [item.error]}
+    data = {"media_type": "REELS", "upload_type": "resumable", "caption": item.caption, "share_to_feed": "true"}
+    if item.cover_offset_ms is not None:
+        data["thumb_offset"] = item.cover_offset_ms
+    if item.trial:
+        data["trial_params"] = {"graduation_strategy": item.trial_graduation or "MANUAL"}
+    if item.is_ai_generated:
+        data["is_ai_generated"] = "true"
+    item.status = "uploading"
+    db.flush()
+    c = client.post(f"{acct.ig_user_id}/media", **data)
+    item.container_id = str(c["id"])
+    size = Path(asset.path).stat().st_size
+    with open(asset.path, "rb") as f:
+        client.request("POST", f"{RUPLOAD}/{client.version}/{item.container_id}",
+                       headers={"Authorization": f"OAuth {client.token}", "offset": "0", "file_size": str(size)},
+                       content=f.read())
+    item.status = "processing"
+    db.flush()
+    _wait_container(client, item.container_id, sleep=sleep)
+    pub = client.post(f"{acct.ig_user_id}/media_publish", creation_id=item.container_id)
+    item.published_ig_media_id = str(pub.get("id"))
+    item.status = "published"
+    asset.published_media_id = None  # linked once the sync imports the new media
+    set_cap(db, "publishing", "authorized", "published successfully")
+    if item.trial:
+        set_cap(db, "trial_reels", "authorized", "trial reel published")
+    activity.log(db, "publishing_strategist", "Reel published" + (" (Trial Reel)" if item.trial else ""), "ok",
+                 source="instagram_graph_api", external_write=True,
+                 evidence={"asset": asset.filename, "ig_media_id": item.published_ig_media_id, "mode": item.mode})
+    activity.notify(db, "published", "Reel published", asset.filename, level="info", ref={"publish_item": item.id})
+    return {"published": item.published_ig_media_id}
+
+
+def due_items(db: Session) -> list[PublishItem]:
+    now = utcnow()
+    return (db.query(PublishItem).filter(PublishItem.status == "pending",
+                                         (PublishItem.scheduled_for.is_(None)) | (PublishItem.scheduled_for <= now))
+            .order_by(PublishItem.scheduled_for).limit(3).all())

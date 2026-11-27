@@ -1,0 +1,145 @@
+# Test results
+
+**Run:** 2026-11-27, Linux container (Python 3.13.18, FFmpeg 6.1.1, Node 22, Chromium via Playwright).
+**Result:** **76 passed, 0 failed** (`cd backend && AKGS_DISABLE_KEYRING=1 python -m pytest -v tests/`, 24.7 s).
+
+## What kind of tests these are
+| Type | Real or mocked |
+|---|---|
+| Policy / DM exclusion / security / auth / CSRF / path traversal | Real application code; real HTTP via FastAPI TestClient |
+| Instagram Graph API (sync, insights, comments, likes, replies, publishing, OAuth) | **MOCKED** — a stateful fake Graph API (`tests/conftest.py::FakeMeta`) over `httpx.MockTransport`. **Not** a live Instagram account. |
+| AI (classification, reply drafting, captions) | **MOCKED** — a fake local "Ollama" provider returning schema-shaped JSON. Real router: budgets, caching, consent, cost accounting. |
+| Media analysis, covers, edit previews, folder watching | **Real** — videos generated with FFmpeg (`testsrc2` + tones) and analysed with real FFmpeg/OpenCV/NumPy |
+| Backup / restore / migration | Real SQLite files |
+| Webhook relay | Real relay FastAPI app, signature verification and HMAC pull, bridged in-process |
+
+## Acceptance scenarios (brief §64)
+| # | Scenario | Evidence | Status |
+|---|---|---|---|
+| 1 | Install & start | `test_01_02…`, sidecar binary smoke run, desktop shell under Xvfb started sidecar | ✅ (Linux) |
+| 2 | Phone on same network | LAN client allowed / public IP refused (`test_01_02…`); Playwright iPhone 14 viewport | ✅ mocked network |
+| 3 | Connect account (OAuth) | `test_03_oauth_connect_facebook_login` | ✅ mocked |
+| 4 | Historical discovery | `test_04…` (120 posts, paginated, resumable) | ✅ mocked |
+| 5 | Analyse historical video without upload | `test_05…` (real video bytes served by fake CDN) | ✅ mocked API, real analysis |
+| 6 | Detect new Reel | `test_04_historical_discovery_and_06…` | ✅ mocked |
+| 7 | Detect new comments | `test_07_to_10…` | ✅ mocked |
+| 8 | Like eligible comment | `test_07_to_10…`; permission-missing path `test_like_permission_missing…` | ✅ mocked — live endpoint unverified |
+| 9 | Context-aware safe reply | `test_07_to_10…`, `test_13b_verified_fact_is_used` | ✅ mocked |
+| 10 | No duplicate replies/likes | `test_07_to_10…` | ✅ |
+| 11 | Manual owner reply cancels AI reply | `test_11…` | ✅ mocked |
+| 12 | Learn from corrections | `test_12…` | ✅ |
+| 13 | Escalate sensitive/uncertain | `test_13_escalates…` ×3 | ✅ |
+| 14 | No DM permissions/capabilities | `test_policy_and_dm.py` (12 tests) | ✅ |
+| 15 | Detect new local video | `test_15_to_18…` | ✅ real files |
+| 16 | Analyse video + recommendations | `test_15_to_18…` | ✅ real |
+| 17 | Rank unpublished videos | `test_15_to_18…` | ✅ |
+| 18 | Daily action plan | `test_15_to_18…` | ✅ |
+| 19 | Unusual performance change | `test_19_viral_radar…` | ✅ synthetic snapshots |
+| 20 | Resume interrupted jobs | `test_20_21…` | ✅ |
+| 21 | Data persists after restart | `test_20_21…`, backup/restore test | ✅ |
+| 22 | Enforce automation permissions | `test_22_27…`, `test_agent_cannot_exceed_allowlist`, `test_autopilot_off_blocks_external_writes` | ✅ |
+| 23 | Respect AI spending limits | `test_23…` | ✅ |
+| 24 | Prevent unauthorized access | `test_24…`, `test_path_traversal_blocked` | ✅ |
+| 25 | Demo/real isolation | `test_25…` | ✅ |
+| 26 | Unavailable metrics shown honestly | `test_26…` | ✅ mocked |
+| 27 | Emergency stop | `test_22_27…` | ✅ |
+
+## UI verification (Playwright, real server in Demo mode)
+- All **32 routes** load with **0 page errors, 0 console errors and 0 failed API calls** (desktop 1440×900).
+- Arabic RTL layout mirrors correctly; iPhone 14 viewport shows **no horizontal overflow** on Today, Comments, Library, Analytics or Automation; the bottom navigation and "More" sheet work.
+- Bugs found and fixed during this pass: the `/api/ai/costs` SQL cast; Chat crashing because `scrollIntoView()` returns a Promise; a per-route error boundary added.
+
+## Build verification
+| Item | Result |
+|---|---|
+| Frontend `tsc -b` + `vite build` | ✅ |
+| PyInstaller sidecar (Linux x86_64) | ✅ built, 134 MB; `--version` ✅; `serve` → `/api/ping` 200 and UI index 200 |
+| Tauri shell `cargo build` | ✅ 0 warnings |
+| Tauri shell run under Xvfb | ✅ started the sidecar itself; API reachable |
+| `tauri build --bundles deb` | ✅ `AK Growth Studio_2.0.0_amd64.deb` (131 MiB) containing `ak-growth-studio` + `akgs-server` |
+| Windows NSIS `.exe` | ⬜ **not built here** — `release.yml` on `windows-latest` |
+| macOS `.dmg` (arm64/x64) | ⬜ **not built here** — `release.yml` on `macos-15` / `macos-15-intel` |
+| Live Instagram account tests | ⬜ **not run** — needs your Meta app credentials and authorization |
+
+## Full test list
+| test | result |
+|---|---|
+| `test_acceptance.py::test_01_02_app_starts_and_lan_device_allowed_public_blocked` | PASSED |
+| `test_acceptance.py::test_03_oauth_connect_facebook_login` | PASSED |
+| `test_acceptance.py::test_04_historical_discovery_and_06_new_reel_detection` | PASSED |
+| `test_acceptance.py::test_05_analyze_published_video_without_manual_upload` | PASSED |
+| `test_acceptance.py::test_07_to_10_comment_like_reply_no_duplicates` | PASSED |
+| `test_acceptance.py::test_11_owner_manual_reply_cancels_pending_ai_reply` | PASSED |
+| `test_acceptance.py::test_12_learns_from_owner_correction` | PASSED |
+| `test_acceptance.py::test_13_escalates_sensitive_or_unverified[interested` | PASSED |
+| `test_acceptance.py::test_13_escalates_sensitive_or_unverified[what` | PASSED |
+| `test_acceptance.py::test_13_escalates_sensitive_or_unverified[how` | PASSED |
+| `test_acceptance.py::test_13b_verified_fact_is_used` | PASSED |
+| `test_acceptance.py::test_prompt_injection_comment_has_no_effect` | PASSED |
+| `test_acceptance.py::test_15_to_18_local_folder_to_daily_plan` | PASSED |
+| `test_acceptance.py::test_19_viral_radar_detects_unusual_growth` | PASSED |
+| `test_acceptance.py::test_20_21_interrupted_jobs_resume_and_data_persists` | PASSED |
+| `test_acceptance.py::test_22_27_emergency_stop_cancels_pending_and_blocks` | PASSED |
+| `test_acceptance.py::test_23_ai_budget_respected_with_fallback` | PASSED |
+| `test_acceptance.py::test_24_unauthorized_access_blocked` | PASSED |
+| `test_acceptance.py::test_25_demo_and_real_isolated` | PASSED |
+| `test_acceptance.py::test_26_unavailable_metrics_shown_as_na_not_zero` | PASSED |
+| `test_acceptance.py::test_rate_limit_backoff_then_success` | PASSED |
+| `test_acceptance.py::test_like_permission_missing_is_reported_honestly` | PASSED |
+| `test_acceptance.py::test_deleted_comment_cancels_reply` | PASSED |
+| `test_comment_units.py::test_language[Amazing` | PASSED |
+| `test_comment_units.py::test_language[\u0645\u0627` | PASSED |
+| `test_comment_units.py::test_language[\U0001f525\U0001f525\U0001f525-emoji]` | PASSED |
+| `test_comment_units.py::test_language[mashallah` | PASSED |
+| `test_comment_units.py::test_gulf_dialect_detected` | PASSED |
+| `test_comment_units.py::test_emoji_only` | PASSED |
+| `test_comment_units.py::test_safety_screen[check` | PASSED |
+| `test_comment_units.py::test_safety_screen[Buy` | PASSED |
+| `test_comment_units.py::test_safety_screen[Your` | PASSED |
+| `test_comment_units.py::test_safety_screen[I` | PASSED |
+| `test_comment_units.py::test_safety_screen[you` | PASSED |
+| `test_comment_units.py::test_safety_screen[\u0627\u0646\u062a` | PASSED |
+| `test_comment_units.py::test_safety_screen[Ignore` | PASSED |
+| `test_comment_units.py::test_safety_screen[let's` | PASSED |
+| `test_comment_units.py::test_safety_no_false_positive` | PASSED |
+| `test_comment_units.py::test_heuristic_intents[\u0634\u0646\u0648` | PASSED |
+| `test_comment_units.py::test_heuristic_intents[\u0628\u0643\u0645` | PASSED |
+| `test_comment_units.py::test_heuristic_intents[\u0648\u064a\u0646` | PASSED |
+| `test_comment_units.py::test_heuristic_intents[Amazing` | PASSED |
+| `test_comment_units.py::test_heuristic_intents[\U0001f525\U0001f525-emoji_reaction]` | PASSED |
+| `test_comment_units.py::test_heuristic_intents[@friend1` | PASSED |
+| `test_comment_units.py::test_heuristic_intents[more` | PASSED |
+| `test_comment_units.py::test_heuristic_intents[interested` | PASSED |
+| `test_comment_units.py::test_decisions` | PASSED |
+| `test_comment_units.py::test_qc_blocks_unverified_claims_and_bad_style` | PASSED |
+| `test_comment_units.py::test_global_camera_fact_not_used_for_specific_video` | PASSED |
+| `test_infra.py::test_webhook_signature_verification` | PASSED |
+| `test_infra.py::test_direct_webhook_endpoint_dedupes_and_ingests` | PASSED |
+| `test_infra.py::test_webhooks_disabled_unless_direct_mode` | PASSED |
+| `test_infra.py::test_relay_end_to_end` | PASSED |
+| `test_infra.py::test_backup_restore_and_migration_roundtrip` | PASSED |
+| `test_infra.py::test_publishing_modes` | PASSED |
+| `test_infra.py::test_caption_format` | PASSED |
+| `test_infra.py::test_api_contract_smoke_all_get_endpoints` | PASSED |
+| `test_infra.py::test_path_traversal_blocked` | PASSED |
+| `test_infra.py::test_scheduler_threads_start_and_stop` | PASSED |
+| `test_infra.py::test_fallback_replies_vary_and_use_owner_voice` | PASSED |
+| `test_policy_and_dm.py::test_no_messaging_scopes_requested` | PASSED |
+| `test_policy_and_dm.py::test_graph_client_blocks_dm_paths[17841/conversations]` | PASSED |
+| `test_policy_and_dm.py::test_graph_client_blocks_dm_paths[me/messages]` | PASSED |
+| `test_policy_and_dm.py::test_graph_client_blocks_dm_paths[123/private_replies]` | PASSED |
+| `test_policy_and_dm.py::test_graph_client_blocks_dm_paths[17841/conversations?platform=instagram]` | PASSED |
+| `test_policy_and_dm.py::test_graph_client_blocks_dm_paths[me/messenger_profile]` | PASSED |
+| `test_policy_and_dm.py::test_graph_client_blocks_dm_paths[17841/follows]` | PASSED |
+| `test_policy_and_dm.py::test_graph_client_blocks_messaging_params_and_fields` | PASSED |
+| `test_policy_and_dm.py::test_public_reply_param_still_allowed` | PASSED |
+| `test_policy_and_dm.py::test_prohibited_actions_never_allowed` | PASSED |
+| `test_policy_and_dm.py::test_dm_setting_cannot_be_created` | PASSED |
+| `test_policy_and_dm.py::test_autopilot_off_blocks_external_writes` | PASSED |
+| `test_policy_and_dm.py::test_publishing_defaults_to_prepare_only` | PASSED |
+| `test_policy_and_dm.py::test_agent_cannot_exceed_allowlist` | PASSED |
+| `test_policy_and_dm.py::test_no_agent_owns_messaging_or_settings_tools` | PASSED |
+| `test_policy_and_dm.py::test_webhook_messaging_fields_rejected` | PASSED |
+
+## 2026-11-28 session
+- No test suite was run in this session (the container had no Python dependencies and no package network access). Only the workflow files changed: `release.yml` and `ci.yml` were parsed successfully as YAML. Their first real run on GitHub Actions is still pending.

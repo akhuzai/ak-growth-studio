@@ -1,0 +1,188 @@
+import { lazy, Suspense, useEffect, useState } from "react";
+import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import {
+  Activity, BarChart3, Bell, Bot, Brain, CalendarDays, Camera, ClipboardList, Cpu, DollarSign, Dna, Film, FlaskConical,
+  Gauge, HardDrive, Home, Languages, LayoutGrid, LineChart, Lock, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon,
+  Network, Radar, Rocket, Settings, Shield, Sparkles, Sun, Target, TrendingUp, Type, Users, Video, Wand2,
+} from "lucide-react";
+import { api, post, setCsrf, useApi } from "./api";
+import { useI18n } from "./i18n";
+import { ErrorBoundary, Loading, Toggle } from "./components/ui";
+import Login from "./pages/Login";
+
+const P = (f: () => Promise<any>) => lazy(f);
+const pages = {
+  today: P(() => import("./pages/Today")), analytics: P(() => import("./pages/Analytics")), viral: P(() => import("./pages/Viral")),
+  reels: P(() => import("./pages/Reels")), library: P(() => import("./pages/Library")), next: P(() => import("./pages/PublishNext")),
+  editor: P(() => import("./pages/Editor")), captions: P(() => import("./pages/Captions")), dna: P(() => import("./pages/Dna")),
+  calendar: P(() => import("./pages/Calendar")), trial: P(() => import("./pages/TrialReels")),
+  comments: P(() => import("./pages/Comments")), audience: P(() => import("./pages/Audience")), requests: P(() => import("./pages/Requests")),
+  voice: P(() => import("./pages/Voice")), chat: P(() => import("./pages/Chat")), trends: P(() => import("./pages/Trends")),
+  competitors: P(() => import("./pages/Competitors")), experiments: P(() => import("./pages/Experiments")),
+  planner: P(() => import("./pages/Planner")), sponsors: P(() => import("./pages/Sponsors")), reports: P(() => import("./pages/Reports")),
+  activity: P(() => import("./pages/ActivityPage")), agents: P(() => import("./pages/Agents")), health: P(() => import("./pages/Health")),
+  automation: P(() => import("./pages/Automation")), costs: P(() => import("./pages/Costs")), security: P(() => import("./pages/Security")),
+  backup: P(() => import("./pages/Backup")), network: P(() => import("./pages/NetworkPage")), setup: P(() => import("./pages/Setup")),
+  notifications: P(() => import("./pages/Notifications")),
+};
+
+type NavItem = { to: string; label: string; icon: any; page: keyof typeof pages };
+const NAV: { group: string; items: NavItem[] }[] = [
+  { group: "Overview", items: [
+    { to: "/", label: "Daily Command Center", icon: Home, page: "today" },
+    { to: "/analytics", label: "Account Analytics", icon: BarChart3, page: "analytics" },
+    { to: "/viral", label: "Viral Radar", icon: Radar, page: "viral" }] },
+  { group: "Content", items: [
+    { to: "/reels", label: "Reels Intelligence", icon: Film, page: "reels" },
+    { to: "/library", label: "Media Library", icon: LayoutGrid, page: "library" },
+    { to: "/next", label: "Publish Next", icon: Rocket, page: "next" },
+    { to: "/editor", label: "Video Editor", icon: Wand2, page: "editor" },
+    { to: "/captions", label: "Caption Studio", icon: Type, page: "captions" },
+    { to: "/dna", label: "Content DNA", icon: Dna, page: "dna" },
+    { to: "/calendar", label: "Content Calendar", icon: CalendarDays, page: "calendar" },
+    { to: "/trial", label: "Trial Reels", icon: FlaskConical, page: "trial" }] },
+  { group: "Community", items: [
+    { to: "/comments", label: "Public Comment Center", icon: MessageCircle, page: "comments" },
+    { to: "/audience", label: "Audience Intelligence", icon: Users, page: "audience" },
+    { to: "/requests", label: "Audience Requests", icon: Megaphone, page: "requests" },
+    { to: "/voice", label: "Brand Voice", icon: MessagesSquare, page: "voice" }] },
+  { group: "Strategy", items: [
+    { to: "/chat", label: "AI Chat", icon: Sparkles, page: "chat" },
+    { to: "/trends", label: "Trends", icon: TrendingUp, page: "trends" },
+    { to: "/competitors", label: "Competitor Intelligence", icon: Target, page: "competitors" },
+    { to: "/experiments", label: "Experiments", icon: Brain, page: "experiments" },
+    { to: "/planner", label: "Shooting Planner", icon: Camera, page: "planner" },
+    { to: "/sponsors", label: "Sponsorships", icon: DollarSign, page: "sponsors" },
+    { to: "/reports", label: "Reports", icon: ClipboardList, page: "reports" }] },
+  { group: "System", items: [
+    { to: "/activity", label: "Autonomous Activity", icon: Activity, page: "activity" },
+    { to: "/agents", label: "Agent Management", icon: Bot, page: "agents" },
+    { to: "/health", label: "Account Health", icon: Gauge, page: "health" },
+    { to: "/automation", label: "Automation Settings", icon: Settings, page: "automation" },
+    { to: "/costs", label: "AI Costs", icon: Cpu, page: "costs" },
+    { to: "/security", label: "Security", icon: Shield, page: "security" },
+    { to: "/backup", label: "Backup", icon: HardDrive, page: "backup" },
+    { to: "/network", label: "Network Access", icon: Network, page: "network" }] },
+];
+const MOBILE = [
+  { to: "/", label: "Today", icon: Home }, { to: "/comments", label: "Comments", icon: MessageCircle },
+  { to: "/library", label: "Library", icon: Video }, { to: "/analytics", label: "Analytics", icon: LineChart },
+];
+
+function Shell({ mode, onLogout }: { mode: string; onLogout: () => void }) {
+  const { t, lang, setLang, theme, setTheme } = useI18n();
+  const loc = useLocation();
+  const [more, setMore] = useState(false);
+  const status = useApi<any>("/api/setup/status", [loc.pathname], 30000);
+  const notes = useApi<any[]>("/api/notifications?unread=true", [], 30000);
+  const autopilot = !!status.data?.autopilot;
+  useEffect(() => setMore(false), [loc.pathname]);
+  const toggleAutopilot = async (v: boolean) => {
+    if (!v || confirm("Turn AUTOPILOT ON? Automatic likes/replies will run within your Automation Settings.")) {
+      await post("/api/autopilot", { enabled: v });
+      status.reload();
+    }
+  };
+  const needsSetup = status.data && !status.data.completed && !loc.pathname.startsWith("/setup");
+  const navList = (
+    <nav className="space-y-5">
+      {NAV.map((g) => (
+        <div key={g.group}>
+          <div className="mb-1 px-3 text-[10px] font-semibold uppercase tracking-widest text-muted">{t(g.group)}</div>
+          {g.items.map((i) => (
+            <NavLink key={i.to} to={i.to} end={i.to === "/"}
+              className={({ isActive }) => `flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-[13px] ${isActive ? "bg-accent/15 font-medium text-fg" : "text-muted hover:bg-surface2 hover:text-fg"}`}>
+              <i.icon size={15} className="shrink-0" />{t(i.label)}
+            </NavLink>
+          ))}
+        </div>
+      ))}
+    </nav>
+  );
+  return (
+    <div className="flex h-full">
+      <aside className="hidden w-60 shrink-0 flex-col border-e border-line bg-surface/60 lg:flex">
+        <div className="flex items-center gap-2 px-4 py-4">
+          <img src="/icon.svg" className="h-8 w-8" alt="" />
+          <div><div className="text-sm font-semibold">AK Growth Studio</div><div className="text-[10px] text-muted">@Akhuzai · Bahrain</div></div>
+        </div>
+        <div className="flex-1 overflow-y-auto px-2 pb-4">{navList}</div>
+      </aside>
+      <div className="flex min-w-0 flex-1 flex-col">
+        {mode === "demo" && <div className="bg-warn px-4 py-1 text-center text-xs font-semibold text-black">DEMO MODE — synthetic data in a separate database. Nothing here is your real account.</div>}
+        <header className="flex items-center justify-between gap-3 border-b border-line bg-bg/80 px-4 py-2.5 backdrop-blur">
+          <div className="flex items-center gap-2 lg:hidden"><img src="/icon.svg" className="h-7 w-7" alt="" /><span className="hidden text-sm font-semibold sm:inline">AK Growth</span></div>
+          <div className="hidden text-xs text-muted lg:block">
+            {status.data?.instagram ? <>Connected as <b className="text-fg">@{status.data.instagram.username}</b> · {status.data.instagram.login_type} login</> : <NavLink to="/setup" className="text-accent2">Connect Instagram →</NavLink>}
+          </div>
+          <div className="flex items-center gap-3">
+            <div className={`flex items-center gap-2 rounded-full px-3 py-1 ${autopilot ? "bg-accent/20" : "bg-surface2"}`} title="Master switch for all external actions (emergency stop)">
+              <span className="text-[11px] font-bold tracking-wider">{t("AUTOPILOT")}</span>
+              <Toggle on={autopilot} onChange={toggleAutopilot} />
+              <span className={`text-[11px] font-bold ${autopilot ? "text-accent2" : "text-muted"}`}>{autopilot ? t("ON") : t("OFF")}</span>
+            </div>
+            <NavLink to="/notifications" className="relative rounded-lg p-1.5 hover:bg-surface2" aria-label="Notifications">
+              <Bell size={17} />
+              {!!notes.data?.length && <span className="absolute -end-0.5 -top-0.5 rounded-full bg-accent px-1 text-[9px] font-bold text-white">{notes.data.length}</span>}
+            </NavLink>
+            <button className="rounded-lg p-1.5 hover:bg-surface2" onClick={() => setLang(lang === "en" ? "ar" : "en")} title="English / العربية"><Languages size={17} /></button>
+            <button className="hidden rounded-lg p-1.5 hover:bg-surface2 sm:block" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} title="Theme">{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button>
+            <button className="hidden rounded-lg p-1.5 hover:bg-surface2 sm:block" onClick={onLogout} title={t("Sign out")}><LogOut size={17} /></button>
+          </div>
+        </header>
+        {needsSetup && <NavLink to="/setup" className="block bg-accent/15 px-4 py-2 text-center text-sm text-accent2">Finish the one-time setup to start autonomous operation →</NavLink>}
+        <main className="min-h-0 flex-1 overflow-y-auto pb-20 lg:pb-0">
+          <ErrorBoundary resetKey={loc.pathname}><Suspense fallback={<Loading />}>
+            <Routes>
+              {NAV.flatMap((g) => g.items).map((i) => { const C = pages[i.page]; return <Route key={i.to} path={i.to} element={<C />} />; })}
+              <Route path="/setup" element={<pages.setup />} />
+              <Route path="/notifications" element={<pages.notifications />} />
+              <Route path="*" element={<Navigate to="/" />} />
+            </Routes>
+          </Suspense></ErrorBoundary>
+        </main>
+        {/* Mobile: purpose-built bottom bar, not a shrunk sidebar */}
+        <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-surface/95 backdrop-blur lg:hidden">
+          {MOBILE.map((m) => (
+            <NavLink key={m.to} to={m.to} end={m.to === "/"} className={({ isActive }) => `flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] ${isActive ? "text-accent2" : "text-muted"}`}>
+              <m.icon size={20} />{t(m.label)}
+            </NavLink>
+          ))}
+          <button onClick={() => setMore(true)} className="flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] text-muted"><LayoutGrid size={20} />{t("More")}</button>
+        </nav>
+        {more && (
+          <div className="fixed inset-0 z-50 bg-black/60 lg:hidden" onClick={() => setMore(false)}>
+            <div className="safe-bottom absolute inset-x-0 bottom-0 max-h-[80vh] overflow-y-auto rounded-t-2xl border-t border-line bg-bg p-4" onClick={(e) => e.stopPropagation()}>
+              {navList}
+              <button onClick={onLogout} className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-surface2 py-2 text-sm"><Lock size={14} /> {t("Sign out")}</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const [auth, setAuth] = useState<any>(null);
+  const refresh = async () => {
+    const s = await api("/api/auth/state");
+    setCsrf(s.csrf);
+    setAuth(s);
+  };
+  useEffect(() => {
+    refresh().catch(() => setAuth({ error: true }));
+    const h = () => refresh();
+    window.addEventListener("akgs-unauthorized", h);
+    if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    return () => window.removeEventListener("akgs-unauthorized", h);
+  }, []);
+  if (!auth) return <Loading />;
+  if (auth.error) return <div className="p-8 text-center text-sm text-muted">Can't reach the AK Growth Studio service on this computer. Is it running?</div>;
+  if (!auth.logged_in) return <Login hasOwner={auth.has_owner} onDone={refresh} />;
+  return (
+    <HashRouter>
+      <Shell mode={auth.mode} onLogout={async () => { await post("/api/auth/logout"); refresh(); }} />
+    </HashRouter>
+  );
+}
