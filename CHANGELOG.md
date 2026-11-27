@@ -6,6 +6,7 @@
 - Release workflow (macOS): missing signing secrets arrived as empty strings, and Tauri then tried to import an empty certificate ("failed to import the signing certificate as a PKCS#12"). Secrets are now exported only when set, and unsigned Mac builds are ad-hoc signed (`-`). The duplicate manual keychain step was removed, since Tauri imports the certificate itself.
 - **Fix (Intel Mac):** the packaged server crashed on start with `Symbol not found: _SSL_get0_group_name`. `cryptography` has no Intel-Mac wheel, so pip built it against Homebrew's shared OpenSSL, which clashed in the PyInstaller bundle with Python's older `libssl.3.dylib`. The Intel build now links OpenSSL statically and checks with `otool` that no shared OpenSSL remains.
 - Release workflow: the sidecar smoke test now starts the real server (temporary data folder, port 8799) instead of only `--version`, so import and startup errors fail fast, before the Tauri build.
+- Release job: if the `v*` release already exists (created on github.com), it attaches the installers to it instead of failing.
 - CI: replaced the broken `FedericoCarboni/setup-ffmpeg@v3` action with apt/brew/choco.
 - INSTALL.md: new DMG file names and the `xattr -cr` fix for unsigned apps on macOS.
 

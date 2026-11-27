@@ -19,7 +19,7 @@ Read `PROJECT_STATUS.md` first. It holds the current state, what is next, and th
 ## Commands
 ```bash
 . .venv/bin/activate
-cd backend && AKGS_DISABLE_KEYRING=1 python -m pytest -q tests/     # 76 tests, ~25 s, mocked Meta API
+cd backend && AKGS_DISABLE_KEYRING=1 python -m pytest -q tests/     # 77 tests, ~30 s, mocked Meta API
 cd frontend && npx tsc -b --noEmit && npm run build
 cd backend && python -m akgs.main serve --port 8765                  # dev server (serves frontend/dist)
 pyinstaller desktop/sidecar/akgs-server.spec --distpath desktop/sidecar/dist   # sidecar

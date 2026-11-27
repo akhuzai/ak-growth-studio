@@ -1,9 +1,9 @@
 # Project status — 2026-11-28
 
 ## Summary
-The application is built end to end: backend service, 24-agent scheduler, web/PWA UI, desktop shell and sidecar, CI and release workflows, and documentation. 76 automated tests pass, run against a **mocked** Meta API with real media processing. The UI was verified in a real browser. A Linux `.deb` was built to validate packaging.
+The application is built end to end: backend service, 24-agent scheduler, web/PWA UI, desktop shell and sidecar, CI and release workflows, and documentation. 77 automated tests pass on Windows, macOS and Linux (GitHub Actions), run against a **mocked** Meta API with real media processing. The UI was verified in a real browser. A Linux `.deb` was built to validate packaging.
 
-**Not yet done:** connecting the real @Akhuzai account, and building the Windows `.exe` and macOS `.dmg` (CI workflow ready; needs a GitHub remote).
+**Not yet done:** connecting the real @Akhuzai account, and trying the installers by hand on a real PC/Mac. The `.exe` and both `.dmg` files are built and smoke-tested on GitHub Actions.
 
 ## Completed
 See IMPLEMENTATION_PLAN.md (phases 1–7). Highlights:
@@ -15,19 +15,18 @@ See IMPLEMENTATION_PLAN.md (phases 1–7). Highlights:
 - Backups with verified restore and migration bundles. Webhook relay. LAN, QR, mDNS and HTTPS.
 
 ## Current task (handoff)
-Delivered: source ZIP and `AK-Growth-Studio-Windows-x64-Setup.exe`, cross-built on Linux with `scripts/build_windows_installer.sh`: NSIS installer with bundled CPython 3.12.10 (NuGet), win_amd64 wheels, FFmpeg 4.1/FFprobe 5.1 (npm) and the Tauri shell built for x86_64-pc-windows-gnu.
-The installer has NOT been run on real Windows (Wine is broken in the build container). It is unsigned.
+2026-11-28: the code is on GitHub (`akhuzai/ak-growth-studio`, branch `main`). CI passes on Ubuntu, Windows and macOS (77 tests). **Release installers** run 46077174660 built all three installers, and each passed its install/launch smoke test:
+`AK-Growth-Studio-Windows-x64-Setup.exe`, `AK-Growth-Studio-macOS-AppleSilicon.dmg`, `AK-Growth-Studio-macOS-Intel.dmg`. They are workflow artifacts until 2027-02-25. Get them at https://github.com/akhuzai/ak-growth-studio/actions/runs/46077174660.
 
-2026-11-28: the release workflow was fixed before the first push. GitHub retired `macos-13` (2025-12-04) and `macos-14` (2026-11-02), so the Mac jobs now run on `macos-15` (Apple Silicon) and `macos-15-intel`. CI uses `macos-15`. The Windows smoke test now looks in `%LOCALAPPDATA%\AK Growth Studio` (Tauri's currentUser install folder) and fails if the database is missing. Each job uploads its installer under its final name, and a tag push (`v*`) creates the GitHub Release automatically.
-The GitHub repo `akhuzai/ak-growth-studio` exists but is still empty (checked 2026-11-28).
+Bugs the first real runs found and fixed (see CHANGELOG): DB migration crash on every Windows path and on macOS `Application Support` (**the earlier cross-built EXE has this bug, so don't use it**); empty Apple secrets broke Mac bundling; OpenSSL clash in the Intel-Mac sidecar; retired macOS runners; broken FFmpeg setup action.
 
 Remaining:
-1. Push to the private GitHub repo `akhuzai/ak-growth-studio` (branch `main`), then push tag `v2.0.0`. That runs CI plus **Release installers**, which builds `AK-Growth-Studio-Windows-x64-Setup.exe`, `AK-Growth-Studio-macOS-AppleSilicon.dmg` and `AK-Growth-Studio-macOS-Intel.dmg`, runs install/launch smoke tests, and publishes the Release.
-2. Fix anything the first workflow run reports.
-3. Install the Windows EXE on a real Windows 10/11 PC and verify: install, tray, backend at http://127.0.0.1:8765, DB in %LOCALAPPDATA%\AKGrowthStudio, restart, uninstall.
+1. Create the GitHub Release. The owner does this on github.com (this session's proxy refused the tag push): Releases → *Draft a new release* → tag `v2.0.0` (create on publish, target `main`) → Publish. The tag push re-runs **Release installers**, and its `release` job attaches the three files to that release.
+2. Install on a real Windows 10/11 PC and verify: install, tray, http://127.0.0.1:8765, DB in %LOCALAPPDATA%\AKGrowthStudio, restart, uninstall. Do the same on a Mac if one is available.
+3. Connect @Akhuzai (below).
 
 ## Next steps (in order)
-1. Push to a GitHub repository and run **Release installers** to get the `.exe`/`.dmg` files.
+1. Create the v2.0.0 Release (above) and install on the real PC.
 2. Create the Meta app (docs/INSTAGRAM_AUTH.md) and connect @Akhuzai.
 3. Watch Account Health → Capability matrix on the first day, and confirm the comment-like endpoint and metric availability (KNOWN_LIMITATIONS.md).
 4. Add verified facts per post (camera/mount/location) for recent Reels, so replies and captions can use them.

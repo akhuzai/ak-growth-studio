@@ -165,4 +165,9 @@ jobs:
 
           On macOS, an unsigned app is blocked the first time. Right-click the app and choose *Open*, or run `xattr -cr "/Applications/AK Growth Studio.app"` once. See docs/INSTALL.md.
           EOF
-          gh release create "$GITHUB_REF_NAME" out/* --title "AK Growth Studio $GITHUB_REF_NAME" --notes-file notes.md
+          # The tag may come from a release created on github.com (Releases > Draft a new release): then attach the files.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" out/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" out/* --title "AK Growth Studio $GITHUB_REF_NAME" --notes-file notes.md
+          fi

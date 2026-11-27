@@ -141,5 +141,17 @@
 | `test_policy_and_dm.py::test_no_agent_owns_messaging_or_settings_tools` | PASSED |
 | `test_policy_and_dm.py::test_webhook_messaging_fields_rejected` | PASSED |
 
-## 2026-11-28 session
-- No test suite was run in this session (the container had no Python dependencies and no package network access). Only the workflow files changed: `release.yml` and `ci.yml` were parsed successfully as YAML. Their first real run on GitHub Actions is still pending.
+## 2026-11-28: first real GitHub Actions runs
+These are real runs on GitHub-hosted runners in the private repo `akhuzai/ak-growth-studio`. The Meta API is still mocked, and no live account was used.
+
+| Check | Result |
+|---|---|
+| CI backend tests, ubuntu-latest | ✅ 77 passed (run 46071731580 and every later push) |
+| CI backend tests, windows-latest | ✅ 77 passed. The first run had **49 errors**: DB migration crashed on Windows paths, which is now fixed |
+| CI backend tests, macos-15 (arm64) | ✅ 77 passed |
+| CI frontend build | ✅ |
+| Release: Windows x64 NSIS (`windows-latest`) | ✅ built (97 MB), silent install to `%LOCALAPPDATA%\AK Growth Studio`, sidecar present, tray app started the backend, `/api/ping` OK, DB created in `%LOCALAPPDATA%\AKGrowthStudio` (run 46077174660) |
+| Release: macOS Apple Silicon DMG (`macos-15`) | ✅ built (67 MB, ad-hoc signed), app launched, backend OK, DB created in `~/Library/Application Support/AKGrowthStudio` |
+| Release: macOS Intel DMG (`macos-15-intel`) | ✅ built (90 MB, ad-hoc signed), same checks. The first two runs failed: the server crashed because of an OpenSSL clash (now fixed) |
+| Real Windows 10/11 PC / real Mac, by hand | ⬜ not done yet: needs the owner |
+| GitHub Release page | ⬜ not created. This session's git proxy refused the tag push (HTTP 403), so the owner creates it (see PROJECT_STATUS.md) |
