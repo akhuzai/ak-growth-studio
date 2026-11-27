@@ -2,6 +2,8 @@
 
 ## 2.0.0 build fixes — 2026-11-28
 - Release workflow: replaced the retired `macos-13`/`macos-14` runners with `macos-15-intel`/`macos-15` (CI too). The Windows smoke test now finds the app in Tauri's currentUser folder (`%LOCALAPPDATA%\AK Growth Studio`), checks the sidecar is next to it, and fails if the database is missing. The macOS smoke test detects the main binary name. Installers are uploaded under their final names, and a `release` job publishes a GitHub Release on `v*` tags.
+- **Fix (Windows and macOS startup):** the database migration crashed with `ValueError: invalid interpolation syntax` whenever the data path needed URL encoding (every Windows path such as `C:\Users\...`, and macOS `Application Support`). `str(engine.url)` percent-encodes the path, and Alembic's ConfigParser treats `%` as interpolation. `migrate.alembic_config` now escapes `%`, and `db._make_engine` builds the URL with `URL.create` instead of parsing a string. Regression test: `test_migrations_work_when_data_path_needs_url_encoding`. Found by the first CI run on windows-latest.
+- CI: replaced the broken `FedericoCarboni/setup-ffmpeg@v3` action with apt/brew/choco.
 - INSTALL.md: new DMG file names and the `xattr -cr` fix for unsigned apps on macOS.
 
 ## 2.0.0 — 2026-11-27

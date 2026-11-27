@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Iterator
 
 from sqlalchemy import create_engine, event
+from sqlalchemy.engine import URL
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
@@ -46,7 +47,7 @@ def _dumps(o) -> str:
 
 def _make_engine(path: Path) -> Engine:
     engine = create_engine(
-        f"sqlite:///{path}",
+        URL.create("sqlite", database=str(path)),  # no URL parsing: paths may contain % or spaces
         json_serializer=_dumps,
         connect_args={"check_same_thread": False, "timeout": 30},
         pool_pre_ping=True,

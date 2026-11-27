@@ -234,3 +234,24 @@ def test_fallback_replies_vary_and_use_owner_voice(db, cfg):
         db.flush()
     assert len(seen) >= 2  # not one canned template
     _ = timedelta, utcnow
+
+
+def test_migrations_work_when_data_path_needs_url_encoding(tmp_path):
+    """Regression: Windows paths (C:\\...) and macOS "Application Support" are percent-encoded in
+    str(engine.url); Alembic's ConfigParser used to reject the "%" and the app could not start."""
+    from sqlalchemy import inspect
+
+    from akgs.db import _make_engine
+    from akgs.migrate import alembic_config, upgrade_to_head
+
+    d = tmp_path / "Application Support" / "AK 100% Studio"
+    d.mkdir(parents=True)
+    engine = _make_engine(d / "akgs.db")
+    try:
+        upgrade_to_head(engine)
+        assert "alembic_version" in inspect(engine).get_table_names()
+        assert (d / "akgs.db").exists()
+        url = alembic_config(engine).get_main_option("sqlalchemy.url")
+        assert url == engine.url.render_as_string(hide_password=False)
+    finally:
+        engine.dispose()
