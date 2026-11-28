@@ -1,5 +1,9 @@
 # Test results
 
+## 2.0.4 — 2026-11-28 (GitHub Actions CI run 46123278187)
+**86 passed, 0 failed** on ubuntu-latest (21.6 s), windows-latest and macos-15, plus the frontend type-check and build. New tests in `tests/test_data_accuracy.py`: comments written after connecting are live on the first scan; history gets local labels; Trial Reels vs regular reels; views at equal age never taken from a younger snapshot; metric units. Plus `test_account_totals_use_exact_windows_not_metas_two_day_default` in `test_infra.py`. The Meta API is still **mocked** in tests.
+Live check on @akhuzai (by hand, not automated): for reel DgLJFQbs4ua, Instagram showed 118K likes and 240 comments, and the app had like_count 118,214 and comments_count 240. Shares (3,049 vs 3,036 shown) and reposts (4,139 vs 4,144) were within 0.5%, read about an hour apart.
+
 **Run:** 2026-11-27, Linux container (Python 3.13.18, FFmpeg 6.1.1, Node 22, Chromium via Playwright).
 **Result:** **76 passed, 0 failed** (`cd backend && AKGS_DISABLE_KEYRING=1 python -m pytest -v tests/`, 24.7 s).
 
