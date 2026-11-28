@@ -36,9 +36,31 @@ SYSTEM = (
     "write an honest natural non-committal reply without the fact or no reply. Never invent car models, horsepower, "
     "mods, prices, availability, sponsorships, race results, locations or personal experiences. For pricing/booking "
     "you may warmly invite them to contact via DM (e.g. 'حياك تواصل وياي على الخاص') but never claim a DM was sent. "
-    "If asked whether replies are automated, do not claim to be human. For emoji-only or tag-a-friend comments "
-    "should_reply=false. Return JSON only."
+    "If asked whether replies are automated, do not claim to be human. Tag-a-friend comments: should_reply=false. "
+    "owner_knowledge_base is written by the owner: follow its personality, rules and examples (examples marked "
+    "'like only' mean a like is enough; examples with [conditions] apply only when verified_facts confirm them; "
+    "instruction-style examples tell you what to look up, never post them). Never repeat a reply already used on "
+    "this post (recent_replies_on_this_post). Return JSON only."
 )
+
+
+def _mode_rules(db: Session) -> str:
+    from .. import settings
+    rules = []
+    if settings.get(db, "comments.reply_mode") == "all":
+        rules.append("REPLY-TO-ALL MODE: the owner wants a reply on every comment. Write a short natural reply unless the "
+                     "comment is hostile/abusive, has no text, or answering would need an unverified fact (then reply "
+                     "naturally without the fact, e.g. 'يعتمد على اللقطة', and set needs_owner=true). Prefer a short reply "
+                     "over no reply.")
+    if settings.get(db, "comments.reply_to_emoji"):
+        rules.append("Emoji-only comments: reply with one or two matching emojis (e.g. 🔥 -> 🔥🙏, 🫡 -> 🫡, ❤️ -> ❤️, "
+                     "😂 -> 😂😂). Vary them across comments.")
+    else:
+        rules.append("Emoji-only comments: should_reply=false (a like is enough).")
+    if settings.get(db, "comments.reply_to_spam"):
+        rules.append("If the comment is promotional spam: a very short neutral reply, never engage with the offer, links "
+                     "or @accounts it mentions.")
+    return " ".join(rules)
 
 
 def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding") -> tuple[dict, float]:
@@ -46,10 +68,19 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
     media = db.get(Media, c.media_id) if c.media_id else None
     facts = facts_for_media(db, media)
     if ai.available(db, "comment_reply"):
+        from .. import settings
         ctx = build_context(db, c)
-        examples = [{"comment": e.comment_text, "owner_reply": e.reply_text}
-                    for e in voice.retrieve(db, c.text, u.get("intent"), u.get("language"))]
-        user = (f"style_profile: {voice.profile(db)}\nstyle_examples (owner-written, trustworthy): {examples}\n"
+        examples = []
+        for e in voice.retrieve(db, c.text, u.get("intent"), u.get("language"), k=10):
+            label = {"owner_kb_like": "(like only - no reply)", "owner_kb_rule": f"(instruction: {e.reply_text})",
+                     "owner_kb_conditional": f"{e.reply_text} (only if the condition is verified)"}.get(e.source, e.reply_text)
+            examples.append({"comment": e.comment_text, "owner_reply": label})
+        recent = [(a.payload or {}).get("text") for a in db.query(CommentAction).join(Comment, Comment.id == CommentAction.comment_id)
+                  .filter(Comment.media_id == c.media_id, CommentAction.action == "reply").order_by(CommentAction.id.desc()).limit(15)]
+        persona = (settings.get(db, "voice.persona") or "")[:12000]
+        user = ((f"owner_knowledge_base (owner-written, trustworthy):\n{persona}\n\n" if persona else "") +
+                f"mode_rules: {_mode_rules(db)}\nrecent_replies_on_this_post (do not repeat): {[r for r in recent if r]}\n"
+                f"style_profile: {voice.profile(db)}\nstyle_examples (owner-written, trustworthy): {examples}\n"
                 f"verified_facts (trustworthy): {facts}\nunderstanding: {u}\n"
                 f"post_and_thread_context: {ai.untrusted(str(ctx), 2500)}\n"
                 f"comment: {ai.untrusted(c.text, 1000)}\n"
@@ -68,19 +99,29 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
 
 def fallback(db: Session, c: Comment, u: dict, facts: dict[str, str]) -> dict:
     """No AI: reuse the owner's *own* phrasing for simple intents, or answer from a verified fact."""
+    from .. import settings
+    from .lang import is_emoji_only
     intent = u.get("intent")
     lang = u.get("language")
+    text = (c.text or "").strip()
+    if text and is_emoji_only(text) and settings.get(db, "comments.reply_to_emoji"):
+        emo = _first_emoji(text)
+        if emo:
+            return {"should_reply": True, "reply": emo * (1 if emo in "🫡🙏" else 2), "uses_facts": [], "needs_owner": False,
+                    "reason": "emoji reaction mirrored", "generator": "deterministic:emoji"}
     if intent in FACT_FOR_INTENT and FACT_FOR_INTENT[intent] in facts and intent != "automotive_question":
         return {"should_reply": True, "reply": facts[FACT_FOR_INTENT[intent]], "uses_facts": [FACT_FOR_INTENT[intent]],
                 "needs_owner": False, "reason": "answered from verified fact", "generator": "deterministic:fact"}
     if intent in ("pricing_inquiry", "booking_inquiry"):
-        ex = [e for e in voice.retrieve(db, c.text, intent, lang, k=10) if e.intent in ("booking_inquiry", "pricing_inquiry")]
+        ex = [e for e in voice.retrieve(db, c.text, intent, lang, k=10) if e.intent in ("booking_inquiry", "pricing_inquiry")
+              and e.source in voice.POSTABLE_SOURCES and e.reply_text]
         if ex:
             return {"should_reply": True, "reply": _pick_unused(db, ex).reply_text, "uses_facts": [],
                     "needs_owner": False, "reason": "owner's own booking reply", "generator": "deterministic:voice"}
     if intent in ("compliment", "congratulations", "greeting") and u.get("confidence", 0) >= 0.6:
         ex = [e for e in voice.retrieve(db, c.text, intent, lang, k=12)
-              if e.intent in ("compliment", "congratulations", "greeting") and e.language == (lang if lang in ("en", "ar") else e.language)]
+              if e.intent in ("compliment", "congratulations", "greeting") and e.source in voice.POSTABLE_SOURCES
+              and e.reply_text and e.language == (lang if lang in ("en", "ar") else e.language)]
         if ex:
             return {"should_reply": True, "reply": _pick_unused(db, ex).reply_text, "uses_facts": [],
                     "needs_owner": False, "reason": "owner's own phrasing for a similar comment",
@@ -88,6 +129,14 @@ def fallback(db: Session, c: Comment, u: dict, facts: dict[str, str]) -> dict:
     needs = bool(u.get("facts_needed")) and not all(f in facts for f in u.get("facts_needed", []))
     return {"should_reply": False, "reply": "", "uses_facts": [], "needs_owner": needs,
             "reason": "no safe deterministic reply available", "generator": "deterministic"}
+
+
+def _first_emoji(text: str) -> str:
+    from .lang import is_emoji_char
+    for ch in text:
+        if is_emoji_char(ch) and ch not in "\ufe0f\u200d":
+            return ch
+    return ""
 
 
 def _pick_unused(db: Session, examples: list):

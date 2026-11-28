@@ -27,8 +27,8 @@ export default function Costs() {
       </div>
       <Card title="Budgets">
         <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-          <Field label="Daily limit (USD)"><input type="number" step="0.5" defaultValue={s.data["ai.daily_budget_usd"]} onBlur={(e) => patch("/api/settings", { "ai.daily_budget_usd": Number(e.target.value) }).then(costs.reload)} /></Field>
-          <Field label="Monthly limit (USD)"><input type="number" step="1" defaultValue={s.data["ai.monthly_budget_usd"]} onBlur={(e) => patch("/api/settings", { "ai.monthly_budget_usd": Number(e.target.value) }).then(costs.reload)} /></Field>
+          <Field label="Daily limit (USD) · 0 = AI off"><input type="number" step="0.5" defaultValue={s.data["ai.daily_budget_usd"]} onBlur={(e) => patch("/api/settings", { "ai.daily_budget_usd": Number(e.target.value) }).then(costs.reload)} /></Field>
+          <Field label="Monthly limit (USD) · 0 = AI off"><input type="number" step="1" defaultValue={s.data["ai.monthly_budget_usd"]} onBlur={(e) => patch("/api/settings", { "ai.monthly_budget_usd": Number(e.target.value) }).then(costs.reload)} /></Field>
           <div className="col-span-2 space-y-2 pt-4">
             <Toggle on={!!s.data["ai.allow_cloud_text"]} onChange={(v) => patch("/api/settings", { "ai.allow_cloud_text": v }).then(s.reload)} label="Allow cloud AI for text (comments, captions, strategy)" />
             <Toggle on={!!s.data["ai.allow_cloud_media"]} onChange={(v) => patch("/api/settings", { "ai.allow_cloud_media": v }).then(s.reload)} label="Allow sending video frames / thumbnails to cloud AI (vehicle recognition)" />

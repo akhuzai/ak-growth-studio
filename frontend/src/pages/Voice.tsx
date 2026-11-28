@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { bh, del, post, useApi } from "../api";
+import { bh, del, post, put, useApi } from "../api";
 import { Badge, Button, Card, Empty, Field, Loading, Page, Stat, Table } from "../components/ui";
 import { useI18n } from "../i18n";
 
@@ -23,6 +23,7 @@ export default function Voice() {
         <Stat label="Punctuation rate" value={p.punctuation_rate != null ? `${Math.round(p.punctuation_rate * 100)}%` : null} />
         <Stat label="Reply provenance" value={Object.entries(data?.provenance || {}).map(([k, v]) => `${k} ${v}`).join(" · ") || "—"} />
       </div>
+      <KnowledgeCard onChange={reload} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Add a style example">
           <div className="space-y-2"><Field label="Comment"><input dir="auto" value={c} onChange={(e) => setC(e.target.value)} /></Field><Field label="How you'd reply"><input dir="auto" value={r} onChange={(e) => setR(e.target.value)} /></Field>
@@ -52,5 +53,54 @@ export default function Voice() {
         ]} />
       </Card>
     </Page>
+  );
+}
+
+const KIND: Record<string, [string, string]> = {
+  owner_kb: ["reply", "ok"], owner_kb_like: ["like only", "muted"], owner_kb_conditional: ["only if verified", "warn"], owner_kb_rule: ["instruction", "accent"],
+};
+
+function KnowledgeCard({ onChange }: { onChange: () => void }) {
+  const kb = useApi<any>("/api/voice/knowledge");
+  const [persona, setPersona] = useState<string | null>(null);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [show, setShow] = useState(false);
+  const text = persona ?? kb.data?.persona ?? "";
+  const upload = async (f: File | undefined) => {
+    if (!f) return;
+    setBusy(true); setMsg("");
+    try {
+      const r = await post("/api/voice/import", { text: await f.text(), filename: f.name, replace: true });
+      setMsg(`Imported ${r.examples} examples (${r.reply} replies, ${r.like_only + r.no_reply} like-only, ${r.conditional} only-if-verified, ${r.rule} instructions), ${r.banned_phrases} banned phrases, ${r.persona_chars} characters of rules.`);
+      setPersona(null); kb.reload(); onChange();
+    } catch (e: any) { setMsg(`Error: ${e.message}`); }
+    setBusy(false);
+  };
+  const by = kb.data?.by_source || {};
+  return (
+    <Card title="Knowledge base — your personality, rules and example replies (read before every AI reply)">
+      <div className="space-y-3 text-sm">
+        <div className="text-xs text-muted">Upload a .txt / .md file (lines like <code>comment → reply</code>, "لايك فقط" for like-only, <code>[condition]</code> for replies that need a verified fact) or a .json file (<code>{"{"}"persona": "...", "examples": [{"{"}"comment", "reply", "action"{"}"}]{"}"}</code>). Uploading again replaces the previous knowledge base. Your own replies on Instagram and your corrections keep being learned on top and count more.</div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex cursor-pointer items-center rounded-lg bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent2">{busy ? "Importing…" : "Upload file"}<input type="file" accept=".txt,.md,.json,text/plain,application/json" className="hidden" onChange={(e) => upload(e.target.files?.[0])} /></label>
+          <Badge>{kb.data?.examples ?? 0} examples</Badge>
+          {Object.entries(by).map(([k, v]: any) => <Badge key={k} tone={(KIND[k]?.[1] as any) || "muted"}>{KIND[k]?.[0] || k}: {v}</Badge>)}
+          <Badge>{(kb.data?.persona || "").length} characters of rules</Badge>
+        </div>
+        {msg && <div className={`text-xs ${msg.startsWith("Error") ? "text-bad" : "text-ok"}`}>{msg}</div>}
+        <textarea rows={8} dir="auto" value={text} onChange={(e) => setPersona(e.target.value)} placeholder="Personality and rules, e.g. أنا مصور سيارات من البحرين… ردودي قصيرة وعفوية…" />
+        <div className="flex gap-2">
+          <Button small kind="primary" onClick={async () => { await put("/api/voice/persona", { text }); setPersona(null); kb.reload(); setMsg("Rules saved."); }}>Save rules</Button>
+          <Button small onClick={() => setShow(!show)}>{show ? "Hide" : "Show"} examples</Button>
+        </div>
+        {show && <div className="max-h-96 overflow-y-auto"><Table rows={kb.data?.sample || []} cols={[
+          { key: "comment", label: "Comment", render: (e) => <span dir="auto">{e.comment}</span> },
+          { key: "reply", label: "Reply", render: (e) => <span dir="auto">{e.reply || "—"}</span> },
+          { key: "kind", label: "Type", render: (e) => <Badge tone={(KIND[e.kind]?.[1] as any) || "muted"}>{KIND[e.kind]?.[0] || e.kind}</Badge> },
+          { key: "intent", label: "Topic", render: (e) => <span className="text-xs text-muted">{e.intent || ""}</span> },
+        ]} /></div>}
+      </div>
+    </Card>
   );
 }

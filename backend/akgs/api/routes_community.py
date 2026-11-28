@@ -228,6 +228,42 @@ def requests_refresh(db: Session = Depends(get_db)):
 
 
 # --------------------------------------------------------------------------- brand voice + facts
+class KnowledgeIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2_000_000)
+    filename: str = Field(default="", max_length=300)
+    replace: bool = True
+
+
+@router.post("/voice/import")
+def voice_import(body: KnowledgeIn, db: Session = Depends(get_db)):
+    """Owner uploads a TXT/Markdown or JSON knowledge base (personality, rules, comment -> reply examples)."""
+    from ..comments import knowledge
+    try:
+        r = knowledge.import_knowledge(db, body.text, body.filename, replace=body.replace)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    activity.log(db, "brand_voice", "Owner knowledge base imported", "ok",
+                 result=f"{r['examples']} examples, {r['persona_chars']} characters of rules")
+    return r
+
+
+@router.get("/voice/knowledge")
+def voice_knowledge(db: Session = Depends(get_db)):
+    from ..comments import knowledge
+    return knowledge.summary(db)
+
+
+class PersonaIn(BaseModel):
+    text: str = Field(default="", max_length=12000)
+
+
+@router.put("/voice/persona")
+def voice_persona(body: PersonaIn, db: Session = Depends(get_db)):
+    from .. import settings as st
+    st.set_(db, "voice.persona", body.text.strip())
+    return {"ok": True, "chars": len(body.text.strip())}
+
+
 @router.get("/voice")
 def voice_view(db: Session = Depends(get_db)):
     return {"profile": voice.profile(db),

@@ -7,16 +7,18 @@
 //   * single instance
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
-use tauri_plugin_shell::process::CommandChild;
+use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 enum Child {
@@ -24,6 +26,23 @@ enum Child {
     Runtime(std::process::Child),
 }
 struct Backend(Mutex<Option<Child>>);
+
+// The owner pressed Stop/Quit: don't bring the service back on our own.
+static STOPPING: AtomicBool = AtomicBool::new(false);
+// When the current service process was started (it may need a few minutes on first start).
+static STARTED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+// Automatic restarts in the last 10 minutes (stop retrying if the service keeps dying).
+static RESTARTS: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+
+fn may_auto_restart() -> bool {
+    let mut r = RESTARTS.lock().unwrap();
+    r.retain(|t| t.elapsed() < Duration::from_secs(600));
+    if r.len() >= 5 {
+        return false;
+    }
+    r.push(Instant::now());
+    true
+}
 
 /// Installer layout: <install dir>/runtime/python/{pythonw.exe|bin/python3} + runtime/ffmpeg.
 /// Used when present (Windows installer); otherwise the PyInstaller sidecar is used.
@@ -65,10 +84,35 @@ fn backend_up() -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok()
 }
 
+/// A real answer from the service (/api/ping), not just an open port: a stuck process still accepts connections.
+fn backend_healthy() -> bool {
+    let (port, scheme) = endpoint();
+    if scheme == "https" {
+        return backend_up();
+    }
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut s = match TcpStream::connect_timeout(&addr, Duration::from_millis(800)) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
+    if s.write_all(b"GET /api/ping HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 16];
+    match s.read(&mut buf) {
+        Ok(n) if n >= 12 => buf.starts_with(b"HTTP/1.") && &buf[9..12] == b"200",
+        _ => false,
+    }
+}
+
 fn start_backend(app: &AppHandle) -> Result<(), String> {
+    STOPPING.store(false, Ordering::SeqCst);
     if backend_up() {
         return Ok(()); // already running (OS service or previous instance)
     }
+    *STARTED_AT.lock().unwrap() = Some(Instant::now());
     if let Some((py, rt)) = bundled_runtime() {
         let ext = if cfg!(windows) { ".exe" } else { "" };
         let mut cmd = std::process::Command::new(&py);
@@ -88,12 +132,68 @@ fn start_backend(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let cmd = app.shell().sidecar("akgs-server").map_err(|e| e.to_string())?.args(["serve"]);
-    let (_rx, child) = cmd.spawn().map_err(|e| e.to_string())?;
+    let (mut rx, child) = cmd.spawn().map_err(|e| e.to_string())?;
     *app.state::<Backend>().0.lock().unwrap() = Some(Child::Sidecar(child));
+    // If the service process ends by itself (a crash), start it again - unless the owner stopped it.
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(ev) = rx.recv().await {
+            if let CommandEvent::Terminated(_) = ev {
+                handle.state::<Backend>().0.lock().unwrap().take();
+                if !STOPPING.load(Ordering::SeqCst) && may_auto_restart() {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(3));
+                        if !STOPPING.load(Ordering::SeqCst) {
+                            let _ = start_backend(&handle);
+                        }
+                    });
+                }
+                break;
+            }
+        }
+    });
     Ok(())
 }
 
+/// Every 15 s: if the service has not answered for about 2 minutes (after its start-up time), restart it.
+fn spawn_watchdog(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut bad = 0u32;
+        loop {
+            std::thread::sleep(Duration::from_secs(15));
+            if STOPPING.load(Ordering::SeqCst) || backend_healthy() {
+                bad = 0;
+                continue;
+            }
+            let started: Option<Instant> = *STARTED_AT.lock().unwrap();
+            let starting = started.map(|t| t.elapsed() < Duration::from_secs(300)).unwrap_or(false);
+            if starting {
+                continue;
+            }
+            bad += 1;
+            if bad < 8 {
+                continue;
+            }
+            bad = 0;
+            let owned = app.state::<Backend>().0.lock().unwrap().take();
+            match owned {
+                // killing the sidecar fires Terminated, and that handler starts it again
+                Some(Child::Sidecar(c)) => { let _ = c.kill(); }
+                Some(Child::Runtime(mut c)) => {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                    if may_auto_restart() { let _ = start_backend(&app); }
+                }
+                None => {
+                    if !backend_up() && may_auto_restart() { let _ = start_backend(&app); }
+                }
+            }
+        }
+    });
+}
+
 fn stop_backend(app: &AppHandle) {
+    STOPPING.store(true, Ordering::SeqCst);
     match app.state::<Backend>().0.lock().unwrap().take() {
         Some(Child::Sidecar(c)) => { let _ = c.kill(); }
         Some(Child::Runtime(mut c)) => { let _ = c.kill(); let _ = c.wait(); }
@@ -179,7 +279,7 @@ fn show_dashboard(app: &AppHandle) {
         Ok(w) => {
             if !up {
                 std::thread::spawn(move || {
-                    if wait_for_backend(300) {
+                    if wait_for_backend(600) {
                         if let Ok(u) = url.parse::<tauri::Url>() {
                             let _ = w.navigate(u);
                         }
@@ -208,6 +308,7 @@ fn main() {
             if let Err(e) = start_backend(&handle) {
                 eprintln!("could not start backend: {e}");
             }
+            spawn_watchdog(handle.clone());
             let open = MenuItem::with_id(app, "open", "Open dashboard", true, None::<&str>)?;
             let status = MenuItem::with_id(app, "status", "Status: starting…", false, None::<&str>)?;
             let start = MenuItem::with_id(app, "start", "Start service", true, None::<&str>)?;

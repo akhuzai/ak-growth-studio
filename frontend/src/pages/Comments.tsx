@@ -90,6 +90,9 @@ export default function Comments() {
           <Toggle on={!!st["comments.auto_reply"]} onChange={(v) => toggle("comments.auto_reply", v)} label="Automatic replies" />
           <Toggle on={!!st["comments.follow_up_replies"]} onChange={(v) => toggle("comments.follow_up_replies", v)} label="Follow-up replies" />
           <Toggle on={!!st["comments.moderation"]} onChange={(v) => toggle("comments.moderation", v)} label="Hide obvious spam" />
+          <Toggle on={st["comments.reply_mode"] === "all"} onChange={async (v) => { await patch("/api/settings", { "comments.reply_mode": v ? "all" : "selective" }); s.reload(); }} label="Reply to every comment" />
+          <Toggle on={!!st["comments.reply_to_emoji"]} onChange={(v) => toggle("comments.reply_to_emoji", v)} label="Reply to emoji comments" />
+          <Toggle on={!!st["comments.reply_to_spam"]} onChange={(v) => toggle("comments.reply_to_spam", v)} label="Reply to spam (never scams)" />
           {!st["autopilot.enabled"] && <Badge tone="warn">AUTOPILOT is OFF — nothing is sent</Badge>}
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3 text-xs text-muted">

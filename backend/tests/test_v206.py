@@ -1,0 +1,174 @@
+"""2.0.6: reply-to-all mode, owner knowledge base, chat commands, budget 0, lock-safe jobs, security (MOCKED Meta/AI)."""
+from akgs import settings
+from akgs.comments import engine as cengine
+from akgs.ig import sync
+from akgs.ig.account import client_for
+from akgs.models import Comment, Media, Notification, VoiceExample
+
+from .conftest import enable_autonomy, login
+
+KB = """# My voice
+- أنا مصور سيارات من البحرين. ردودي قصيرة وعفوية.
+
+### 1. المدح بالعربي
+- ما شاء الله → الله يبارك فيك حبيبي
+- تصوير جبار → تسلم يا الغالي
+
+### 3. تعليقات الإيموجيات
+- 🔥🔥🔥 → لايك فقط
+- 🫡 → 🫡
+
+### 4. أسئلة نوع الكاميرا
+- شنو الكاميرا؟ → اذكر الموديل المستخدم فعلياً
+- Is this a GoPro? → No bro it's an Insta360 [إذا كانت كذلك]
+
+### 14. السلبية
+- Overrated → لا رد
+
+## رابعاً: الكلمات والأساليب الممنوعة
+- Thank you for your valuable feedback!
+- شكراً لتفاعلك معنا
+"""
+
+
+def _commit(db):
+    db.commit()
+    db.expire_all()
+
+
+def _post(db, meta):
+    meta.add_media(1, age_h=5)
+    sync.incremental_sync(db)
+    _commit(db)
+    return db.query(Media).order_by(Media.id.desc()).first()
+
+
+def _run(db, meta, m, *comments):
+    from akgs.jobs import handlers  # noqa: F401
+    from akgs.jobs.core import drain
+    ids = [meta.add_comment(m.ig_media_id, t, username=f"u{i}", age_min=2)["id"] for i, t in enumerate(comments)]
+    sync.sync_comments_for(db, m, client_for(db))
+    _commit(db)
+    drain(80, min_priority=8)
+    _commit(db)
+    return [db.query(Comment).filter_by(ig_comment_id=i).one() for i in ids]
+
+
+def test_knowledge_base_import_from_owner_text(db, connected, client):
+    login(client)
+    r = client.post("/api/voice/import", json={"text": KB, "filename": "akhuzai.md"}).json()
+    assert (r["examples"], r["reply"], r["like_only"], r["no_reply"], r["conditional"], r["rule"]) == (7, 3, 1, 1, 1, 1)
+    assert r["banned_phrases"] == 2 and r["persona_chars"] > 20
+    kb = client.get("/api/voice/knowledge").json()
+    assert "مصور سيارات" in kb["persona"] and kb["examples"] == 7
+    ex = db.query(VoiceExample).filter_by(comment_text="ما شاء الله").one()
+    assert (ex.reply_text, ex.source, ex.intent, ex.language) == ("الله يبارك فيك حبيبي", "owner_kb", "compliment", "ar")
+    assert db.query(VoiceExample).filter_by(comment_text="شنو الكاميرا؟").one().source == "owner_kb_rule"
+    # importing again replaces (no duplicates), JSON works too
+    r2 = client.post("/api/voice/import", json={"text": '{"persona": "short replies", "examples": ['
+                                                         '{"comment": "Insane", "reply": "Appreciate it bro"},'
+                                                         '{"comment": "💯", "action": "like_only"}]}',
+                                                 "filename": "kb.json"}).json()
+    assert r2["examples"] == 2 and r2["like_only"] == 1
+    assert client.get("/api/voice/knowledge").json()["examples"] == 2
+    assert client.post("/api/voice/import", json={"text": "{bad json", "filename": "x.json"}).status_code == 400
+
+
+def test_reply_to_all_mode_uses_the_knowledge_base(db, connected, meta, fake_ai, client):
+    enable_autonomy(db)
+    settings.set_(db, "comments.reply_mode", "all")
+    login(client)
+    client.post("/api/voice/import", json={"text": KB, "filename": "kb.md"})
+    _commit(db)
+    m = _post(db, meta)
+    praise, emoji, tag, spam = _run(db, meta, m, "ما شاء الله تصوير", "🫡", "@friend1", "Promote your page on @growfast")
+    assert (praise.like_status, praise.reply_status) == ("liked", "posted")
+    prompts = [c["user"] for c in fake_ai.calls if "owner_knowledge_base" in c["user"]]
+    assert prompts and "مصور سيارات" in prompts[0] and "REPLY-TO-ALL" in prompts[0]
+    assert emoji.like_status == "liked" and emoji.reply_status == "posted"   # emoji gets a reply (setting on)
+    assert tag.like_status == "liked" and tag.reply_status in (None, "none")  # tagging a friend: like only
+    assert spam.like_status in (None, "none", "skipped") and spam.reply_status in (None, "none")
+
+
+def test_reply_to_all_without_ai_mirrors_emoji_and_flags_the_rest(db, connected, meta):
+    enable_autonomy(db)
+    settings.set_(db, "comments.reply_mode", "all")
+    _commit(db)
+    m = _post(db, meta)
+    emoji, other = _run(db, meta, m, "🔥🔥", "bro has nos😂")
+    assert emoji.reply_status == "posted" and emoji.like_status == "liked"
+    assert other.like_status == "liked"                       # everything safe is liked
+    assert other.reply_status in (None, "none") and other.needs_owner  # no AI -> the owner is asked, not silence
+
+
+def test_bad_numbers_are_refused(db, connected, client):
+    login(client)
+    assert client.patch("/api/settings", json={"comments.max_replies_per_thread": -8}).status_code == 400
+    assert client.patch("/api/settings", json={"comments.max_likes_per_hour": 5000}).status_code == 400
+    assert client.patch("/api/settings", json={"comments.max_replies_per_thread": 3}).status_code == 200
+
+
+def test_budget_zero_means_ai_off(db, fake_ai):
+    from akgs.ai import router
+    settings.set_(db, "ai.daily_budget_usd", 0)
+    _commit(db)
+    try:
+        router.call(db, agent="chief_of_staff", purpose="chat", system="s", user="u", schema=None)
+        raise AssertionError("AI ran with a 0 budget")
+    except router.AIUnavailable as e:
+        assert "0" in str(e)
+
+
+def test_chat_commands_and_buttons(db, connected, client):
+    login(client)
+    r = client.post("/api/chat", json={"q": "وقف الردود"}).json()
+    assert r["generator"] == "command" and r["applied_action"] == "stop_replies"
+    _commit(db)
+    assert settings.get(db, "comments.auto_reply") is False
+    r = client.post("/api/chat", json={"q": "ليش وقفت الردود؟"}).json()   # a question is never a command
+    assert r["generator"] != "command"
+    assert client.post("/api/chat/action", json={"action": "start_replies"}).json()["ok"]
+    _commit(db)
+    assert settings.get(db, "comments.auto_reply") is True
+    assert client.post("/api/chat/action", json={"action": "delete_everything"}).status_code == 400
+
+
+def test_skipped_likes_are_retried(db, connected, meta):
+    enable_autonomy(db)
+    m = _post(db, meta)
+    settings.set_(db, "comments.auto_like", False)
+    _commit(db)
+    (c,) = _run(db, meta, m, "Clean shot")
+    assert c.like_status == "skipped"
+    settings.set_(db, "comments.auto_like", True)
+    assert cengine.retry_skipped_likes(db) == 1
+    _commit(db)
+    from akgs.jobs.core import drain
+    drain(20, min_priority=8)
+    _commit(db)
+    assert db.get(Comment, c.id).like_status == "liked"
+
+
+def test_logs_endpoint_hides_secrets(db, client, cfg):
+    login(client)
+    (cfg.sub("logs") / "server.log").write_text("GET /v26.0/me?access_token=EAAB1234567890abcdefghijklmno&x=1\n"
+                                                "key sk-ant-api03-abcdefghijklmnopqrstuv\nok line\n")
+    d = client.get("/api/system/logs").json()
+    text = "\n".join(d["lines"])
+    assert "EAAB1234567890" not in text and "sk-ant-api03" not in text and "ok line" in text
+
+
+def test_many_wrong_passwords_lock_sign_in_and_new_devices_are_reported(db, client):
+    from akgs.security.core import rate_limiter
+    login(client)
+    _commit(db)
+    assert db.query(Notification).filter_by(kind="new_device").count() == 1
+    client.cookies.clear()
+    for i in range(21):
+        rate_limiter.reset()
+        client.post("/api/auth/login", json={"password": f"wrong-password-{i}", "device_name": "x"})
+    rate_limiter.reset()
+    r = client.post("/api/auth/login", json={"password": "a-strong-password-1", "device_name": "x"})
+    assert r.status_code == 429 and "locked" in r.text
+    _commit(db)
+    assert db.query(Notification).filter_by(kind="security_lockout").count() == 1

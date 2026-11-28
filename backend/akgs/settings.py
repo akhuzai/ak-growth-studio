@@ -32,6 +32,12 @@ DEFAULTS: dict[str, Any] = {
     "comments.max_likes_per_hour": 120,
     "comments.max_ai_replies_per_day": 200,
     "comments.min_confidence_to_reply": 0.75,
+    # "all": like every safe comment and reply to every comment that is not spam/abuse (owner request, 2.0.6);
+    # "selective": the older behaviour (likes only for simple reactions, replies only when confident).
+    "comments.reply_mode": "all",
+    "comments.reply_to_emoji": True,   # emoji-only comments get a short matching reply (e.g. 🫡 -> 🫡)
+    "comments.reply_to_spam": False,   # generic promo spam; scams/phishing are never answered
+    "voice.persona": "",  # owner's knowledge base: personality, rules, decision system (Brand Voice > Knowledge)
     "comments.historical_engagement": False,  # never mass-engage old comments by default
     "comments.live_window_hours": 48,  # comments older than this at discovery are 'historical'
     "publishing.mode": "prepare_only",  # prepare_only | approved_queue | restricted_autopilot

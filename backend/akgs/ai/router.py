@@ -73,7 +73,7 @@ def budget_status(db: Session) -> dict:
         per_agent[key] = {"spent_today": round(spent_since(db, _day_start(), key), 4),
                           "budget": float(overrides.get(key, spec.daily_budget_usd))}
     return {"daily_budget": daily, "monthly_budget": monthly, "spent_today": round(d, 4), "spent_month": round(m, 4),
-            "daily_exhausted": daily > 0 and d >= daily, "monthly_exhausted": monthly > 0 and m >= monthly,
+            "daily_exhausted": daily <= 0 or d >= daily, "monthly_exhausted": monthly <= 0 or m >= monthly,
             "per_agent": per_agent}
 
 
@@ -122,6 +122,9 @@ def call(db: Session, *, agent: str, purpose: str, system: str, user: str, schem
     est_in = (len(system) + len(user)) / 3.5 + 1600 * len(images)
     projected = (est_in * pin + max_tokens * pout) / 1_000_000
     b = budget_status(db)
+    if b["daily_budget"] <= 0 or b["monthly_budget"] <= 0:
+        # 0 means "spend nothing" (it used to mean "no limit", which surprised the owner)
+        raise BudgetExceeded("The AI spending limit is 0 (AI Costs page), so AI is paused")
     if b["daily_exhausted"] or (b["daily_budget"] > 0 and b["spent_today"] + projected > b["daily_budget"]):
         raise BudgetExceeded("Daily AI budget reached")
     if b["monthly_exhausted"] or (b["monthly_budget"] > 0 and b["spent_month"] + projected > b["monthly_budget"]):

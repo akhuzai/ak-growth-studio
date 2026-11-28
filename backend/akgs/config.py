@@ -55,6 +55,11 @@ class Config:
         self._lock = threading.RLock()
         self.data_dir = (data_dir or default_data_dir())
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        if os.name == "posix":
+            try:
+                os.chmod(self.data_dir, 0o700)  # database, keys and media cache: this user only
+            except OSError:
+                pass
         for sub in ("media_cache", "previews", "covers", "proxies", "thumbs", "backups", "reports", "tls", "logs"):
             (self.data_dir / sub).mkdir(exist_ok=True)
         self.path = self.data_dir / "config.json"

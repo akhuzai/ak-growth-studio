@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Comment, CommentAction, Media, utcnow
 from .facts import facts_for_media
-from .lang import MENTION_RE, URL_RE, detect, emoji_count, normalize_arabic
+from .lang import MENTION_RE, URL_RE, detect, emoji_count, normalize_arabic, strip_emoji
 from .voice import banned_phrases, similarity
 
 # Things a reply might assert that must be grounded in verified facts or the caption.
@@ -95,7 +95,8 @@ def check(db: Session, comment: Comment, reply: str, understanding: dict) -> QCR
         CommentAction.action == "reply", CommentAction.created_at >= since,
         CommentAction.status.in_(("queued", "done"))).order_by(CommentAction.id.desc()).limit(60)]
     same = sum(1 for t in recent if t and (t.strip().lower() == text.lower() or similarity(t, text) > 0.92))
-    if same >= 2:
+    emoji_only_reply = bool(text) and not strip_emoji(text).strip()
+    if same >= 2 and not emoji_only_reply:  # 🔥🔥 / 🫡 answers are naturally the same - not "robotic" repetition
         r.blocking.append("repetitive - same reply used recently")
     elif same == 1:
         r.warnings.append("similar to a recent reply")

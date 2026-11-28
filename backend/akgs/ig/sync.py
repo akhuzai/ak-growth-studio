@@ -355,6 +355,7 @@ def comments_sweep(db: Session, media_id: int | None = None, limit: int = 15) ->
             m.momentum = mom
         schedule_media(m)
         tot["media"] += 1
+        db.commit()  # one post at a time: never hold the write lock across many API calls
         tot["new_live"] += r["new_live"]
         tot["deleted"] += r["deleted"]
     return tot
@@ -445,6 +446,7 @@ def metrics_sweep(db: Session, limit: int = 20) -> dict:
         try:
             capture_media_metrics(db, m, client)
             n += 1
+            db.commit()
         except GraphError as e:
             mark_token_failure(db, acct, e)
             if e.kind == "permission":
@@ -465,6 +467,7 @@ def account_snapshot(db: Session, client: GraphClient | None = None) -> dict:
     db.add(MetricSnapshot(account_id=acct.id, metric="followers_count", value=prof.get("followers_count"),
                           available=prof.get("followers_count") is not None, period="snapshot"))
     out = {"followers": prof.get("followers_count")}
+    db.commit()  # many insight calls follow; don't hold the write lock across them
     # Account insights. Without since/until Meta returns only a 2-day window, so:
     #  * day-by-day series (period=day values) are requested for the last 30 days, and
     #  * period totals (metric_type=total_value) are requested for exact windows (1, 7, 14, 30 days) and stored
@@ -501,6 +504,7 @@ def account_snapshot(db: Session, client: GraphClient | None = None) -> dict:
             out[metric] = f"unavailable: {e.kind}"
     today = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     for days in M.RANGE_TOTAL_DAYS:
+        db.commit()
         for metric in M.RANGE_TOTAL_METRICS:
             meta = M.ACCOUNT_METRICS[metric]
             extra = {"breakdown": "follow_type"} if metric == "follows_and_unfollows" else {}

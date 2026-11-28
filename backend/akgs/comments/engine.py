@@ -9,6 +9,7 @@ Guarantees
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
@@ -38,14 +39,22 @@ def decide(db: Session, c: Comment, u: dict, scr) -> dict:
     if scr.injection:
         out.update(decision="no_action", escalate=False, reason="prompt-injection attempt ignored")
         return out
+    all_mode = settings.get(db, "comments.reply_mode") == "all"
     if intent in ("spam", "scam") or scr.spam or scr.scam:
         out.update(decision="flag_spam", reason="spam/scam - never liked or replied")
+        scam = intent == "scam" or scr.scam
+        if all_mode and not scam and settings.get(db, "comments.reply_to_spam"):
+            out.update(decision="reply_only", reply=True,
+                       reason="spam - a short neutral reply because 'reply to spam' is on (never liked; scams never answered)")
         if settings.get(db, "comments.moderation"):
             out["decision"] = "recommend_moderation"
+            out["reply"] = False
         return out
     if risk in ("high", "elevated") or scr.hard_block_like:
         out.update(decision="escalate", escalate=True, reason="unsafe content: " + ", ".join(scr.reasons or [risk]))
         return out
+    if all_mode:
+        return decide_all(db, c, u, scr)
     if intent in ESCALATE_INTENTS or u.get("reply_could_cause_harm"):
         out.update(decision="escalate", escalate=True, like=sentiment != "negative" and intent == "sponsorship_inquiry",
                    reason=f"{intent} needs the owner")
@@ -82,6 +91,41 @@ def decide(db: Session, c: Comment, u: dict, scr) -> dict:
     # unknown / ambiguous
     out.update(decision="monitor" if not like_ok else "like_only", like=like_ok and conf >= 0.5,
                escalate=conf < 0.4, reason="ambiguous intent - no written reply")
+    return out
+
+
+NO_AUTO_REPLY_INTENTS = {"legal", "accusation", "sensitive"}
+BUSINESS_INTENTS = {"pricing_inquiry", "booking_inquiry", "sponsorship_inquiry"}
+
+
+def decide_all(db: Session, c: Comment, u: dict, scr) -> dict:
+    """'Reply to every comment' mode (owner request): like every safe comment, reply to every comment that is not
+    spam/abuse; the AI may still choose a like alone when a reply would be odd (a GIF, a friend tag).
+    Legal/accusation/sensitive topics, questions about automation and business leads always reach the owner."""
+    intent, sentiment = u.get("intent", "unknown"), u.get("sentiment", "neutral")
+    conf = float(u.get("confidence") or 0)
+    text = (c.text or "").strip()
+    hostile = sentiment == "negative" or intent in ("negative", "accusation", "complaint")
+    out = {"like": not hostile and not scr.hard_block_like, "reply": True, "escalate": False,
+           "decision": "like_and_reply", "reason": f"{intent} - reply in the owner's voice (reply-to-all mode)"}
+    if not text:
+        out.update(reply=False, decision="like_only", reason="no text (GIF/sticker) - a like is the natural response")
+    elif intent in NO_AUTO_REPLY_INTENTS or u.get("reply_could_cause_harm") and intent not in ("complaint", "safety_question"):
+        out.update(like=False, reply=False, escalate=True, decision="escalate", reason=f"{intent} needs the owner")
+    elif intent == "bot_or_ai_question":
+        out.update(reply=False, escalate=True, decision="ask_owner", reason="asked about automation - owner answers")
+    elif intent in BUSINESS_INTENTS:
+        out.update(escalate=True, reason="business lead - short public reply inviting details, owner notified (no prices)")
+    elif intent == "tag_friend" or re.fullmatch(r"(\s*@[\w.]+\s*)+", text):
+        out.update(reply=False, decision="like_only", reason="tags a friend - a like is the natural response")
+    elif is_emoji_only(text) or intent == "emoji_reaction":
+        if not settings.get(db, "comments.reply_to_emoji"):
+            out.update(reply=False, decision="like_only", reason="emoji reaction - like only ('reply to emoji' is off)")
+        else:
+            out["reason"] = "emoji reaction - short matching emoji reply"
+    elif hostile:
+        out.update(decision="reply_only", escalate=conf < 0.5,
+                   reason=f"{intent} - calm short reply, no like (the AI may choose not to reply)")
     return out
 
 
@@ -129,6 +173,24 @@ def label_cheaply(c: Comment) -> None:
     h = understand.heuristic(c, screen(c.text or ""))
     c.language, c.dialect, c.sentiment, c.intent = h["language"], h["dialect"] or None, h["sentiment"], h["intent"]
     c.confidence, c.classifier = h["confidence"], "heuristic"
+
+
+def retry_skipped_likes(db: Session, hours: int = 48, limit: int = 200) -> int:
+    """Likes skipped because liking was paused or not yet verified at the time are queued again once allowed."""
+    if not (settings.get(db, "comments.auto_like") and policy.evaluate(db, "like_comment").allowed
+            and igacct.cap_ok(db, "comment_likes")):
+        return 0
+    since = utcnow() - timedelta(hours=hours)
+    n = 0
+    for c in (db.query(Comment).filter(Comment.like_status == "skipped", Comment.deleted.is_(False),
+                                       Comment.from_owner.is_(False), Comment.origin == "live",
+                                       Comment.received_at >= since).limit(limit)):
+        if c.decision in ("flag_spam", "recommend_moderation", "escalate", "monitor"):
+            continue
+        if queue_action(db, c, "like", {}, delay_s=0):
+            c.like_status = "queued"
+            n += 1
+    return n
 
 
 CATCH_UP_MAX_HOURS = 72
@@ -251,19 +313,25 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
             if dr.get("needs_owner"):
                 d["escalate"], d["decision"] = True, "ask_owner"
                 d["reason"] += " (needs an unverified fact)"
+            elif settings.get(db, "comments.reply_mode") == "all" and str(dr.get("generator", "")).startswith("deterministic") \
+                    and dr.get("reason") == "no safe deterministic reply available":
+                # reply-to-all mode, but no AI answer was possible: don't leave it silently - ask the owner
+                d["escalate"] = True
+                d["reason"] += " (AI unavailable or over budget - needs your reply)"
         else:
             qc = quality.check(db, c, reply_text, u)
             c.understanding = {**c.understanding, "qc": {"blocking": qc.blocking, "warnings": qc.warnings},
                                "reply_generator": dr.get("generator")}
             if not qc.ok:
                 d["reply"] = False
-                d["escalate"] = d["escalate"] or any("unverified" in b for b in qc.blocking)
+                d["escalate"] = d["escalate"] or any("unverified" in b for b in qc.blocking) \
+                    or settings.get(db, "comments.reply_mode") == "all"
                 d["reason"] += "; QC blocked reply: " + "; ".join(qc.blocking)
             elif dr.get("needs_owner"):
                 d["escalate"] = True
         c.ai_reply_text = reply_text
 
-    if d["like"] and not d["reply"] and d["decision"] == "like_and_reply":
+    if d["like"] and not d["reply"] and d["decision"] in ("like_and_reply", "reply_only"):
         d["decision"] = "like_only"
     if not d["like"] and not d["reply"] and d["decision"] in ("like_and_reply", "like_only"):
         d["decision"] = "no_action"
@@ -370,6 +438,7 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
     acct = igacct.active_account(db)
     client = None
     for a in due:
+        db.commit()  # commit the previous action before the next API call (short write locks, no lost results)
         c = db.get(Comment, a.comment_id)
         pol = POLICY_FOR[a.action]
         owner_initiated = a.initiated_by == "owner"
@@ -487,6 +556,9 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
                 a.status = "failed"
                 stats["failed"] += 1
                 _sync_status(c, a)
+                activity.notify(db, "comment_action_failed", f"Could not {a.action} a comment - needs you",
+                                f"@{c.username or '?'}: {(c.text or '')[:120]} | Instagram said: {str(e)[:160]}",
+                                level="action", ref={"comment_id": c.id}, dedupe_key=f"actfail:{a.id}")
                 activity.log(db, "community_engagement", f"{a.action} failed", "failed", source="instagram_graph_api",
                              error=str(e), external_write=True, evidence={"comment_id": c.ig_comment_id})
                 _trip_breaker_if_needed(db, a.action)

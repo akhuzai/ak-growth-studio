@@ -268,7 +268,7 @@ def run_job(job_id: int) -> str:
         delay = 1800
     except Exception as e:  # noqa: BLE001
         status, err = "retry", f"{type(e).__name__}: {e}"
-        log.debug("job %s failed: %s", job_id, traceback.format_exc())
+        log.warning("job %s (%s) failed: %s", job_id, kind, traceback.format_exc())
         delay = -1
     with session_scope() as db:
         j = db.get(Job, job_id)

@@ -226,3 +226,23 @@ def validate_setting_write(key: str, value) -> None:
         raise PolicyViolation("Invalid publishing mode")
     if key == "ig.webhook_mode" and value not in ("polling", "relay", "direct"):
         raise PolicyViolation("Invalid webhook mode")
+    if key == "comments.reply_mode" and value not in ("all", "selective"):
+        raise PolicyViolation("Invalid reply mode")
+    if key in NUMERIC_RANGES:
+        lo, hi = NUMERIC_RANGES[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not lo <= value <= hi:
+            raise PolicyViolation(f"'{key}' must be a number from {lo} to {hi}")
+
+
+# Owner-editable numbers and their sane range (a negative thread limit silently stopped every reply).
+NUMERIC_RANGES = {
+    "comments.reply_grace_seconds": (0, 3600),
+    "comments.max_replies_per_thread": (0, 20),
+    "comments.max_ai_replies_per_hour": (0, 200),
+    "comments.max_likes_per_hour": (0, 600),
+    "comments.max_ai_replies_per_day": (0, 2000),
+    "comments.min_confidence_to_reply": (0, 1),
+    "comments.live_window_hours": (1, 168),
+    "ai.daily_budget_usd": (0, 100),
+    "ai.monthly_budget_usd": (0, 1000),
+}

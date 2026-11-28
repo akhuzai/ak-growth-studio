@@ -197,6 +197,23 @@ def chat(body: ChatIn, db: Session = Depends(get_db)):
     return ichat.ask(db, body.q)
 
 
+class ChatActionIn(BaseModel):
+    action: str = Field(min_length=1, max_length=40)
+
+
+@router.post("/chat/action")
+def chat_action(body: ChatActionIn, request: Request, db: Session = Depends(get_db)):
+    """The owner pressed a button the assistant suggested."""
+    if body.action not in ichat.ACTIONS:
+        raise HTTPException(400, "Unknown action")
+    try:
+        label = ichat.apply_action(db, body.action, who="owner (chat button)")
+    except (policy.PolicyViolation, policy.ProhibitedAction) as e:
+        raise HTTPException(400, str(e))
+    audit(db, "chat_action", client_ip(request), action=body.action)
+    return {"ok": True, "done": label}
+
+
 @router.get("/chat")
 def chat_history(db: Session = Depends(get_db)):
     from ..models import ChatMessage
@@ -717,6 +734,40 @@ def read_notification(nid: int, db: Session = Depends(get_db)):
 def read_all(db: Session = Depends(get_db)):
     db.query(Notification).filter(Notification.read.is_(False)).update({"read": True})
     return {"ok": True}
+
+
+_SECRET_PATTERNS = [
+    (r"access_token=[^&\s\"']+", "access_token=***"),
+    (r"\bEAA[A-Za-z0-9]{20,}", "EAA***"),
+    (r"\bIGQ[A-Za-z0-9_-]{20,}", "IGQ***"),
+    (r"\bsk-[A-Za-z0-9_-]{16,}", "sk-***"),
+    (r"(?i)(client_secret|app_secret|password|authorization)([\"']?\s*[:=]\s*)[^\s,\"'&]+", r"\1\2***"),
+]
+
+
+def mask_secrets(text: str) -> str:
+    import re
+    for pat, rep in _SECRET_PATTERNS:
+        text = re.sub(pat, rep, text)
+    return text
+
+
+@router.get("/system/logs")
+def system_logs(lines: int = 300, db: Session = Depends(get_db)):
+    """The end of the server log plus recent failures, for Account Health. Secrets are masked."""
+    lines = max(20, min(int(lines), 2000))
+    path = get_config().sub("logs") / "server.log"
+    tail: list[str] = []
+    if path.exists():
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 400_000))
+            tail = f.read().decode("utf-8", "replace").splitlines()[-lines:]
+    failures = [{"ts": iso(a.ts), "agent": a.agent, "task": a.task, "status": a.status, "error": mask_secrets(a.error or "")[:600]}
+                for a in db.query(ActivityLog).filter(ActivityLog.status.in_(("failed", "warn", "blocked")))
+                .order_by(ActivityLog.ts.desc()).limit(50)]
+    return {"log_file": str(path), "lines": [mask_secrets(x) for x in tail], "recent_problems": failures}
 
 
 @router.get("/system")

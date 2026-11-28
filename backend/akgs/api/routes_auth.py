@@ -5,7 +5,7 @@ import hashlib
 import secrets as pysecrets
 import threading
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
@@ -59,19 +59,51 @@ def first_run(body: SetupIn, request: Request, response: Response, db: Session =
     return {"ok": True, "csrf": csrf}
 
 
+# Many wrong passwords from any address (e.g. several devices on a shared Wi-Fi) lock password sign-in for a while.
+GLOBAL_FAIL_LIMIT, GLOBAL_FAIL_WINDOW, LOCK_MINUTES = 20, timedelta(minutes=15), 15
+
+
+def _login_locked(db: Session) -> bool:
+    until = settings.get(db, "security.login_locked_until")
+    return bool(until and datetime.fromisoformat(until) > utcnow())
+
+
+def _note_failed_login(db: Session, ip: str) -> None:
+    from ..models import SecurityEvent
+    n = db.query(SecurityEvent).filter(SecurityEvent.kind == "login_failed",
+                                       SecurityEvent.ts >= utcnow() - GLOBAL_FAIL_WINDOW).count()
+    if n >= GLOBAL_FAIL_LIMIT:
+        settings.set_(db, "security.login_locked_until", (utcnow() + timedelta(minutes=LOCK_MINUTES)).isoformat())
+        from .. import activity
+        activity.notify(db, "security_lockout", "Many wrong passwords - sign-in locked for 15 minutes",
+                        f"{n} failed sign-ins in 15 minutes (last from {ip}). If this wasn't you, change the password "
+                        "in Security.", level="action", dedupe_key="security_lockout", dedupe_hours=1)
+
+
+def _new_device_alert(db: Session, dev, ip: str | None, how: str) -> None:
+    from .. import activity
+    activity.notify(db, "new_device", f"New device {how}: {dev.name}",
+                    f"Address {ip or '?'}. Not you? Open Security > Devices and revoke it, then change the password.",
+                    level="action", dedupe_key=f"newdev:{dev.id}")
+
+
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     ip = client_ip(request) or "?"
     if not rate_limiter.allow(f"login:{ip}", 8, 300):
         audit(db, "login_rate_limited", ip, "warning")
         raise HTTPException(429, "Too many attempts - wait 5 minutes")
+    if _login_locked(db):
+        raise HTTPException(429, "Sign-in is locked for 15 minutes after many wrong passwords")
     owner = db.query(Owner).first()
     if not owner or not verify_password(body.password, owner.password_hash):
         audit(db, "login_failed", ip, "warning")
+        _note_failed_login(db, ip)
         db.commit()
         raise HTTPException(401, "Wrong password")
     token, csrf, dev = create_session(db, body.device_name, request.headers.get("user-agent"), ip)
     audit(db, "login_ok", ip, device_id=dev.id)
+    _new_device_alert(db, dev, ip, "signed in with the password")
     _set_cookie(response, request, token)
     return {"ok": True, "csrf": csrf}
 
@@ -127,6 +159,7 @@ def pair_redeem(body: PairIn, request: Request, response: Response, db: Session 
         raise HTTPException(409, "Create the app password on the computer first")
     token, csrf, dev = create_session(db, body.device_name, request.headers.get("user-agent"), ip)
     audit(db, "device_paired", ip, device_id=dev.id)
+    _new_device_alert(db, dev, ip, "signed in with a QR code")
     _set_cookie(response, request, token)
     return {"ok": True, "csrf": csrf}
 

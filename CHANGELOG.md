@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.0.6 — 2026-11-28 (owner feedback: stuck on loading, replies, AI, knowledge base, security)
+- **App stuck on "loading" / jobs failing with "database is locked"** (seen in the live activity log). Long jobs held the SQLite write lock while hashing files, downloading videos, running FFmpeg or calling Instagram: local file analysis (2,340 files), published-media analysis, the comment sweep, the metrics sweep and the account snapshot. Every other job and the API then waited 30 s and failed. These jobs now commit before slow work and after each post or action.
+- **Desktop shell:** if the service process exits by itself, it is restarted (at most 5 times in 10 minutes). A watchdog checks `/api/ping` every 15 s and restarts a service that has not answered for about 2 minutes, after a 5-minute start-up allowance. The splash waits up to 10 minutes.
+- **Logs:** the packaged service writes `logs/server.log` (rotated at 5 MB) including C-level crash traces (faulthandler), and failed jobs are logged with their traceback. Account Health shows recent problems and the log, with tokens, keys and passwords masked (`GET /api/system/logs`).
+- **Reply to every comment** (owner request; `comments.reply_mode="all"`, the new default). Every safe comment is liked, including ones that get a reply. Every comment gets a short reply in the owner's voice, except:
+  - spam (scams are never answered);
+  - hostile comments (a calm reply, no like);
+  - comments with no text, and friend tags (like only);
+  - legal, accusation and sensitive comments, and questions about automation (these go to the owner).
+
+  Emoji-only comments get a matching emoji reply when `comments.reply_to_emoji` is on. Spam gets a reply only when `comments.reply_to_spam` is on (default off, as the owner's knowledge-base file says). When no AI reply is possible, the comment is marked for the owner instead of being left silently. Failed likes and replies raise a notification. Likes skipped while liking was paused are queued again. Business leads get a reply and are flagged.
+- **Owner knowledge base** (Brand Voice > Knowledge base). Upload a TXT/Markdown or JSON file:
+  - personality and rules become `voice.persona` and are sent with every AI reply;
+  - each `comment → reply` line becomes an example (reply, like-only, only-if-verified `[condition]`, or instruction);
+  - a forbidden-phrases section adds banned phrases.
+
+  Uploading again replaces the previous knowledge base. The owner's own Instagram replies and corrections are still learned and count more. The owner's file parsed into 200 examples: 138 replies, 9 like-only, 2 no-reply, 16 only-if-verified, 35 instructions, plus 8 banned phrases and 6,676 characters of rules. The AI prompt also gets the replies already used on the post, so it does not repeat them.
+- **AI chat commands.** Short instructions are applied at once: "وقف الردود", "شغل اللايكات", "رد على كومنتات أمس", "pause autopilot", "stop AI". Questions are never treated as commands. Actions the AI suggests appear as buttons the owner must press (`POST /api/chat/action`, a fixed list). When the AI fails, the chat shows the real reason instead of "connect an AI provider".
+- **AI budget 0 now means AI off** (it meant "no limit"). Removed an unverified Anthropic beta parameter.
+- **Settings validation:** the live install had `comments.max_replies_per_thread=-8`, which silently blocked replies in threads. Number settings now have ranges.
+- **Security:**
+  - password sign-in locks for 15 minutes after 20 wrong passwords in 15 minutes from any address, with a notification;
+  - every new device that signs in (password or QR) raises a notification;
+  - the data folder is private to the user (0700);
+  - log output masks secrets.
+
 ## 2.0.5 — 2026-11-28 (second check on the live account)
 - **Posting times, Content DNA, conversion, ideas and the publish-next estimate were all empty** ("insufficient data"). They compared posts only at equal age (72h/48h/24h), and an imported history never has those snapshots. When fewer posts have equal-age values, they now compare **lifetime views of posts that were at least 30 days old when measured** (`perf.comparable`). The two bases are never mixed, and every result says which one it used. Test: `test_imported_history_is_analysed_from_30_day_old_posts`.
 - **Reels that look like trials stay out of baselines:** reels not shared to the profile feed are left out of averages until the owner marks them as regular. On @akhuzai these reels had 62–1,573 likes; the regular reels had 19K–118K. Test: `test_reels_not_in_the_profile_feed_stay_out_of_baselines`.

@@ -35,8 +35,12 @@ def cfg(tmp_path, monkeypatch):
 
 @pytest.fixture()
 def db(cfg):
+    from akgs import settings
     from akgs.db import SessionLocal
     s = SessionLocal()
+    # The suites written before 2.0.6 test the "selective" reply mode; tests of "reply to all" set it themselves.
+    settings.set_(s, "comments.reply_mode", "selective")
+    s.commit()
     yield s
     s.rollback()
     s.close()

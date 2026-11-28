@@ -50,6 +50,8 @@ def scan_folder(db: Session, folder: WatchedFolder) -> dict:
         if kind is None and note is None:
             continue
         found += 1
+        if found % 100 == 0:
+            db.commit()  # a big folder must not hold the database write lock for the whole scan
         sp = str(rp)
         seen.add(sp)
         st = p.stat()
@@ -163,7 +165,9 @@ def analyze_asset(db: Session, a: LocalAsset) -> tuple[dict, float]:
     if a.analysis_version >= A.ANALYSIS_VERSION and a.status == "analyzed":
         return {"cached": True}, 0.0  # unchanged file - never re-analysed
     a.status = "analyzing"
-    db.flush()
+    # Commit now: hashing and FFmpeg analysis below can take minutes, and an open write transaction would
+    # lock the database for the API and every other job ("database is locked", app stuck on loading).
+    db.commit()
     pth = _paths(a.id)
     a.content_hash = P.content_hash(src)
     dup = db.query(LocalAsset).filter(LocalAsset.content_hash == a.content_hash, LocalAsset.id != a.id,
@@ -324,6 +328,7 @@ def analyze_published(db: Session, m: Media, client=None, transport=None) -> tup
             m.media_url_fetched_at = utcnow()
         except Exception as e:  # noqa: BLE001
             note.append(f"could not refresh media URL: {e}")
+    db.commit()  # release the write lock before downloads and FFmpeg (see analyze_asset)
     # thumbnail / image
     thumb_url = m.thumbnail_url or (m.media_url if m.media_type == "IMAGE" else None)
     if thumb_url:
@@ -338,6 +343,7 @@ def analyze_published(db: Session, m: Media, client=None, transport=None) -> tup
             m.analysis_level = "thumbnail"
         except Exception as e:  # noqa: BLE001
             note.append(f"thumbnail unavailable: {e}")
+    db.commit()
     if m.media_type == "VIDEO" and m.media_url:
         try:
             vp = _download(m.media_url, cfg.sub("media_cache") / f"media_{m.id}.mp4", transport)

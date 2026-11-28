@@ -33,13 +33,32 @@ def _exe_cmd() -> list[str]:
 
 
 def _ensure_streams() -> None:
-    """pythonw.exe / GUI launches have no console: sys.stdout/stderr are None, which breaks logging."""
-    if sys.stdout is None or sys.stderr is None:
-        log = open(get_config().sub("logs") / "server.log", "a", buffering=1, encoding="utf-8")
-        if sys.stdout is None:
-            sys.stdout = log
-        if sys.stderr is None:
-            sys.stderr = log
+    """Write the server's output to logs/server.log.
+
+    pythonw.exe / GUI launches have no console (stdout/stderr are None), and the desktop shell discards the
+    packaged sidecar's pipes, so without this nothing would be kept when something goes wrong. Crashes in C code
+    (FFmpeg/OpenCV) are written there too (faulthandler)."""
+    frozen = getattr(sys, "frozen", False)
+    if not (frozen or sys.stdout is None or sys.stderr is None):
+        return
+    path = get_config().sub("logs") / "server.log"
+    try:
+        if path.exists() and path.stat().st_size > 5 * 1024 * 1024:
+            path.replace(path.with_suffix(".log.1"))
+    except OSError:
+        pass
+    log = open(path, "a", buffering=1, encoding="utf-8", errors="replace")
+    if frozen or sys.stdout is None:
+        sys.stdout = log
+    if frozen or sys.stderr is None:
+        sys.stderr = log
+    try:
+        import faulthandler
+        faulthandler.enable(file=log, all_threads=True)
+    except Exception:  # noqa: BLE001
+        pass
+    from datetime import datetime, timezone
+    print(f"--- start {datetime.now(timezone.utc).isoformat()} pid={__import__('os').getpid()}", flush=True)
 
 
 def serve(args) -> None:

@@ -143,10 +143,13 @@ def h_comment_sync(ctx: JobContext):
                                           limit=6 if mode == "relay" else 15)
     except GraphError as e:
         _graph_guard(ctx, e)
-    from ..comments.engine import label_unlabelled_history
+    from ..comments.engine import label_unlabelled_history, retry_skipped_likes
     labelled = label_unlabelled_history(ctx.db)
     if labelled:
         out["history_labelled"] = labelled
+    relikes = retry_skipped_likes(ctx.db)
+    if relikes:
+        out["likes_requeued"] = relikes
     return out
 
 

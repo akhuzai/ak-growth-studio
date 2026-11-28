@@ -105,12 +105,7 @@ class AnthropicProvider(Provider):
             output_config={"effort": req.effort, "format": {"type": "json_schema", "schema": req.schema}},
         )
         try:
-            if model in ("claude-opus-5-5", "claude-sonnet-5-5"):
-                # Server-side refusal fallback (routes by refusal category).
-                resp = client.beta.messages.create(betas=["server-side-fallback-2026-07-01"],
-                                                   fallbacks="default", **kwargs)
-            else:
-                resp = client.messages.create(**kwargs)
+            resp = client.messages.create(**kwargs)
         except anthropic.RateLimitError as e:
             raise AIError(f"anthropic rate limited: {e.message}") from e
         except anthropic.AuthenticationError as e:

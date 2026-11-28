@@ -4,7 +4,7 @@ import { bh, post, useApi } from "../api";
 import { Badge, Button, Page } from "../components/ui";
 import { useI18n } from "../i18n";
 
-const SUGGEST = ["Which video should I post today?", "What did you do today?", "Show me the comments you replied to.", "What content are my followers asking for?",
+const SUGGEST = ["وقف الردود", "شغل الردود", "رد على كومنتات أمس", "Which video should I post today?", "What did you do today?", "Show me the comments you replied to.", "What content are my followers asking for?",
   "Why am I getting views but not followers?", "Which old video is growing again?", "شنو أنزل اليوم؟"];
 
 export default function Chat() {
@@ -21,7 +21,8 @@ export default function Chat() {
     setQ("");
     try {
       const r = await post("/api/chat", { q: text });
-      setMsgs((m) => [...m, { role: "assistant", text: r.answer, grounding: { sources: r.used_sources, confidence: r.confidence }, generator: r.generator }]);
+      setMsgs((m) => [...m, { role: "assistant", text: r.answer, grounding: { sources: r.used_sources, confidence: r.confidence }, generator: r.generator,
+        actions: (r.suggested_actions || []).map((a: string) => ({ name: a, label: r.action_labels?.[a] || a })) }]);
     } catch (e: any) { setMsgs((m) => [...m, { role: "assistant", text: `Error: ${e.message}` }]); }
   };
   return (
@@ -32,6 +33,12 @@ export default function Chat() {
             <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
               <div className={`max-w-[85%] rounded-2xl px-4 py-2 text-sm ${m.role === "user" ? "bg-accent text-white" : "bg-surface2"}`} dir="auto">
                 <div className="whitespace-pre-wrap">{m.text}</div>
+                {m.actions?.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{m.actions.map((a: any) => (
+                  <Button key={a.name} small kind={a.done ? undefined : "primary"} onClick={async () => {
+                    if (a.done) return;
+                    try { const r = await post("/api/chat/action", { action: a.name }); setMsgs((all) => all.map((x) => x === m ? { ...x, actions: x.actions.map((y: any) => y.name === a.name ? { ...y, done: true, label: r.done } : y) } : x)); }
+                    catch (e: any) { alert(e.message); }
+                  }}>{a.done ? "✓ " : ""}{a.label}</Button>))}</div>}
                 {m.role === "assistant" && m.grounding && <div className="mt-1 flex flex-wrap gap-1 text-[10px] opacity-70">{m.grounding.confidence && <Badge>{m.grounding.confidence}</Badge>}{m.generator && <Badge>{m.generator}</Badge>}{m.ts && bh(m.ts)}</div>}
               </div>
             </div>

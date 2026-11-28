@@ -15,7 +15,11 @@ from sqlalchemy.orm import Session
 from ..models import VoiceExample, VoicePhrase
 from .lang import detect, emoji_count, normalize_arabic
 
-HUMAN_SOURCES = ("human_reply", "owner_correction", "owner_approved", "owner_seed")
+HUMAN_SOURCES = ("human_reply", "owner_correction", "owner_approved", "owner_seed",
+                 # owner knowledge base (Brand Voice > Knowledge base), see comments/knowledge.py
+                 "owner_kb", "owner_kb_conditional", "owner_kb_rule", "owner_kb_like")
+# examples whose reply can be reused as-is by the no-AI fallback (not conditional, not an instruction, not like-only)
+POSTABLE_SOURCES = ("human_reply", "owner_correction", "owner_approved", "owner_seed", "owner_kb")
 
 # Seed examples given by the owner in the project brief (style references, not canned replies).
 OWNER_SEED = [
@@ -68,8 +72,8 @@ def retrieve(db: Session, comment_text: str, intent: str | None = None, language
             s += 0.25
         if language and ex.language == language:
             s += 0.15
-        if ex.source == "owner_correction":
-            s += 0.1
+        if ex.source in ("owner_correction", "human_reply"):
+            s += 0.1  # the owner's real replies and corrections outrank the prepared knowledge base
         scored.append((s, ex))
     scored.sort(key=lambda x: x[0], reverse=True)
     return [ex for _, ex in scored[:k]]
@@ -84,7 +88,8 @@ def banned_phrases(db: Session) -> list[str]:
 
 
 def profile(db: Session) -> dict:
-    exs = [e for e in examples(db) if e.source != "owner_seed"] or examples(db)
+    exs = [e for e in examples(db) if e.source in POSTABLE_SOURCES and e.reply_text and e.source != "owner_seed"] \
+        or [e for e in examples(db) if e.reply_text]
     if not exs:
         return {"samples": 0}
     lens = [len(e.reply_text) for e in exs]
