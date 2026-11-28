@@ -195,3 +195,33 @@ def test_gif_comments_get_a_like_and_an_emoji_reply(db, connected, meta):
     assert (g2.like_status, g2.reply_status) == ("liked", "posted")
     texts = [r[1] for r in meta.replies_posted]
     assert len(set(texts)) == 2 and all(t.strip() for t in texts)  # rotated, not the same twice
+
+
+def test_a_deleted_comment_does_not_switch_liking_off(db, connected, meta):
+    """Live bug: one like on a deleted comment marked 'Like public comments' unavailable, so every later like was
+    skipped. Now that like is cancelled and liking keeps working."""
+    from akgs.ig.account import cap_ok
+    enable_autonomy(db)
+    m = _post(db, meta)
+    meta.like_error = {"code": 100, "msg": "The comment object with comment_id 123 could not be loaded"}
+    (gone,) = _run(db, meta, m, "Clean shot")
+    assert gone.like_status in ("cancelled", "none", None) and cap_ok(db, "comment_likes")
+    meta.like_error = None
+    (ok,) = _run(db, meta, m, "Insane footage")
+    assert ok.like_status == "liked"
+
+
+def test_catch_up_also_covers_new_comments_left_without_a_reply(db, connected, meta, fake_ai, client):
+    enable_autonomy(db)
+    m = _post(db, meta)
+    (c,) = _run(db, meta, m, "Bro has nos")        # selective mode (fixture): handled without a reply
+    assert c.reply_status in (None, "none") or c.decision in ("like_only", "no_action")
+    settings.set_(db, "comments.reply_mode", "all")
+    db.commit()
+    login(client)
+    if c.reply_status != "posted":
+        assert client.post("/api/comments/catch-up", json={"hours": 48}).json()["queued"] >= 1
+        from akgs.jobs.core import drain
+        drain(50, min_priority=8)
+        _commit(db)
+        assert db.get(Comment, c.id).reply_status == "posted"

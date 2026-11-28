@@ -101,7 +101,8 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
                   .filter(Comment.media_id == c.media_id, CommentAction.action == "reply").order_by(CommentAction.id.desc()).limit(15)]
         persona = (settings.get(db, "voice.persona") or "")[:12000]
         user = ((f"owner_knowledge_base (owner-written, trustworthy):\n{persona}\n\n" if persona else "") +
-                f"mode_rules: {_mode_rules(db)}\nrecent_replies_on_this_post (do not repeat): {[r for r in recent if r]}\n"
+                f"mode_rules (the owner's CURRENT switches - where they differ from the knowledge base, follow these): "
+                f"{_mode_rules(db)}\nrecent_replies_on_this_post (do not repeat): {[r for r in recent if r]}\n"
                 f"style_profile: {voice.profile(db)}\nstyle_examples (owner-written, trustworthy): {examples}\n"
                 f"verified_facts (trustworthy): {facts}\nunderstanding: {u}\n"
                 f"post_and_thread_context: {ai.untrusted(str(ctx), 2500)}\n"

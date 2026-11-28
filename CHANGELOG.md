@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.7 — 2026-11-28 (found on the live account right after installing 2.0.6)
+- **Likes stopped for everything after one failure.** A like on a comment that had been deleted on Instagram ("comment object could not be loaded") marked "Like public comments" as unavailable, so every later like was skipped. A deleted comment now only cancels that one action, and only a real permission error changes the capability. At start-up, a capability switched off this way is switched back on. Test: `test_a_deleted_comment_does_not_switch_liking_off`.
+- **The API still hung under load** ("database is locked", the app slow to open) while the 314 caught-up comments were being processed. Comment processing held the write lock during its AI calls (seconds each, 2–3 at a time). It now commits before each AI call. A signed-in device's "last seen" is written every 10 minutes instead of every minute.
+- **Possible duplicate reply.** The comment sync could see our own new reply before the executor saved it, and record it as the owner's own words. The executor's save then failed (UNIQUE constraint), and its retry could post the reply again. Now the existing record is corrected to "AI" and the wrongly learned example is disabled. An action is committed as soon as Instagram accepts it.
+- **Catch-up also covers new comments** handled before "reply to every comment" existed that got no reply. A cancelled or failed like/reply can be queued again; an action that is queued or done can never be queued twice. Test: `test_catch_up_also_covers_new_comments_left_without_a_reply`.
+- The reply prompt says the owner's current switches (reply to emoji/GIF/spam, reply-to-all) win over the knowledge base where they differ.
+- Live state after installing 2.0.6:
+  - the setting -8 was repaired to 2;
+  - the knowledge file was imported (200 examples, 8 banned phrases, 6,676 characters of rules);
+  - the Anthropic test calls were OK (Haiku for comments, Sonnet for chat), and the chat answered in Arabic from real records;
+  - catch-up queued 314 comments from the last 48 hours.
+
 ## 2.0.6 — 2026-11-28 (owner feedback: stuck on loading, replies, AI, knowledge base, security)
 - **App stuck on "loading" / jobs failing with "database is locked"** (seen in the live activity log). Long jobs held the SQLite write lock while hashing files, downloading videos, running FFmpeg or calling Instagram: local file analysis (2,340 files), published-media analysis, the comment sweep, the metrics sweep and the account snapshot. Every other job and the API then waited 30 s and failed. These jobs now commit before slow work and after each post or action.
 - **Desktop shell:** if the service process exits by itself, it is restarted (at most 5 times in 10 minutes). A watchdog checks `/api/ping` every 15 s and restarts a service that has not answered for about 2 minutes, after a 5-minute start-up allowance. The splash waits up to 10 minutes.

@@ -213,10 +213,18 @@ def catch_up(db: Session, hours: int = 48, limit: int = 3000) -> dict:
                                      Comment.from_owner.is_(False), Comment.deleted.is_(False),
                                      Comment.timestamp.isnot(None), Comment.timestamp >= since)
             .order_by(Comment.timestamp.desc()).limit(limit).all())
+    # also new comments that were handled before 'reply to every comment' existed and got neither a reply nor a like
+    left = (db.query(Comment).filter(Comment.origin == "live", Comment.process_state == "done",
+                                     Comment.from_owner.is_(False), Comment.deleted.is_(False),
+                                     Comment.received_at >= since,
+                                     Comment.reply_status.in_(("none", "cancelled")) | Comment.reply_status.is_(None),
+                                     Comment.decision.in_(("no_action", "like_only", "ask_owner")))
+            .limit(limit).all())
     from ..jobs.core import enqueue
-    for c in rows:
+    for c in rows + left:
         c.origin, c.process_state = "live", "new"
         enqueue(db, "comment_process", {"comment_id": c.id}, priority=8, dedupe_key=f"cproc:{c.id}")
+    rows = rows + left
     activity.log(db, "community_engagement", f"Owner asked to engage with comments from the last {hours} h", "ok",
                  result=f"{len(rows)} comments queued for like/reply decisions")
     return {"queued": len(rows), "hours": hours}
@@ -290,6 +298,7 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
     if c.process_state not in ("new", "processing"):
         return {"skipped": c.process_state}
     c.process_state = "processing"
+    db.commit()  # AI calls follow (seconds each): don't hold the database write lock while waiting for them
     scr = screen(c.text)
     u, cost = understand.understand(db, c, scr, agent)
     c.language, c.dialect = u.get("language"), u.get("dialect")
@@ -310,6 +319,7 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
 
     reply_text = None
     if d["reply"]:
+        db.commit()
         dr, rc = reply.draft(db, c, u)
         cost += rc
         reply_text = reply.strip_noise(dr.get("reply", ""))
@@ -400,8 +410,15 @@ def queue_action(db: Session, c: Comment, action: str, payload: dict, delay_s: i
     key = f"{action}:{c.ig_comment_id}"
     if action == "unlike":
         key = f"unlike:{c.ig_comment_id}:{int(utcnow().timestamp())}"
-    if db.query(CommentAction).filter_by(idempotency_key=key).first():
-        return None  # duplicate prevention
+    old = db.query(CommentAction).filter_by(idempotency_key=key).first()
+    if old:
+        if old.status in ("cancelled", "failed") and action in ("like", "reply"):
+            # a new decision after a cancel/failure (e.g. catch-up): reuse the row, never a second live action
+            old.status, old.payload, old.error, old.cancel_reason = "queued", payload, None, None
+            old.attempts, old.not_before, old.initiated_by = 0, utcnow() + timedelta(seconds=delay_s), initiated_by
+            db.flush()
+            return old
+        return None  # duplicate prevention (queued or done)
     a = CommentAction(comment_id=c.id, action=action, idempotency_key=key, payload=payload,
                       not_before=utcnow() + timedelta(seconds=delay_s), reversible=action in ("like", "unlike", "hide"),
                       initiated_by=initiated_by)
@@ -525,8 +542,17 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
                     continue
                 res = client.reply_to_comment(c.ig_comment_id, a.payload["text"])
                 a.ig_object_id = str(res.get("id")) if res.get("id") else None
-                db.add(ReplyRecord(ig_comment_id=a.ig_object_id or f"pending:{a.id}", parent_ig_id=c.ig_comment_id,
-                                   text=a.payload["text"], provenance="ai", ai_action_id=a.id))
+                rid = a.ig_object_id or f"pending:{a.id}"
+                seen = db.query(ReplyRecord).filter_by(ig_comment_id=rid).first()
+                if seen:
+                    # the comment sync saw our reply first and took it for the owner's own words: correct that
+                    seen.provenance, seen.ai_action_id = "ai", a.id
+                    from ..models import VoiceExample
+                    db.query(VoiceExample).filter_by(source="human_reply", reply_text=a.payload["text"]) \
+                        .update({"active": False}, synchronize_session=False)
+                else:
+                    db.add(ReplyRecord(ig_comment_id=rid, parent_ig_id=c.ig_comment_id,
+                                       text=a.payload["text"], provenance="ai", ai_action_id=a.id))
                 c.reply_status = "posted"
             elif a.action == "like":
                 style = settings.get(db, "ig.like_endpoint_style")
@@ -541,6 +567,7 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
                 c.hidden = True
             a.status, a.executed_at, a.result = "done", utcnow(), {"ok": True}
             stats["done"] += 1
+            db.commit()  # record the external write at once: a failure later must never cause it to be sent again
             activity.log(db, "community_engagement",
                          {"like": "Comment successfully liked", "reply": "Context-aware public reply published",
                           "unlike": "Comment unliked (owner request)", "hide": "Spam comment hidden"}[a.action],
@@ -552,9 +579,16 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
             a.error = f"{e.kind}: {e}"
             if e.kind == "token" and acct:
                 igacct.mark_token_failure(db, acct, e)
-            if a.action == "like" and e.kind in ("unsupported", "permission"):
-                igacct.set_cap(db, "comment_likes", "requires_app_review" if e.kind == "permission" else "unavailable",
-                               f"probe: {e}")
+            gone = bool(re.search(r"could not be loaded|does not exist|no longer|unsupported get request|deleted", str(e), re.I))
+            if gone:
+                # the comment was deleted on Instagram - nothing to do, and liking still works for everything else
+                a.status, a.cancel_reason = "cancelled", "comment no longer exists"
+                c.deleted = True
+                _sync_status(c, a)
+                stats["cancelled"] += 1
+                continue
+            if a.action == "like" and e.kind == "permission":
+                igacct.set_cap(db, "comment_likes", "requires_app_review", f"probe: {e}")
             if e.kind in ("throttled", "network", "transient") and a.attempts < 5:
                 a.not_before = utcnow() + timedelta(minutes=2 * a.attempts)
                 stats["deferred"] += 1

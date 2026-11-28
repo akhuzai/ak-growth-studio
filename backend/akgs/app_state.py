@@ -24,6 +24,12 @@ class AppState:
             ensure_seed(db)
             from . import activity, settings as st
             fixed = st.repair(db)
+            # 2.0.6 switched liking off for good after one like on a deleted comment failed: undo that
+            from .models import Capability
+            cap = db.get(Capability, "comment_likes")
+            if cap and cap.status == "unavailable" and "could not be loaded" in (cap.detail or ""):
+                cap.status, cap.detail = "unverified", "re-enabled: the earlier failure was a deleted comment"
+                fixed.append("comment_likes capability re-enabled")
             if fixed:
                 activity.log(db, "chief_of_staff", "Settings outside their allowed range were reset", "warn",
                              result="; ".join(fixed))

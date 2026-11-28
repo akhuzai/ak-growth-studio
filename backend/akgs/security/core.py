@@ -169,7 +169,7 @@ def resolve_session(db: Session, token: str | None, ip: str | None = None) -> Au
     if not dev or dev.revoked:
         return None
     now = utcnow()
-    if (now - dev.last_seen).total_seconds() > 60:
+    if (now - dev.last_seen).total_seconds() > 600:  # fewer writes: every request must not need the write lock
         dev.last_seen = now
         dev.last_ip = ip
     return s
