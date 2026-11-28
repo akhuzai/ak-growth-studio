@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.2 — 2026-11-28 (connecting Instagram from the M1 Mac)
+- **OAuth redirect:** defaults to `http://localhost:<port>/api/ig/oauth/callback`. Meta allows `http://localhost` redirects automatically while the Meta app is in Development mode (its settings page says so, and refuses to list them). The old default `https://127.0.0.1:…` cannot be reached by the plain-http server. A redirect saved from a phone (`https://192.168.x.x:…`) was not whitelisted, and Meta answered "URL blocked". Saved https loopback/LAN values now fall back to localhost (`routes_auth._redirect_uri`). Test: `test_oauth_redirect_defaults_to_localhost_over_plain_http`.
+- **"Open Instagram authorization" did nothing in the desktop window:** `window.open` and `target=_blank` are ignored inside a webview. The shell now injects a small script and an `on_navigation` handler that open external sites in the default browser. The Setup page refreshes itself until the account shows as connected.
+- **Setup step 2:** shows the saved App ID and "App Secret saved ✓", and shows success or errors right under the Save button (they used to appear only at the top of the page). It checks that the App ID is a number and that a secret is present. Step 3 is disabled on the phone, with a note to do it on the computer.
+- **OAuth callback page:** bilingual result page with a link back to `http://127.0.0.1:<port>/#/setup` (the signed-in origin). Errors show as a page instead of JSON.
+- Test fix: `203.0.113.x` is a documentation range that Python's `ipaddress` counts as private. The pairing test now uses `8.8.8.8` as the public address.
+
 ## 2.0.1 — 2026-11-28 (owner feedback from the first real install on an M1 Mac)
 - **Phone sign-in by QR code:** Network Access (and a new phone button in the top bar) shows a one-time QR code. Scanning it on a phone on the same Wi-Fi signs that phone in without typing the password. Codes expire after 10 minutes, work once, are stored hashed in memory, and are accepted only from private/LAN addresses. New endpoints: `POST /api/auth/pair` and `POST /api/auth/pair/redeem`. Test: `test_phone_qr_sign_in_is_one_time_and_lan_only`.
 - **Readable errors:** validation errors showed as `[object Object]` (for example, a first-run password shorter than 10 characters). `api.errorText` now formats FastAPI `detail` lists and objects. The first-run form also checks the length itself, in English and Arabic.

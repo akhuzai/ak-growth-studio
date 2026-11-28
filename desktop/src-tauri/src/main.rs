@@ -111,6 +111,44 @@ fn wait_for_backend(seconds: u64) -> bool {
     false
 }
 
+// The dashboard is a web page served by the local service. Links to other sites (Facebook sign-in, Meta docs,
+// window.open, target=_blank) do nothing inside a webview, so send them to the person's normal browser.
+const EXTERNAL_LINKS_JS: &str = r#"(function () {
+  function ext(u) {
+    try { var x = new URL(u, location.href);
+      return /^https?:$/.test(x.protocol) && !/^(127\.0\.0\.1|localhost|tauri\.localhost|\[::1\])$/.test(x.hostname);
+    } catch (e) { return false; }
+  }
+  var open0 = window.open;
+  window.open = function (u) {
+    if (u && ext(u)) { location.href = new URL(u, location.href).href; return null; }
+    return open0.apply(window, arguments);
+  };
+  document.addEventListener("click", function (e) {
+    var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    if (a && ext(a.href)) { e.preventDefault(); location.href = a.href; }
+  }, true);
+})();"#;
+
+fn is_local_url(u: &tauri::Url) -> bool {
+    matches!(u.scheme(), "tauri" | "asset" | "about" | "data" | "blob")
+        || matches!(u.host_str(), Some("127.0.0.1") | Some("localhost") | Some("tauri.localhost") | Some("ipc.localhost") | Some("[::1]"))
+}
+
+fn open_in_browser(app: &AppHandle, url: &str) {
+    #[allow(deprecated)]
+    let opened = app.shell().open(url.to_string(), None);
+    if opened.is_ok() {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
 fn show_dashboard(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -123,10 +161,19 @@ fn show_dashboard(app: &AppHandle) {
     // (desktop/placeholder/index.html) and switch to the dashboard as soon as it answers.
     let up = backend_up();
     let target = if up { WebviewUrl::External(url.parse().unwrap()) } else { WebviewUrl::App("index.html".into()) };
+    let nav_app = app.clone();
     let built = WebviewWindowBuilder::new(app, "main", target)
         .title("AK Growth Studio")
         .inner_size(1360.0, 860.0)
         .min_inner_size(380.0, 600.0)
+        .initialization_script(EXTERNAL_LINKS_JS)
+        .on_navigation(move |u| {
+            if is_local_url(u) {
+                return true;
+            }
+            open_in_browser(&nav_app, u.as_str());
+            false
+        })
         .build();
     match built {
         Ok(w) => {

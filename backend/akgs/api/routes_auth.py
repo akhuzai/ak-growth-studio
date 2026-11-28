@@ -170,11 +170,31 @@ def remove_device(device_id: int, request: Request, s: AuthSession = Auth, db: S
 
 
 # --------------------------------------------------------------------------- setup
+def _redirect_uri(db: Session) -> str:
+    """The OAuth redirect URI actually sent to Meta.
+
+    The local server speaks plain http, and Meta allows http://localhost redirects automatically while the
+    Meta app is in Development mode (no need to add them to "Valid OAuth Redirect URIs"). So that is the
+    default. A saved https://127.0.0.1 / LAN-IP value (the old default, or one saved from a phone) cannot be
+    reached over plain http, so it falls back to localhost too. Any other saved value is used as is.
+    """
+    from urllib.parse import urlparse
+    boot = get_config().boot
+    default = f"http://localhost:{boot.port}/api/ig/oauth/callback"
+    saved = (settings.get(db, "ig.redirect_uri") or "").strip()
+    if not saved:
+        return default
+    host = urlparse(saved).hostname or ""
+    if saved.startswith("https://") and not boot.https_enabled and (host == "localhost" or network.is_private_client(host)):
+        return default
+    return saved
+
+
 class MetaAppIn(BaseModel):
     app_id: str = Field(min_length=3, max_length=64)
-    app_secret: str | None = Field(default=None, max_length=128)
+    app_secret: str | None = Field(default=None, max_length=256)
     login_type: str = "facebook"
-    redirect_uri: str = Field(max_length=300)
+    redirect_uri: str = Field(default="", max_length=300)
     webhook_verify_token: str | None = Field(default=None, max_length=128)
 
 
@@ -186,7 +206,8 @@ def setup_status(s: AuthSession = Auth, db: Session = Depends(get_db)):
     return {
         "owner_password": True,
         "meta_app": bool(settings.get(db, "ig.app_id")) and secret_store.has(db, "ig:app_secret"),
-        "login_type": settings.get(db, "ig.login_type"), "redirect_uri": settings.get(db, "ig.redirect_uri"),
+        "login_type": settings.get(db, "ig.login_type"), "redirect_uri": _redirect_uri(db),
+        "app_id": settings.get(db, "ig.app_id") or "", "app_secret_saved": secret_store.has(db, "ig:app_secret"),
         "instagram": acct and {**row(acct, ["username", "ig_user_id", "login_type", "status", "connected_at", "token_expires_at"]),
                                "granted_scopes": acct.granted_scopes, "declined_scopes": acct.declined_scopes},
         "ai_configured": any(resolve_route(db, p) for p in ("comment_reply", "strategy", "caption")),
@@ -205,9 +226,14 @@ def setup_status(s: AuthSession = Auth, db: Session = Depends(get_db)):
 def save_meta_app(body: MetaAppIn, request: Request, s: AuthSession = Auth, db: Session = Depends(get_db)):
     if body.login_type not in ("facebook", "instagram"):
         raise HTTPException(400, "login_type must be facebook or instagram")
-    if not body.redirect_uri.startswith(("https://", "http://localhost", "http://127.0.0.1")):
+    app_id = body.app_id.strip()
+    if not app_id.isdigit():
+        raise HTTPException(400, "The App ID is a number (Meta app → App settings → Basic)")
+    if body.redirect_uri.strip() and not body.redirect_uri.strip().startswith(("https://", "http://localhost", "http://127.0.0.1")):
         raise HTTPException(400, "Meta requires an https redirect URI (or localhost)")
-    settings.set_(db, "ig.app_id", body.app_id.strip())
+    if not body.app_secret and not secret_store.has(db, "ig:app_secret"):
+        raise HTTPException(400, "Paste the App Secret too (Meta app → App settings → Basic → Show)")
+    settings.set_(db, "ig.app_id", app_id)
     settings.set_(db, "ig.login_type", body.login_type)
     settings.set_(db, "ig.redirect_uri", body.redirect_uri.strip())
     if body.app_secret:
@@ -225,7 +251,7 @@ def oauth_start(s: AuthSession = Auth, db: Session = Depends(get_db)):
         raise HTTPException(400, "Configure your Meta app first")
     state = oauth.new_state()
     settings.set_(db, "oauth.pending_state", {"state": state, "exp": (utcnow() + timedelta(minutes=15)).isoformat()})
-    return {"url": oauth.authorize_url(settings.get(db, "ig.login_type"), app_id, settings.get(db, "ig.redirect_uri"),
+    return {"url": oauth.authorize_url(settings.get(db, "ig.login_type"), app_id, _redirect_uri(db),
                                        state, settings.get(db, "ig.graph_version")), "state": state}
 
 
@@ -239,7 +265,7 @@ def _finish_oauth(db: Session, code: str, state: str, ip: str | None) -> IGAccou
     settings.set_(db, "oauth.pending_state", None)
     try:
         tr = oauth.exchange_code(settings.get(db, "ig.login_type"), settings.get(db, "ig.app_id"),
-                                 secret_store.get(db, "ig:app_secret"), settings.get(db, "ig.redirect_uri"), code,
+                                 secret_store.get(db, "ig:app_secret"), _redirect_uri(db), code,
                                  settings.get(db, "ig.graph_version"), transport=igacct.TRANSPORT)
     except policy.ProhibitedAction as e:
         raise HTTPException(400, str(e))
@@ -267,11 +293,29 @@ def _finish_oauth(db: Session, code: str, state: str, ip: str | None) -> IGAccou
 @router.get("/ig/oauth/callback", response_class=HTMLResponse)
 def oauth_callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None,
                    db: Session = Depends(get_db)):
+    import html as _html
+    back = f"http://127.0.0.1:{get_config().boot.port}/#/setup"
+
+    def page(title: str, body: str, status: int = 200) -> HTMLResponse:
+        return HTMLResponse(
+            "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<body style='font:16px -apple-system,Segoe UI,Tahoma,sans-serif;background:#0b0d14;color:#e8e9ef;"
+            "display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0'>"
+            f"<div style='max-width:520px;padding:28px;border:1px solid #2a2140;border-radius:16px;background:#12141d'>"
+            f"<h2 style='margin-top:0'>{title}</h2>{body}"
+            f"<p><a style='color:#ff6b81' href='{back}'>Back to AK Growth Studio · ارجع للبرنامج</a></p></div>", status)
+
     if error or not code:
-        return HTMLResponse(f"<h3>Instagram authorization was not completed.</h3><p>{(error or 'no code')[:100]}</p>", 400)
-    acct = _finish_oauth(db, code, state or "", client_ip(request))
-    return HTMLResponse(f"<h3>Connected @{acct.username}</h3><p>You can close this tab and return to AK Growth Studio.</p>"
-                        "<script>setTimeout(()=>location.href='/#/setup',1500)</script>")
+        msg = _html.escape((error or "no code")[:200])
+        return page("Instagram was not connected · ما انربط إنستقرام", f"<p>{msg}</p><p>Try again from Setup → step 3.</p>", 400)
+    try:
+        acct = _finish_oauth(db, code, state or "", client_ip(request))
+    except HTTPException as e:
+        db.commit()
+        return page("Instagram was not connected · ما انربط إنستقرام", f"<p>{_html.escape(str(e.detail))[:400]}</p>", e.status_code)
+    return page(f"Connected @{_html.escape(acct.username or '')} ✓ · تم الربط",
+                "<p>You can close this tab. The app updates by itself.</p><p dir=rtl>تقدر تسكّر هذي الصفحة، البرنامج يتحدّث بنفسه.</p>"
+                f"<script>setTimeout(()=>location.href='{back}',2500)</script>")
 
 
 class ManualCodeIn(BaseModel):

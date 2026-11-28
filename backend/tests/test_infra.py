@@ -275,7 +275,7 @@ def test_phone_qr_sign_in_is_one_time_and_lan_only(client):
             ra._pair_codes[ra._pair_hash(code)] = __import__("time").monotonic() + 600
 
     app = client.app
-    with TestClient(app, client=("203.0.113.9", 40000)) as public:  # internet address: refused
+    with TestClient(app, client=("8.8.8.8", 40000)) as public:  # internet address: refused
         assert public.post("/api/auth/pair/redeem", json={"token": code}).status_code == 403
     with TestClient(app, client=("192.168.1.44", 40001)) as phone:
         r = phone.post("/api/auth/pair/redeem", json={"token": code, "device_name": "iPhone"})
@@ -284,3 +284,24 @@ def test_phone_qr_sign_in_is_one_time_and_lan_only(client):
         again = phone.post("/api/auth/pair/redeem", json={"token": code})  # one-time
         assert again.status_code == 400
         assert "expired" in again.json()["detail"]
+
+
+def test_oauth_redirect_defaults_to_localhost_over_plain_http(client):
+    """Meta allows http://localhost redirects in Development mode; an https://127.0.0.1 or LAN redirect saved
+    earlier (or from a phone) can't be reached by the plain-http server, so it falls back to localhost."""
+    from .conftest import login
+
+    login(client)
+    port = client.get("/api/network").json()["port"]
+    want = f"http://localhost:{port}/api/ig/oauth/callback"
+    for saved in ("", f"https://127.0.0.1:{port}/api/ig/oauth/callback", f"https://192.168.1.20:{port}/api/ig/oauth/callback"):
+        r = client.post("/api/setup/meta-app", json={"app_id": "4538778169711490", "app_secret": "s3cret-value",
+                                                     "login_type": "facebook", "redirect_uri": saved})
+        assert r.status_code == 200, r.text
+        st = client.get("/api/setup/status").json()
+        assert st["redirect_uri"] == want and st["app_id"] == "4538778169711490" and st["app_secret_saved"] and st["meta_app"]
+        start = client.get("/api/ig/oauth/start").json()
+        assert "redirect_uri=" + __import__("urllib.parse").parse.quote(want, safe="") in start["url"]
+    # a non-numeric App ID gets a clear message, not a validation dump
+    bad = client.post("/api/setup/meta-app", json={"app_id": "AK Growth Studio", "login_type": "facebook"})
+    assert bad.status_code == 400 and "number" in bad.json()["detail"]

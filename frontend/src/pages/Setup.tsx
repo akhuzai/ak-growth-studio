@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, ExternalLink } from "lucide-react";
 import { api, patch, post, put, useApi } from "../api";
 import { Badge, Button, Card, ErrorBox, Field, Loading, Page, Toggle } from "../components/ui";
@@ -15,15 +15,51 @@ export default function Setup() {
   const st = useApi<any>("/api/setup/status");
   const settings = useApi<any>("/api/settings");
   const [err, setErr] = useState<string | null>(null);
-  const [app, setApp] = useState({ app_id: "", app_secret: "", login_type: "facebook", redirect_uri: `${location.origin.replace("http://", "https://")}/api/ig/oauth/callback`, webhook_verify_token: "" });
+  // The redirect URI comes from the server (it knows its own port; http://localhost works while the Meta app is in Development mode).
+  const [app, setApp] = useState({ app_id: "", app_secret: "", login_type: "facebook", redirect_uri: "", webhook_verify_token: "" });
+  const [prefilled, setPrefilled] = useState(false);
+  const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [oauthErr, setOauthErr] = useState<string | null>(null);
   const [oauth, setOauth] = useState<{ url: string; state: string } | null>(null);
   const [code, setCode] = useState("");
   const [key, setKey] = useState("");
   const [folder, setFolder] = useState("");
   const [budget, setBudget] = useState({ daily: 2, monthly: 30 });
   const [confirmed, setConfirmed] = useState(false);
-  if (st.loading || !st.data) return <Loading />;
+  useEffect(() => {
+    const d = st.data;
+    if (d && !prefilled) {
+      setApp((a) => ({ ...a, app_id: d.app_id || "", login_type: d.login_type || "facebook", redirect_uri: d.redirect_uri || "" }));
+      setPrefilled(true);
+    }
+  }, [st.data]);
+  // While Instagram authorization is open (in the browser), refresh until the account shows as connected.
+  useEffect(() => {
+    if (!oauth || st.data?.instagram?.status === "connected") return;
+    const id = setInterval(() => st.reload(), 4000);
+    return () => clearInterval(id);
+  }, [oauth, st.data?.instagram?.status]);
+  if (st.loading && !st.data) return <Loading />;
+  if (!st.data) return <Loading />;
   const s = st.data;
+  const onComputer = ["127.0.0.1", "localhost", "::1", "[::1]"].includes(location.hostname);
+  const saveMeta = async () => {
+    setSaveMsg(null);
+    try {
+      await post("/api/setup/meta-app", app);
+      setApp((a) => ({ ...a, app_secret: "" }));
+      setSaveMsg({ ok: true, text: "Saved ✓ · تم الحفظ. Now go to step 3." });
+      st.reload();
+    } catch (e: any) { setSaveMsg({ ok: false, text: e.message }); }
+  };
+  const startOauth = async () => {
+    setOauthErr(null);
+    try {
+      const r = await api("/api/ig/oauth/start");
+      setOauth(r);
+      window.open(r.url, "_blank"); // the desktop app opens this in your normal browser
+    } catch (e: any) { setOauthErr(e.message); }
+  };
   const go = async (fn: () => Promise<any>) => { setErr(null); try { await fn(); st.reload(); settings.reload(); } catch (e: any) { setErr(e.message); } };
   return (
     <Page title="One-time setup" subtitle="About 15 minutes. After this the agents run on their own while this computer is on. You will never be asked for your Instagram password.">
@@ -32,20 +68,21 @@ export default function Setup() {
 
       <Step n={2} title="Meta Developer app (official API)" done={s.meta_app}>
         <ol className="mb-3 list-decimal space-y-1 ps-5 text-sm text-muted">
-          <li>Go to <a className="text-accent2" href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer">developers.facebook.com/apps <ExternalLink size={11} className="inline" /></a> → Create app → use case “Manage messaging & content on Instagram” is NOT needed — choose “Other” → type <b>Business</b>.</li>
-          <li>Add product <b>Instagram</b> → “API setup with Facebook login” (recommended: enables comment likes, Audio API, competitor Business Discovery).</li>
-          <li>Facebook Login → Settings → add the redirect URI shown below to “Valid OAuth Redirect URIs”.</li>
+          <li>Go to <a className="text-accent2" href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer">developers.facebook.com/apps <ExternalLink size={11} className="inline" /></a> (log in to Facebook first) → Create app → “Other” → type <b>Business</b>.</li>
+          <li>Add product <b>Instagram</b> → “API setup with Facebook login” (enables comment likes, Audio API, competitor Business Discovery), and add <b>Facebook Login for Business</b>.</li>
+          <li>Redirect URI: nothing to add while the Meta app is in Development mode. Meta allows <code>http://localhost</code> automatically.</li>
           <li>Make sure @Akhuzai is a Professional (Creator/Business) account linked to a Facebook Page (Instagram → Settings → Account type / Accounts Center).</li>
           <li>Copy the App ID and App Secret (App settings → Basic) here. Development mode works for your own account; App Review is only needed for Advanced Access (see docs/META_APP_REVIEW.md).</li>
         </ol>
         <div className="grid gap-2 md:grid-cols-2">
           <Field label="Login type"><select value={app.login_type} onChange={(e) => setApp({ ...app, login_type: e.target.value })}><option value="facebook">Instagram API with Facebook Login (recommended)</option><option value="instagram">Instagram API with Instagram Login (no likes / audio / discovery)</option></select></Field>
-          <Field label="Redirect URI" hint="Must match exactly in the Meta app. Meta requires https (or localhost)."><input value={app.redirect_uri} onChange={(e) => setApp({ ...app, redirect_uri: e.target.value })} /></Field>
-          <Field label="App ID"><input value={app.app_id} onChange={(e) => setApp({ ...app, app_id: e.target.value })} /></Field>
-          <Field label="App Secret" hint="Stored encrypted; never shown again"><input type="password" value={app.app_secret} onChange={(e) => setApp({ ...app, app_secret: e.target.value })} /></Field>
+          <Field label="Redirect URI" hint="Leave as is. http://localhost works automatically while the Meta app is in Development mode."><input value={app.redirect_uri} onChange={(e) => setApp({ ...app, redirect_uri: e.target.value })} /></Field>
+          <Field label="App ID" hint="A number, e.g. 4538778169711490"><input inputMode="numeric" value={app.app_id} onChange={(e) => setApp({ ...app, app_id: e.target.value.trim() })} /></Field>
+          <Field label="App Secret" hint={s.app_secret_saved ? "Saved ✓ (encrypted). Leave empty to keep it." : "Meta app → App settings → Basic → App secret → Show. Stored encrypted; never shown again."}><input type="password" autoComplete="off" placeholder={s.app_secret_saved ? "•••••••• saved" : ""} value={app.app_secret} onChange={(e) => setApp({ ...app, app_secret: e.target.value.trim() })} /></Field>
           <Field label="Webhook verify token (optional, for the relay)"><input value={app.webhook_verify_token} onChange={(e) => setApp({ ...app, webhook_verify_token: e.target.value })} /></Field>
         </div>
-        <div className="mt-2"><Button kind="primary" onClick={() => go(() => post("/api/setup/meta-app", app))}>Save Meta app</Button></div>
+        <div className="mt-2 flex flex-wrap items-center gap-3"><Button kind="primary" onClick={saveMeta}>Save Meta app</Button>
+          {saveMsg && <span className={`text-sm ${saveMsg.ok ? "text-ok" : "text-bad"}`}>{saveMsg.text}</span>}</div>
       </Step>
 
       <Step n={3} title="Connect Instagram (official OAuth)" done={!!s.instagram && s.instagram.status === "connected"}>
@@ -59,7 +96,11 @@ export default function Setup() {
         ) : (
           <div className="space-y-2 text-sm">
             <div className="text-xs text-muted">Permissions requested: {s.scopes_requested.join(", ")}. No messaging permission is ever requested.</div>
-            <Button kind="primary" disabled={!s.meta_app} onClick={() => go(async () => { const r = await api("/api/ig/oauth/start"); setOauth(r); window.open(r.url, "_blank"); })}>Open Instagram authorization</Button>
+            {!onComputer && <div className="rounded-lg bg-warn/15 p-2 text-xs text-warn">Do this step on the computer where AK Growth Studio runs, not on the phone. · سوّ هذي الخطوة من الكمبيوتر (الماك)، مو من التلفون.</div>}
+            {!s.meta_app && <div className="text-xs text-muted">Save the Meta app in step 2 first. · احفظ بيانات تطبيق Meta في الخطوة 2 أول.</div>}
+            <Button kind="primary" disabled={!s.meta_app || !onComputer} onClick={startOauth}>Open Instagram authorization</Button>
+            {oauthErr && <ErrorBox error={oauthErr} />}
+            {oauth && <div className="text-xs text-muted">A browser window opened. Log in to Facebook, choose your Page and @Akhuzai, and allow everything. This page updates by itself when it's done. · انفتحت صفحة في المتصفح: سجّل دخول فيسبوك، اختر صفحتك وحساب @Akhuzai، ووافق على الصلاحيات. هالصفحة تتحدّث بروحها لما يخلص.</div>}
             {oauth && <div className="space-y-1"><div className="text-xs text-muted">If the browser couldn't return here automatically (e.g. self-signed HTTPS), paste the full address you were redirected to:</div>
               <div className="flex gap-2"><input value={code} onChange={(e) => setCode(e.target.value)} placeholder="https://…/callback?code=…" /><Button onClick={() => go(() => post("/api/ig/oauth/manual", { code, state: oauth.state }))}>Finish</Button></div></div>}
           </div>
