@@ -169,8 +169,8 @@ def ideas_generate(db: Session) -> dict:
     """Series engine: successful posts -> original follow-up ideas, with compatible unpublished footage."""
     acct = active_account(db)
     posts = perf.reels(db, acct.id if acct else None)
-    scored = [(perf.performance_index(db, m)[0], m) for m in posts]
-    scored = [(v, m) for v, m in scored if v is not None]
+    cmp, basis = perf.comparable(db, posts)
+    scored = [(cmp[m.id][0], m) for m in posts if m.id in cmp]
     if len(scored) < perf.MIN_SAMPLE:
         return {"ideas": 0, "note": "not enough measured posts"}
     scored.sort(key=lambda x: -x[0])
@@ -185,7 +185,8 @@ def ideas_generate(db: Session) -> dict:
             if db.query(Idea.id).filter_by(dedupe_key=key).first():
                 continue
             db.add(Idea(title=f"{subject}: {ang}", source="series", dedupe_key=key, related_media_id=m.id,
-                        description=f"Built on a top-20% post ({int(v):,} views at equal age).",
+                        description=f"Built on a top-20% post ({int(v):,} "
+                                    f"{'views at equal age' if basis == 'equal_age' else 'lifetime views, 30+ days old'}).",
                         evidence={"views_index": v}))
             n += 1
     return {"ideas": n}

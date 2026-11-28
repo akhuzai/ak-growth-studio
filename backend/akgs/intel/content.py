@@ -205,7 +205,8 @@ def publish_next(db: Session) -> dict:
     requests = {r.key for r in db.query(RequestCluster).filter_by(genuine=True)}
     pt = settings.get(db, "intel.posting_times", {}) or {}
     window = (pt.get("windows") or [None])[0]
-    views = [v for v in (perf.performance_index(db, m)[0] for m in published) if v is not None]
+    cmp, basis = perf.comparable(db, perf.reels(db)[:200])  # baseline from regular posts (trials left out)
+    views = [v for v, _ in cmp.values()]
     ranked = []
     for a in assets:
         an, tags, sc = a.analysis or {}, a.tags or {}, a.scores or {}
@@ -245,7 +246,7 @@ def publish_next(db: Session) -> dict:
         if len(views) >= perf.MIN_SAMPLE:
             vs = sorted(views)
             rel = max(0.4, min(1.8, 0.6 + score))
-            est = {"metric": "views at ~72h", "conservative": round(vs[int(0.25 * (len(vs) - 1))] * rel),
+            est = {"metric": "views at ~72h" if basis == "equal_age" else "lifetime views (like your 30+ day-old posts)", "conservative": round(vs[int(0.25 * (len(vs) - 1))] * rel),
                    "typical": round(median(vs) * rel), "optimistic": round(vs[int(0.75 * (len(vs) - 1))] * rel),
                    "basis": f"your last {len(vs)} measured posts, scaled by opportunity score; wide uncertainty"}
         ranked.append({"asset_id": a.id, "filename": a.filename, "thumb": bool(a.thumb_path),

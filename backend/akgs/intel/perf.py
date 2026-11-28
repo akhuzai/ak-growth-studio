@@ -87,15 +87,59 @@ def bootstrap_ratio(a: list[float], b: list[float], iters: int = 1000, seed: int
             "n_a": len(a), "n_b": len(b)}
 
 
+def looks_like_trial(m: Media) -> bool:
+    """Confirmed Trial Reel, or a reel Instagram reports as not shared to the profile feed that the owner has not
+    marked as regular."""
+    if m.is_trial:
+        return True
+    f = m.features or {}
+    return m.media_product_type == "REELS" and f.get("is_shared_to_feed") is False and f.get("trial_source") != "owner_not_trial"
+
+
 def reels(db: Session, account_id: int | None = None, include_trials: bool = False) -> list[Media]:
-    """Posts used for baselines and recommendations. Confirmed Trial Reels are shown only to non-followers at
-    first, so they are left out unless asked for (mixing them would distort the regular-post baselines)."""
+    """Posts used for baselines and recommendations. Trial Reels are shown to non-followers first, so they (and
+    reels that look like trials) are left out unless asked for - mixing them would distort regular-post baselines."""
     q = db.query(Media).filter(Media.is_story.is_(False))
-    if not include_trials:
-        q = q.filter(Media.is_trial.is_(False))
     if account_id:
         q = q.filter(Media.account_id == account_id)
-    return q.order_by(Media.timestamp.desc()).all()
+    rows = q.order_by(Media.timestamp.desc()).all()
+    return rows if include_trials else [m for m in rows if not looks_like_trial(m)]
+
+
+MATURE_AGE_H = 720  # 30 days, the last checkpoint: a post's views have mostly settled by then
+BASIS_TEXT = {"equal_age": "views at equal post age (72h, else 48h, else 24h)",
+              "mature_30d": "lifetime views of posts that were at least 30 days old when measured "
+                            "(not enough posts measured at equal age yet)"}
+
+
+def mature_value(db: Session, m: Media, metric: str = "views") -> float | None:
+    row = (db.query(MetricSnapshot.value).filter(MetricSnapshot.media_id == m.id, MetricSnapshot.metric == metric,
+                                                 MetricSnapshot.available.is_(True), MetricSnapshot.value.isnot(None),
+                                                 MetricSnapshot.age_hours >= MATURE_AGE_H)
+           .order_by(MetricSnapshot.captured_at.desc()).first())
+    return float(row[0]) if row else None
+
+
+def comparable(db: Session, posts: list[Media], metric: str = "views") -> tuple[dict[int, tuple[float, float | None]], str]:
+    """One fair basis for comparing posts, never a mix of the two: values at equal age when enough posts have
+    them, else lifetime values of posts at least 30 days old (an imported history has no equal-age snapshots).
+    Returns ({media_id: (value, age_h or None)}, basis)."""
+    eq, mat = {}, {}
+    for m in posts:
+        v, age = performance_index(db, m, metric)
+        if v is not None:
+            eq[m.id] = (v, age)
+        mv = mature_value(db, m, metric)
+        if mv is not None:
+            mat[m.id] = (mv, None)
+    if len(eq) >= 2 * MIN_SAMPLE or len(eq) >= len(mat):
+        return eq, "equal_age"
+    return mat, "mature_30d"
+
+
+def companion(db: Session, m: Media, metric: str, age: float | None) -> float | None:
+    """A second metric on the same basis as comparable(): at the same age, or the mature lifetime value."""
+    return value_at_age(db, m.id, metric, age) if age else mature_value(db, m, metric)
 
 
 def performance_index(db: Session, m: Media, metric: str = "views", ages=(72, 48, 24)) -> tuple[float | None, int | None]:

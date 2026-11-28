@@ -170,6 +170,7 @@ DEFAULT_SCHEDULES = [
     ("account_snapshot", "ig_account_snapshot", 6 * 3600, 5),
     ("stories_sync", "ig_stories_sync", 4 * 3600, 4),
     ("historical_sync", "ig_historical_sync", 30 * 60, 3),
+    ("media_refresh", "ig_media_refresh", 30 * 60, 3),  # daily pass over all posts, a few pages per run
     ("comment_sync", "comment_sync", 2 * 60, 8),
     ("comment_reconcile", "comment_reconcile", 30 * 60, 7),
     ("action_executor", "comment_action_execute", 30, 9),

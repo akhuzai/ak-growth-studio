@@ -527,7 +527,14 @@ def analytics(range: str = "30d", start: str | None = None, end: str | None = No
                                                 MetricSnapshot.metric == metric, MetricSnapshot.period == "day",
                                                 MetricSnapshot.end_time.between(t0, t1))
                 .order_by(MetricSnapshot.end_time).all())
-        series = [{"t": iso(r.end_time), "v": r.value} for r in rows if r.available]
+        pts = [r for r in rows if r.available]
+        # Meta can take up to 48 hours to count a day; until then the newest days come back as 0. Leave those out
+        # (and say so) instead of drawing a fake drop to zero or adding zeros to a total.
+        pending = 0
+        while pts and not pts[-1].value and pts[-1].end_time and pts[-1].end_time >= now - timedelta(hours=48):
+            pts.pop()
+            pending += 1
+        series = [{"t": iso(r.end_time), "v": r.value} for r in pts]
         # Instagram's own total for exactly this window (requested with since/until), when the range has one.
         win = M.RANGE_FOR_BUTTON.get(range)
         official = None
@@ -539,9 +546,15 @@ def analytics(range: str = "30d", start: str | None = None, end: str | None = No
         entry = {"label": meta["label"], "definition": meta["def"], "period": meta["period"], "series": series,
                  "available": bool(series) or bool(official and official.available), "source": "Instagram Graph API user insights",
                  "last_capture": iso(last)}
+        if pending:
+            entry["pending_days"] = pending
         if official and official.available:
             entry["total_in_range"] = official.value
-            entry["note"] = "Instagram total for the last 24 hours" if win == 1 else f"Instagram total for the last {win} days"
+            if win == 1:
+                entry["partial"] = True
+                entry["note"] = "Instagram total for the last 24 hours - still counting (Instagram can take up to 48 hours)"
+            else:
+                entry["note"] = f"Instagram total for the last {win} days (the newest day can take up to 48 hours to count)"
             parts = {}
             for b in official.breakdown or []:
                 for r in (b or {}).get("results") or []:
@@ -553,9 +566,13 @@ def analytics(range: str = "30d", start: str | None = None, end: str | None = No
                                                    for k, v in parts.items())
         elif metric in M.RANGE_TOTAL_METRICS:
             entry["total_in_range"] = None
-            entry["note"] = "Instagram gives this total for today, 7, 14 or 30 days only"
+            entry["note"] = ("Instagram did not return this total" if win else
+                             "Instagram gives this total for today, 7, 14 or 30 days only")
         elif series and not meta.get("unique"):
             entry["total_in_range"] = sum(p["v"] or 0 for p in series)
+            if pending:
+                entry["note"] = (f"Instagram hasn't counted the last {pending} day{'s' if pending > 1 else ''} yet "
+                                 "(it can take up to 48 hours)")
         elif series:
             entry["total_in_range"] = None
             entry["note"] = "Unique metric - daily values are not summed (would double count people)."

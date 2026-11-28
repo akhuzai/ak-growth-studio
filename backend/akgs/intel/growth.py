@@ -126,21 +126,16 @@ def _follow_up_ideas(db: Session, m: Media, stage: str) -> None:
 # --------------------------------------------------------------------------- posting times
 def posting_times(db: Session) -> dict:
     acct = active_account(db)
-    posts = perf.reels(db, acct.id if acct else None)
+    posts = [m for m in perf.reels(db, acct.id if acct else None) if m.timestamp]
+    cmp, basis = perf.comparable(db, posts)
     cells: dict[tuple[int, int], list[float]] = defaultdict(list)
-    idx_vals = []
-    for m in posts:
-        v, _age = perf.performance_index(db, m, "views")
-        if v is None or not m.timestamp:
-            continue
-        idx_vals.append(v)
+    idx_vals = [v for v, _ in cmp.values()]
     med = median(idx_vals) if idx_vals else None
     for m in posts:
-        v, _ = perf.performance_index(db, m, "views")
-        if v is None or not m.timestamp or not med:
+        if m.id not in cmp or not med:
             continue
         local = m.timestamp + BAHRAIN_OFFSET
-        cells[(local.weekday(), local.hour)].append(v / med)
+        cells[(local.weekday(), local.hour)].append(cmp[m.id][0] / med)
     heat = [{"dow": d, "hour": h, "n": len(vals), "relative_median": round(median(vals), 2)}
             for (d, h), vals in cells.items()]
     # windows: aggregate 3-hour blocks with n >= 2
@@ -152,7 +147,7 @@ def posting_times(db: Session) -> dict:
                 "confidence": perf.fmt_conf(n)} for r, n, d, b in ranked[:6]]
     # audience activity (online_followers) if Instagram provides it
     out = {"heatmap": heat, "windows": windows, "posts_used": len(idx_vals),
-           "basis": "views at 72h/48h/24h relative to account median; Bahrain time (UTC+3)",
+           "basis": perf.BASIS_TEXT[basis] + ", relative to the account median; Bahrain time (UTC+3)",
            "confidence": perf.fmt_conf(len(idx_vals)),
            "note": "Account-specific evidence only. Fewer than 2 posts in a block = not ranked." if idx_vals else
                    "No measured posts yet - no posting-time recommendation is made."}
@@ -188,11 +183,12 @@ def _tv(tags, key):
 def content_dna(db: Session) -> dict:
     acct = active_account(db)
     posts = perf.reels(db, acct.id if acct else None)
+    cmp, basis = perf.comparable(db, posts)
     data = []
     for m in posts:
-        v, age = perf.performance_index(db, m, "views")
-        if v is None:
+        if m.id not in cmp:
             continue
+        v, age = cmp[m.id]
         f = m.features or {}
         feats = {k: fn(f, m.tags) for k, fn in DNA_FEATURES.items()}
         cap = m.caption or ""
@@ -200,9 +196,9 @@ def content_dna(db: Session) -> dict:
         feats["short_caption"] = len(cap) < 80 if cap else None
         local = (m.timestamp + BAHRAIN_OFFSET) if m.timestamp else None
         feats["evening_post_18_23"] = (18 <= local.hour <= 23) if local else None
-        shares = perf.value_at_age(db, m.id, "shares", age) if age else None
-        saves = perf.value_at_age(db, m.id, "saved", age) if age else None
-        reach = perf.value_at_age(db, m.id, "reach", age) if age else None
+        shares = perf.companion(db, m, "shares", age)
+        saves = perf.companion(db, m, "saved", age)
+        reach = perf.companion(db, m, "reach", age)
         data.append({"id": m.id, "views": v, "shares": shares, "saves": saves, "reach": reach, "f": feats})
     report = []
     for feat in list(DNA_FEATURES) + ["arabic_caption", "short_caption", "evening_post_18_23"]:
@@ -216,8 +212,8 @@ def content_dna(db: Session) -> dict:
                 report.append({"feature": feat, "metric": metric, **r, "verdict": verdict})
     report.sort(key=lambda x: -abs((x["ratio"] or 1) - 1))
     out = {"posts_with_metrics": len(data), "findings": report[:40], "generated_at": utcnow().isoformat(),
-           "method": "Median ratio (feature present / absent) at equal post age (72h->48h->24h), 90% bootstrap CI. "
-                     "Correlation only - not causation. Groups with < 3 posts are not reported.",
+           "method": f"Median ratio (feature present / absent) of {perf.BASIS_TEXT[basis]}, 90% bootstrap CI. "
+                     "Correlation only - not causation. Groups with < 3 posts are not reported.", "basis": basis,
            "status": "ok" if data else "insufficient data"}
     _store(db, "intel.content_dna", out)
     return out
@@ -263,15 +259,16 @@ def conversion_analysis(db: Session) -> dict:
     if not acct:
         return {"skipped": "not connected"}
     posts = perf.reels(db, acct.id)
+    cmp, basis = perf.comparable(db, posts)
     rows = []
     for m in posts:
-        v, age = perf.performance_index(db, m)
-        if v is None:
+        if m.id not in cmp:
             continue
-        follows = perf.value_at_age(db, m.id, "follows", age)
-        reach = perf.value_at_age(db, m.id, "reach", age)
-        shares = perf.value_at_age(db, m.id, "shares", age)
-        saves = perf.value_at_age(db, m.id, "saved", age)
+        v, age = cmp[m.id]
+        follows = perf.companion(db, m, "follows", age)
+        reach = perf.companion(db, m, "reach", age)
+        shares = perf.companion(db, m, "shares", age)
+        saves = perf.companion(db, m, "saved", age)
         rows.append({"media_id": m.id, "permalink": m.permalink, "views": v, "age_h": age,
                      "follows_per_1k_views": round(1000 * follows / v, 2) if follows is not None and v else None,
                      "follows_attribution": "instagram (post-level follows metric)" if follows is not None else "not provided",
@@ -285,7 +282,7 @@ def conversion_analysis(db: Session) -> dict:
     daily_f = {s.end_time.date(): s.value for s in db.query(MetricSnapshot).filter(
         MetricSnapshot.account_id == acct.id, MetricSnapshot.media_id.is_(None), MetricSnapshot.metric == "follower_count",
         MetricSnapshot.available.is_(True)).all() if s.end_time}
-    out = {"posts": rows[:200], "weak_conversion_high_views": weak[:20], "median_follows_per_1k_views": med_f,
+    out = {"posts": rows[:200], "basis": perf.BASIS_TEXT[basis], "weak_conversion_high_views": weak[:20], "median_follows_per_1k_views": med_f,
            "daily_follower_points": len(daily_f),
            "note": "Follows are attributed to a post only when Instagram's post-level 'follows' metric is returned; "
                    "otherwise relationships are correlations, not attribution."}

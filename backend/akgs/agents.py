@@ -36,7 +36,7 @@ AGENTS: dict[str, AgentSpec] = {a.key: a for a in [
     _a("growth_director", "Growth Director", "Maintains the versioned strategy and 7/14/30/90-day plans from measured evidence.",
        ["strategy_review", "plan_generate"], ["update_draft_strategy", "recommend"], 0.40, ai=True),
     _a("account_auditor", "Instagram Account Auditor", "Historical discovery, incremental media sync, new-post detection, account snapshots.",
-       ["ig_historical_sync", "ig_incremental_sync", "ig_account_snapshot", "ig_stories_sync"], ["sync_media", "read_analytics"], 0.0),
+       ["ig_historical_sync", "ig_incremental_sync", "ig_media_refresh", "ig_account_snapshot", "ig_stories_sync"], ["sync_media", "read_analytics"], 0.0),
     _a("audience_intel", "Audience Intelligence Agent", "Clusters recurring public requests and audience preferences (no individual profiles).",
        ["audience_requests"], ["recommend"], 0.15, ai=True),
     _a("reels_analyst", "Reels Performance Analyst", "Captures insights checkpoints and compares posts at equal ages.",

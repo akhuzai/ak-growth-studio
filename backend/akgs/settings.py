@@ -50,6 +50,7 @@ DEFAULTS: dict[str, Any] = {
     "ig.graph_version": "v26.0",
     "ig.redirect_uri": "",
     "ig.webhook_mode": "polling",  # polling | relay | direct
+    "sync.media_refresh": {},  # internal: cursor/done_at of the daily re-read of all post fields
     "ig.relay_url": "",
     "ig.like_endpoint_style": "user_likes",  # see API_CAPABILITIES.md - verified on first use
     "ai.providers": {

@@ -105,3 +105,65 @@ def test_media_metrics_carry_units_for_display(db, connected, meta, client):
     login(client)
     mx = client.get(f"/api/media/{m.id}").json()["metrics"]
     assert mx["ig_reels_avg_watch_time"]["unit"] == "ms" and mx["reels_skip_rate"]["unit"] == "pct"
+
+
+def test_imported_history_is_analysed_from_30_day_old_posts(db, connected, meta):
+    """Owner: 'the rest did not show'. Posting times and Content DNA said 'insufficient data' because an imported
+    history has no equal-age snapshots. Posts at least 30 days old are compared on lifetime views instead
+    (never mixed with equal-age values)."""
+    from akgs.intel import growth
+    posts = _import_history(db, meta, n=12, age_h=24 * 45)
+    for i, m in enumerate(posts):
+        for name, val in (("views", 10_000 + 1000 * i), ("shares", 50 + i), ("saved", 20 + i), ("reach", 8000 + 900 * i)):
+            db.add(MetricSnapshot(account_id=connected.id, media_id=m.id, metric=name, value=val, age_hours=24 * 45.0))
+    _commit(db)
+    cmp, basis = perf.comparable(db, perf.reels(db))
+    assert basis == "mature_30d" and len(cmp) == 12
+    pt = growth.posting_times(db)
+    assert pt["posts_used"] == 12 and "30 days" in pt["basis"]
+    dna = growth.content_dna(db)
+    assert dna["posts_with_metrics"] == 12 and dna["basis"] == "mature_30d"
+    # a 10-day-old post is not "mature": it is not compared on lifetime views
+    young = _import_history(db, meta, n=1, age_h=24 * 10)[0]
+    db.add(MetricSnapshot(account_id=connected.id, media_id=young.id, metric="views", value=99, age_hours=240.0))
+    _commit(db)
+    assert young.id not in perf.comparable(db, perf.reels(db))[0]
+
+
+def test_reels_not_in_the_profile_feed_stay_out_of_baselines(db, connected, meta):
+    meta.add_media(2, age_h=24 * 40)
+    meta.media[0]["is_shared_to_feed"] = False
+    for _ in range(5):
+        if sync.historical_sync(db, max_pages=4).get("done"):
+            break
+    _commit(db)
+    ids = {m.ig_media_id for m in perf.reels(db)}
+    assert meta.media[0]["id"] not in ids and meta.media[1]["id"] in ids
+
+
+def test_daily_media_refresh_updates_old_posts_counts(db, connected, meta):
+    """Likes/comments of older posts were frozen at import time."""
+    posts = _import_history(db, meta, n=3, age_h=24 * 60)
+    for d in meta.media:
+        d["like_count"], d["comments_count"] = 999, 7
+    r = sync.media_refresh(db)
+    _commit(db)
+    assert r["refreshed"] == 3 and r["pass_complete"] is True
+    assert {(m.like_count, m.comments_count) for m in db.query(Media)} == {(999, 7)}
+    assert sync.media_refresh(db)["skipped"].startswith("refreshed")
+    assert len(posts) == 3
+
+
+def test_newest_uncounted_days_are_not_shown_as_zero(db, connected, meta, client):
+    from datetime import timedelta as td
+
+    from akgs.models import utcnow
+    now = utcnow()
+    for hours_ago, v in ((50, 500), (26, 400), (2, 0)):  # Meta returns 0 for the day it has not counted yet
+        db.add(MetricSnapshot(account_id=connected.id, metric="follower_count", value=v, period="day",
+                              end_time=now - td(hours=hours_ago)))
+    _commit(db)
+    login(client)
+    fc = client.get("/api/analytics?range=7d").json()["daily"]["follower_count"]
+    assert [p["v"] for p in fc["series"]] == [500, 400] and fc["total_in_range"] == 900
+    assert fc["pending_days"] == 1 and "48 hours" in fc["note"]

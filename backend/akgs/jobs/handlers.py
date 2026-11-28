@@ -49,6 +49,16 @@ def h_historical(ctx: JobContext):
     return r
 
 
+@handler("ig_media_refresh")
+def h_media_refresh(ctx: JobContext):
+    ctx.require("sync_media")
+    _need_account(ctx)
+    try:
+        return sync.media_refresh(ctx.db)
+    except GraphError as e:
+        _graph_guard(ctx, e)
+
+
 @handler("ig_incremental_sync")
 def h_incremental(ctx: JobContext):
     ctx.require("sync_media")

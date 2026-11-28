@@ -221,6 +221,45 @@ def stories_sync(db: Session, client: GraphClient | None = None) -> dict:
 
 
 # --------------------------------------------------------------------------- comments
+def media_refresh(db: Session, max_pages: int = 4, client: GraphClient | None = None) -> dict:
+    """Re-read every known post's fields once a day (like/comment counts, feed sharing, fresh media URLs).
+    Without it, older posts keep the counts from the day they were imported. Resumable: the page cursor is
+    saved between runs; new posts are left to the historical/incremental syncs."""
+    acct = active_account(db)
+    if not acct:
+        return {"skipped": "not connected"}
+    st = dict(settings.get(db, "sync.media_refresh") or {})
+    if st.get("done_at") and not st.get("cursor"):
+        try:
+            last = datetime.fromisoformat(st["done_at"])
+        except ValueError:
+            last = None
+        if last and utcnow() - last < timedelta(hours=20):
+            return {"skipped": "refreshed in the last 20 hours"}
+    client = client or client_for(db, acct)
+    pages = refreshed = 0
+    cursor = st.get("cursor")
+    try:
+        for items, nxt in client.list_media(acct.ig_user_id, after=cursor):
+            for d in items:
+                if db.query(Media.id).filter_by(ig_media_id=str(d["id"])).first():
+                    upsert_media(db, acct, d, origin="historical")
+                    refreshed += 1
+            pages += 1
+            cursor = nxt
+            if nxt is None or pages >= max_pages:
+                break
+    except GraphError as e:
+        mark_token_failure(db, acct, e)
+        raise
+    if cursor is None:
+        st = {"cursor": None, "done_at": utcnow().isoformat()}
+    else:
+        st["cursor"] = cursor
+    settings.set_(db, "sync.media_refresh", st)
+    return {"pages": pages, "refreshed": refreshed, "pass_complete": cursor is None}
+
+
 def sync_comments_for(db: Session, m: Media, client: GraphClient, max_pages: int = 4) -> dict:
     baseline = not (m.features or {}).get("comments_baselined")
     historical = baseline and m.origin == "historical"
@@ -481,8 +520,13 @@ def account_snapshot(db: Session, client: GraphClient | None = None) -> dict:
                 period = f"range_{days}d"
                 db.query(MetricSnapshot).filter_by(account_id=acct.id, metric=metric, media_id=None, period=period,
                                                    end_time=today).delete(synchronize_session=False)
-                db.add(MetricSnapshot(account_id=acct.id, metric=metric, value=tv.get("value"),
-                                      breakdown=tv.get("breakdowns"), available=tv.get("value") is not None,
+                value = tv.get("value")
+                if value is None and tv.get("breakdowns"):
+                    # with breakdown=follow_type Meta can send only the parts; the total is their sum
+                    parts = [r.get("value") for b in tv["breakdowns"] for r in (b.get("results") or [])]
+                    value = sum(v for v in parts if isinstance(v, (int, float))) if parts else None
+                db.add(MetricSnapshot(account_id=acct.id, metric=metric, value=value,
+                                      breakdown=tv.get("breakdowns"), available=value is not None,
                                       period=period, end_time=today))
             out.setdefault(metric, "ok")
     return out

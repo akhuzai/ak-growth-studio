@@ -531,7 +531,7 @@ def cancel(job_id: int, db: Session = Depends(get_db)):
     return {"ok": cancel_job(db, job_id)}
 
 
-OWNER_RUNNABLE = {"ig_incremental_sync", "ig_historical_sync", "ig_account_snapshot", "metrics_sweep", "comment_sync",
+OWNER_RUNNABLE = {"ig_incremental_sync", "ig_historical_sync", "ig_media_refresh", "ig_account_snapshot", "metrics_sweep", "comment_sync",
                   "comment_reconcile", "viral_radar", "folder_scan", "publish_next", "posting_times", "content_dna",
                   "audience_requests", "fatigue_check", "conversion_analysis", "daily_brief", "strategy_review",
                   "ideas_generate", "trends_refresh", "competitors_refresh", "sponsor_scan", "health_check", "backup",
