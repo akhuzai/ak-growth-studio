@@ -171,7 +171,7 @@ DEFAULT_SCHEDULES = [
     ("stories_sync", "ig_stories_sync", 4 * 3600, 4),
     ("historical_sync", "ig_historical_sync", 30 * 60, 3),
     ("media_refresh", "ig_media_refresh", 30 * 60, 3),  # daily pass over all posts, a few pages per run
-    ("comment_sync", "comment_sync", 2 * 60, 8),
+    ("comment_sync", "comment_sync", 60, 8),  # every minute (owner request, 2.0.5)
     ("comment_reconcile", "comment_reconcile", 30 * 60, 7),
     ("action_executor", "comment_action_execute", 30, 9),
     ("metrics_sweep", "metrics_sweep", 15 * 60, 5),
@@ -202,9 +202,16 @@ DEFAULT_SCHEDULES = [
 ]
 
 
+# Older defaults moved to new ones; a row still on the old default is updated once.
+_OLD_DEFAULT_INTERVALS = {"comment_sync": 2 * 60}
+
+
 def ensure_schedules(db: Session) -> None:
     for name, kind, interval, prio in DEFAULT_SCHEDULES:
-        if not db.query(Schedule).filter_by(name=name).first():
+        existing = db.query(Schedule).filter_by(name=name).first()
+        if existing and _OLD_DEFAULT_INTERVALS.get(name) == existing.interval_seconds:
+            existing.interval_seconds = interval
+        if not existing:
             first = utcnow() + timedelta(seconds=interval) if name in ("monthly_report", "strategy_review") else utcnow()
             db.add(Schedule(name=name, job_kind=kind, interval_seconds=interval, priority=prio, next_run_at=first,
                             payload={"report": "monthly"} if name == "monthly_report" else {}))

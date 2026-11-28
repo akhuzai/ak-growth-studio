@@ -131,6 +131,29 @@ def label_cheaply(c: Comment) -> None:
     c.confidence, c.classifier = h["confidence"], "heuristic"
 
 
+CATCH_UP_MAX_HOURS = 72
+
+
+def catch_up(db: Session, hours: int = 48, limit: int = 3000) -> dict:
+    """Owner-requested: comments from the last `hours` that were stored as history (written before Instagram
+    was connected) go through normal processing, so they get liked and, where appropriate, replied to. All the
+    usual gates still apply: policy, safety screen, QC, hourly/daily limits, thread and loop guards, and the
+    live check that the owner has not already replied."""
+    hours = max(1, min(int(hours), CATCH_UP_MAX_HOURS))
+    since = utcnow() - timedelta(hours=hours)
+    rows = (db.query(Comment).filter(Comment.origin == "historical", Comment.process_state == "learning_only",
+                                     Comment.from_owner.is_(False), Comment.deleted.is_(False),
+                                     Comment.timestamp.isnot(None), Comment.timestamp >= since)
+            .order_by(Comment.timestamp.desc()).limit(limit).all())
+    from ..jobs.core import enqueue
+    for c in rows:
+        c.origin, c.process_state = "live", "new"
+        enqueue(db, "comment_process", {"comment_id": c.id}, priority=8, dedupe_key=f"cproc:{c.id}")
+    activity.log(db, "community_engagement", f"Owner asked to engage with comments from the last {hours} h", "ok",
+                 result=f"{len(rows)} comments queued for like/reply decisions")
+    return {"queued": len(rows), "hours": hours}
+
+
 def label_unlabelled_history(db: Session, limit: int = 2000) -> int:
     rows = db.query(Comment).filter(Comment.process_state == "learning_only", Comment.from_owner.is_(False),
                                     Comment.language.is_(None)).limit(limit).all()

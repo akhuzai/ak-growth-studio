@@ -41,7 +41,7 @@ def schedule_media(m: Media) -> None:
     age = age_hours(m)
     hot = bool((m.momentum or {}).get("hot"))
     if age < 48:
-        tier, c_int, m_int = "new", 2, None
+        tier, c_int, m_int = "new", 1, None  # owner: check new posts' comments every minute
     elif age < 24 * 14:
         tier, c_int, m_int = "recent", 15, 6 * 60
     elif age < 24 * 90:
@@ -49,7 +49,7 @@ def schedule_media(m: Media) -> None:
     else:
         tier, c_int, m_int = "archive", 6 * 60, 7 * 24 * 60
     if hot:
-        c_int, m_int = max(2, c_int // 4), 60 if m_int is None else min(m_int, 3 * 60)
+        c_int, m_int = max(1, c_int // 4), 60 if m_int is None else min(m_int, 3 * 60)
     stretch = 1 + 3 * usage_state().pressure()
     now = utcnow()
     m.poll_tier = tier + ("+hot" if hot else "")

@@ -124,7 +124,10 @@ def test_imported_history_is_analysed_from_30_day_old_posts(db, connected, meta)
     dna = growth.content_dna(db)
     assert dna["posts_with_metrics"] == 12 and dna["basis"] == "mature_30d"
     # a 10-day-old post is not "mature": it is not compared on lifetime views
-    young = _import_history(db, meta, n=1, age_h=24 * 10)[0]
+    meta.add_media(1, age_h=24 * 10)
+    sync.incremental_sync(db)
+    _commit(db)
+    young = db.query(Media).filter_by(ig_media_id=meta.media[0]["id"]).one()
     db.add(MetricSnapshot(account_id=connected.id, media_id=young.id, metric="views", value=99, age_hours=240.0))
     _commit(db)
     assert young.id not in perf.comparable(db, perf.reels(db))[0]
@@ -167,3 +170,45 @@ def test_newest_uncounted_days_are_not_shown_as_zero(db, connected, meta, client
     fc = client.get("/api/analytics?range=7d").json()["daily"]["follower_count"]
     assert [p["v"] for p in fc["series"]] == [500, 400] and fc["total_in_range"] == 900
     assert fc["pending_days"] == 1 and "48 hours" in fc["note"]
+
+
+def test_owner_catch_up_likes_and_replies_to_recent_history(db, connected, meta, fake_ai, client):
+    """Owner: 'comments from yesterday - like them all and reply to the ones without a reply'. Only comments from
+    the chosen window are engaged; older history stays learning-only; all limits and checks still apply."""
+    from akgs.jobs import handlers  # noqa: F401
+    from akgs.jobs.core import drain
+
+    from .conftest import enable_autonomy
+    enable_autonomy(db)
+    m = _import_history(db, meta, n=1, age_h=24 * 3)[0]
+    yesterday = meta.add_comment(m.ig_media_id, "Amazing shot bro", age_min=60 * 30)       # 30 h ago, before connecting
+    last_week = meta.add_comment(m.ig_media_id, "old compliment", username="fan2", age_min=60 * 24 * 6)
+    # the fixture connected 1 day ago, so the 30-hour-old comment is stored as history
+    sync.sync_comments_for(db, m, client_for(db))
+    _commit(db)
+    assert {c.origin for c in db.query(Comment)} == {"historical"}
+    login(client)
+    r = client.post("/api/comments/catch-up", json={"hours": 48}).json()
+    assert r == {"queued": 1, "hours": 48}
+    drain(50, min_priority=8)
+    _commit(db)
+    c = db.query(Comment).filter_by(ig_comment_id=yesterday["id"]).one()
+    assert c.like_status == "liked" and c.reply_status == "posted"
+    assert meta.likes == [yesterday["id"]] and [x[0] for x in meta.replies_posted] == [yesterday["id"]]
+    old = db.query(Comment).filter_by(ig_comment_id=last_week["id"]).one()
+    assert old.process_state == "learning_only" and old.like_status in (None, "none")
+    # running it again does nothing twice
+    assert client.post("/api/comments/catch-up", json={"hours": 48}).json()["queued"] == 0
+    assert client.post("/api/comments/catch-up", json={"hours": 200}).status_code == 422
+
+
+def test_comment_checks_run_every_minute(db):
+    from akgs.jobs.core import DEFAULT_SCHEDULES, ensure_schedules
+    from akgs.models import Schedule
+    assert dict((n, i) for n, _k, i, _p in DEFAULT_SCHEDULES)["comment_sync"] == 60
+    ensure_schedules(db)
+    row = db.query(Schedule).filter_by(name="comment_sync").one()
+    row.interval_seconds = 120  # an install from before 2.0.5
+    db.flush()
+    ensure_schedules(db)
+    assert row.interval_seconds == 60

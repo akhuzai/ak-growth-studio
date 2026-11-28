@@ -74,6 +74,7 @@ export default function Comments() {
   const [sp] = useSearchParams();
   const [f, setF] = useState(sp.get("f") || "all");
   const [sel, setSel] = useState<number | null>(null);
+  const [catchUp, setCatchUp] = useState("");
   // "All" includes older comments the app only learns from (it never likes/replies to those automatically)
   const list = useApi<any>(`/api/comments?limit=100${f !== "all" ? `&filter=${f}` : "&live_only=false"}`, [f], 20000);
   const stats = useApi<any>("/api/comments/stats", [], 20000);
@@ -90,6 +91,10 @@ export default function Comments() {
           <Toggle on={!!st["comments.follow_up_replies"]} onChange={(v) => toggle("comments.follow_up_replies", v)} label="Follow-up replies" />
           <Toggle on={!!st["comments.moderation"]} onChange={(v) => toggle("comments.moderation", v)} label="Hide obvious spam" />
           {!st["autopilot.enabled"] && <Badge tone="warn">AUTOPILOT is OFF — nothing is sent</Badge>}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3 text-xs text-muted">
+          <Button small onClick={async () => { const r = await post("/api/comments/catch-up", { hours: 48 }); setCatchUp(`${r.queued} comments from the last 48 hours queued for like/reply`); list.reload(); stats.reload(); }}>Catch up: like & reply to comments from the last 48 h</Button>
+          <span>{catchUp || "For comments written before Instagram was connected. Same limits and checks as new comments."}</span>
         </div>
       </Card>
       {stats.data && <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
