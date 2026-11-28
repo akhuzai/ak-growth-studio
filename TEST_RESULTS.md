@@ -1,5 +1,24 @@
 # Test results
 
+## 2.0.6 — 2026-11-28 (GitHub Actions CI runs 46147297489 and 46147762840)
+**All passed** on ubuntu-latest, windows-latest and macos-15, plus the frontend build: 102 tests on Ubuntu before the GIF test was added, then the full suite again with it. New tests are in `tests/test_v206.py`:
+- knowledge-base import (TXT and JSON), and the reply-to-all mode using the knowledge base in the AI prompt;
+- emoji mirroring without AI, and the owner being asked when no AI reply is possible;
+- tag-friend gets a like only, spam gets neither a like nor a reply;
+- GIF comments get a like and a rotating emoji reply;
+- settings ranges, and the start-up repair of a stored -8;
+- budget 0 = AI off;
+- chat commands (and a question that must not count as a command) and chat buttons;
+- skipped likes are retried;
+- log masking;
+- sign-in lockout and new-device alert.
+
+The macOS release build 46147772007 passed (Rust shell with the new restart/watchdog code, sidecar smoke test, launch test). The Meta API and AI are **mocked** in tests.
+Live checks on the owner's Mac (2.0.4, before updating):
+- the activity log showed `database is locked` errors, which are fixed in 2.0.6;
+- the stored setting `comments.max_replies_per_thread=-8` was blocking thread replies; 2.0.6 repairs it at start;
+- the owner's knowledge file parsed into 200 examples (138 replies / 9 like-only / 2 no-reply / 16 conditional / 35 instructions), 8 banned phrases, and 6,676 characters of rules.
+
 ## 2.0.5 — 2026-11-28 (GitHub Actions CI run 46125068314)
 **92 passed, 0 failed** on ubuntu-latest (20.9 s), windows-latest and macos-15, plus the frontend build. New: history analysed from 30+ day-old posts, reels outside the profile feed kept out of baselines, daily post refresh, uncounted days not shown as 0, owner catch-up of recent comments, comment checks every minute. (The first 2.0.5 push, run 46124518713, failed on one wrong test: it re-imported a post with an already-finished historical sync. The test was fixed; the app code was not the cause.)
 

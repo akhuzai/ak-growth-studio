@@ -1,7 +1,7 @@
 # Project status — 2026-11-28
 
 ## Summary
-The application is built end to end: backend service, 24-agent scheduler, web/PWA UI, desktop shell and sidecar, CI and release workflows, and documentation. 92 automated tests (CI run 46125068314 for 2.0.5, all passed on Ubuntu, Windows and macOS) on Windows, macOS and Linux (GitHub Actions), run against a **mocked** Meta API with real media processing. The UI was verified in a real browser. A Linux `.deb` was built to validate packaging.
+The application is built end to end: backend service, 24-agent scheduler, web/PWA UI, desktop shell and sidecar, CI and release workflows, and documentation. 103 automated tests (CI for 2.0.6, all passed on Ubuntu, Windows and macOS) on Windows, macOS and Linux (GitHub Actions), run against a **mocked** Meta API with real media processing. The UI was verified in a real browser. A Linux `.deb` was built to validate packaging.
 
 **Not yet done:** connecting the real @Akhuzai account, and trying the installers by hand on a real PC/Mac. The `.exe` and both `.dmg` files are built and smoke-tested on GitHub Actions.
 
@@ -15,6 +15,24 @@ See IMPLEMENTATION_PLAN.md (phases 1–7). Highlights:
 - Backups with verified restore and migration bundles. Webhook relay. LAN, QR, mDNS and HTTPS.
 
 ## Current task (handoff)
+2026-11-28 16:10 (Bahrain), **2.0.6** built for macOS (run 46147772007); the Windows build is running (run 46148397948). The owner reported:
+- the app was stuck on "loading", and most agents failed (root cause: SQLite write lock held during long jobs; fixed, plus the shell watchdog);
+- he wants every comment liked and replied to, including emoji, GIF and Arabic praise (reply-to-all mode; spam replies follow his knowledge file and stay off by default, with a toggle);
+- he wants a permanent knowledge base with his personality and example replies (Brand Voice > Knowledge base; his file lives in the chat upload `11ecd7bd-attachment.txt`);
+- chat that can do and stop things (commands and buttons);
+- a refresh button showing the last update (top bar);
+- more security (lockout, new-device alerts, 0700 data folder, masked logs);
+- he doesn't want to pay Instagram (the Meta API is free; costs shown are Claude API costs from his $5 credit).
+
+After he installs 2.0.6:
+1. import his knowledge file;
+2. set budgets to $0.5/day and $5/month, and routing to Sonnet/Haiku (Opus was costly);
+3. run catch-up for 48 h;
+4. check AI test endpoints, Comments, Account Health > Recent problems.
+
+The built-in browser must use http://127.0.0.1:8765; LAN IPs need a site approval there.
+
+### Earlier
 2026-11-28 11:20 (Bahrain), **2.0.5**: after installing 2.0.4, the owner asked to check everything again, like and reply to yesterday's comments, check comments every minute, and add AI.
 - Live 2.0.4 check: all 48 UI read endpoints return 200 in under 3 s. 30-day views come from Instagram's own total. Comment counts match for recent posts.
 - Found and fixed in 2.0.5: the analyses were empty for an imported history, so they now fall back to 30+ day-old posts. Possible trials are kept out of baselines. Old posts' counts were frozen, so there is now a daily refresh. Uncounted days showed as 0. The follows/unfollows total was missing.
