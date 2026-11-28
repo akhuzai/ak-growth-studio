@@ -1,7 +1,7 @@
 # Project status — 2026-11-28
 
 ## Summary
-The application is built end to end: backend service, 24-agent scheduler, web/PWA UI, desktop shell and sidecar, CI and release workflows, and documentation. 103 automated tests (CI for 2.0.6, all passed on Ubuntu, Windows and macOS) on Windows, macOS and Linux (GitHub Actions), run against a **mocked** Meta API with real media processing. The UI was verified in a real browser. A Linux `.deb` was built to validate packaging.
+The application is built end to end: backend service, 24-agent scheduler, web/PWA UI, desktop shell and sidecar, CI and release workflows, and documentation. 105 automated tests (CI for 2.0.7) on Windows, macOS and Linux (GitHub Actions), run against a **mocked** Meta API with real media processing. The UI was verified in a real browser. A Linux `.deb` was built to validate packaging.
 
 **Not yet done:** connecting the real @Akhuzai account, and trying the installers by hand on a real PC/Mac. The `.exe` and both `.dmg` files are built and smoke-tested on GitHub Actions.
 
@@ -15,6 +15,14 @@ See IMPLEMENTATION_PLAN.md (phases 1–7). Highlights:
 - Backups with verified restore and migration bundles. Webhook relay. LAN, QR, mDNS and HTTPS.
 
 ## Current task (handoff)
+2026-11-28 16:40 (Bahrain), **2.0.7** is installed on the owner's Mac and running normally (see TEST_RESULTS 2.0.7). Windows 2.0.7 installer: run 46149317318, artifact 15265072855.
+
+Open items:
+- 119 comments are in "needs you", mostly questions that need a verified fact (camera, car). The owner can add per-post facts (Reels > post > Verified facts) to unlock automatic answers.
+- Likes are sent before replies in the executor queue, so replies wait behind a large like backlog. Consider interleaving.
+- The AI budget is $1/day, $5/month (the owner's credit).
+
+### Earlier
 2026-11-28 16:10 (Bahrain), **2.0.6** built for macOS (run 46147772007); the Windows build is running (run 46148397948). The owner reported:
 - the app was stuck on "loading", and most agents failed (root cause: SQLite write lock held during long jobs; fixed, plus the shell watchdog);
 - he wants every comment liked and replied to, including emoji, GIF and Arabic praise (reply-to-all mode; spam replies follow his knowledge file and stay off by default, with a toggle);

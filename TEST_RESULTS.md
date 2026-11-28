@@ -1,5 +1,13 @@
 # Test results
 
+## 2.0.7 — 2026-11-28 (GitHub Actions CI run 46149719870)
+**105 passed** on ubuntu-latest (28.6 s) and on windows-latest; the frontend build passed. New tests: a deleted comment does not switch liking off; catch-up re-handles live comments that got no reply, and likes them only once. Release run 46149317318 built the Apple Silicon DMG and the Windows x64 installer (both include the install/launch smoke tests). The Meta API and AI are **mocked** in tests.
+Live check after the owner installed 2.0.7 (13:29 UTC):
+- the API answers in 6–13 ms, with no "database is locked" lines since start-up;
+- the `comment_likes` capability is authorized again, and likes went from 64 to 89 in about 2 minutes;
+- 314 caught-up comments are being worked through, with about 550 likes/replies queued (sent at most 25 per 30 s, capped per hour);
+- AI spend today was $0.49 when the daily limit was raised from $0.50 to $1.00, so the backlog can finish; the monthly limit stays $5.
+
 ## 2.0.6 — 2026-11-28 (GitHub Actions CI runs 46147297489 and 46147762840)
 **All passed** on ubuntu-latest, windows-latest and macos-15, plus the frontend build: 102 tests on Ubuntu before the GIF test was added, then the full suite again with it. New tests are in `tests/test_v206.py`:
 - knowledge-base import (TXT and JSON), and the reply-to-all mode using the knowledge base in the AI prompt;
