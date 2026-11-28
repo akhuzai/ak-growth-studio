@@ -6,16 +6,33 @@ name: Release installers
 # Pushing a tag v* also publishes a GitHub Release with the three installers.
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Which installers to build (macOS minutes are the expensive ones on a private repo)"
+        type: choice
+        options: [all, mac-apple-silicon, mac-intel, windows]
+        default: all
   push: { tags: ["v*"] }
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs: { matrix: "${{ steps.m.outputs.matrix }}" }
+    steps:
+      - id: m
+        env: { ONLY: "${{ inputs.only || 'all' }}" }
+        run: |
+          win='{"key":"windows","os":"windows-latest","target":"x86_64-pc-windows-msvc","bundles":"nsis","ext":".exe","asset":"AK-Growth-Studio-Windows-x64-Setup.exe"}'
+          arm='{"key":"mac-apple-silicon","os":"macos-15","target":"aarch64-apple-darwin","bundles":"app,dmg","ext":"","asset":"AK-Growth-Studio-macOS-AppleSilicon.dmg"}'
+          intel='{"key":"mac-intel","os":"macos-15-intel","target":"x86_64-apple-darwin","bundles":"app,dmg","ext":"","asset":"AK-Growth-Studio-macOS-Intel.dmg"}'
+          case "$ONLY" in
+            windows) inc="[$win]" ;; mac-apple-silicon) inc="[$arm]" ;; mac-intel) inc="[$intel]" ;; *) inc="[$win,$arm,$intel]" ;;
+          esac
+          echo "matrix={\"include\":$inc}" >> "$GITHUB_OUTPUT"
   build:
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, bundles: nsis, ext: .exe, asset: AK-Growth-Studio-Windows-x64-Setup.exe }
-          - { os: macos-15, target: aarch64-apple-darwin, bundles: "app,dmg", ext: "", asset: AK-Growth-Studio-macOS-AppleSilicon.dmg }
-          - { os: macos-15-intel, target: x86_64-apple-darwin, bundles: "app,dmg", ext: "", asset: AK-Growth-Studio-macOS-Intel.dmg }
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
