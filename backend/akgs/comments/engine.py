@@ -190,6 +190,9 @@ def retry_skipped_likes(db: Session, hours: int = 48, limit: int = 200) -> int:
         if queue_action(db, c, "like", {}, delay_s=0):
             c.like_status = "queued"
             n += 1
+    if n:
+        from ..jobs.core import enqueue
+        enqueue(db, "comment_action_execute", {}, priority=9, dedupe_key="sched:action_executor")
     return n
 
 

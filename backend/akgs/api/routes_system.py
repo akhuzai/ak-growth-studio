@@ -567,6 +567,37 @@ def run(body: RunIn, db: Session = Depends(get_db)):
     return {"queued": bool(j)}
 
 
+REFRESH_ALL = ("ig_incremental_sync", "comment_sync", "comment_action_execute", "metrics_sweep", "ig_account_snapshot")
+LAST_UPDATE = {"posts": "ig_incremental_sync", "comments": "comment_sync", "likes_replies": "comment_action_execute",
+               "post_metrics": "metrics_sweep", "account": "ig_account_snapshot"}
+
+
+@router.post("/refresh-all")
+def refresh_all(db: Session = Depends(get_db)):
+    """Owner button: check Instagram now - new posts, comments, pending likes/replies, metrics, account."""
+    queued = [k for k in REFRESH_ALL if enqueue(db, k, {}, priority=8, dedupe_key=f"sched:{k}", trigger="owner")]
+    return {"queued": queued}
+
+
+@router.get("/last-update")
+def last_update(db: Session = Depends(get_db)):
+    """When each part was last refreshed from Instagram (finished jobs), plus anything still running/queued."""
+    from ..models import Comment, CommentAction
+    out = {}
+    for name, kind in LAST_UPDATE.items():
+        j = db.query(Job).filter(Job.kind == kind, Job.status == "done").order_by(Job.finished_at.desc()).first()
+        busy = db.query(Job).filter(Job.kind == kind, Job.status.in_(("queued", "running"))).count()
+        out[name] = {"at": iso(j.finished_at) if j else None, "busy": bool(busy)}
+    last_like = db.query(CommentAction).filter_by(action="like", status="done").order_by(CommentAction.executed_at.desc()).first()
+    last_reply = db.query(CommentAction).filter_by(action="reply", status="done").order_by(CommentAction.executed_at.desc()).first()
+    last_comment = db.query(Comment).filter(Comment.origin == "live").order_by(Comment.received_at.desc()).first()
+    out["last_like_at"] = iso(last_like.executed_at) if last_like else None
+    out["last_reply_at"] = iso(last_reply.executed_at) if last_reply else None
+    out["last_comment_at"] = iso(last_comment.received_at) if last_comment else None
+    out["pending_actions"] = db.query(CommentAction).filter(CommentAction.status == "queued").count()
+    return out
+
+
 @router.get("/schedules")
 def schedules(db: Session = Depends(get_db)):
     return [row(s, ["id", "name", "job_kind", "interval_seconds", "enabled", "last_enqueued_at", "next_run_at", "priority"])

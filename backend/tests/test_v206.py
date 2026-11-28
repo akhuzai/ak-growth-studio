@@ -77,6 +77,7 @@ def test_knowledge_base_import_from_owner_text(db, connected, client):
 def test_reply_to_all_mode_uses_the_knowledge_base(db, connected, meta, fake_ai, client):
     enable_autonomy(db)
     settings.set_(db, "comments.reply_mode", "all")
+    db.commit()
     login(client)
     client.post("/api/voice/import", json={"text": KB, "filename": "kb.md"})
     _commit(db)
@@ -160,7 +161,9 @@ def test_logs_endpoint_hides_secrets(db, client, cfg):
 
 def test_many_wrong_passwords_lock_sign_in_and_new_devices_are_reported(db, client):
     from akgs.security.core import rate_limiter
-    login(client)
+    login(client)               # first-time setup: the owner's own computer, no alert
+    client.cookies.clear()
+    login(client)               # a sign-in with the password from a (new) device
     _commit(db)
     assert db.query(Notification).filter_by(kind="new_device").count() == 1
     client.cookies.clear()

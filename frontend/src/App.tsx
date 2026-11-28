@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import {
-  Activity, BarChart3, Bell, Bot, Brain, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Film, FlaskConical, Gauge, HardDrive, Home, Languages, LayoutGrid, LineChart, Lock, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, Rocket, Settings, Shield, Smartphone, Sparkles, Sun, Target, TrendingUp, Type, Users, Video, Wand2,
+  Activity, BarChart3, RefreshCw, Bell, Bot, Brain, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Film, FlaskConical, Gauge, HardDrive, Home, Languages, LayoutGrid, LineChart, Lock, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, Rocket, Settings, Shield, Smartphone, Sparkles, Sun, Target, TrendingUp, Type, Users, Video, Wand2,
 } from "lucide-react";
 import { api, post, setCsrf, useApi } from "./api";
 import { useI18n } from "./i18n";
@@ -120,6 +120,7 @@ function Shell({ mode, onLogout }: { mode: string; onLogout: () => void }) {
               <Toggle on={autopilot} onChange={toggleAutopilot} />
               <span className={`text-[11px] font-bold ${autopilot ? "text-accent2" : "text-muted"}`}>{autopilot ? t("ON") : t("OFF")}</span>
             </div>
+            <RefreshAll />
             <NavLink to="/network" className="rounded-lg p-1.5 hover:bg-surface2" title="Open on your phone (QR) · افتح من التلفون" aria-label="Open on your phone"><Smartphone size={17} /></NavLink>
             <NavLink to="/notifications" className="relative rounded-lg p-1.5 hover:bg-surface2" aria-label="Notifications">
               <Bell size={17} />
@@ -186,5 +187,41 @@ export default function App() {
     <HashRouter>
       <Shell mode={auth.mode} onLogout={async () => { await post("/api/auth/logout"); refresh(); }} />
     </HashRouter>
+  );
+}
+
+// Top-bar "refresh everything" button with the time of the last update from Instagram (owner request).
+function RefreshAll() {
+  const lu = useApi<any>("/api/last-update", [], 15000);
+  const [open, setOpen] = useState(false);
+  const d = lu.data;
+  const ago = (t?: string | null) => {
+    if (!t) return "—";
+    const s = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 1000));
+    return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`;
+  };
+  const busy = d && ["posts", "comments", "likes_replies", "post_metrics", "account"].some((k) => d[k]?.busy);
+  const rows: [string, string | null | undefined][] = d ? [
+    ["Comments checked · الكومنتات", d.comments?.at], ["Likes & replies sent · اللايكات والردود", d.likes_replies?.at],
+    ["New posts checked · البوستات", d.posts?.at], ["Post numbers · أرقام البوستات", d.post_metrics?.at], ["Account numbers · أرقام الحساب", d.account?.at],
+    ["Last like · آخر لايك", d.last_like_at], ["Last reply · آخر رد", d.last_reply_at], ["Last new comment · آخر كومنت", d.last_comment_at],
+  ] : [];
+  return (
+    <div className="relative">
+      <button className="flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-muted hover:bg-surface2" title="Refresh everything now · حدّث كل شي"
+        onClick={async () => { await post("/api/refresh-all"); lu.reload(); setOpen(true); setTimeout(lu.reload, 4000); }}
+        onContextMenu={(e) => { e.preventDefault(); setOpen(!open); }}>
+        <RefreshCw size={16} className={busy ? "animate-spin" : ""} /><span className="hidden sm:inline">{ago(d?.comments?.at)}</span>
+      </button>
+      <button className="text-[10px] text-muted underline-offset-2 hover:underline" onClick={() => setOpen(!open)}>{open ? "▲" : "▼"}</button>
+      {open && d && (
+        <div className="absolute end-0 top-9 z-50 w-72 rounded-xl border border-line bg-surface p-3 text-xs shadow-xl" dir="auto">
+          <div className="mb-2 font-semibold">Last update from Instagram · آخر تحديث</div>
+          {rows.map(([k, t]) => <div key={k} className="flex justify-between gap-2 py-0.5"><span className="text-muted">{k}</span><span className="num">{t ? `${ago(t)} ago` : "—"}</span></div>)}
+          <div className="mt-1 text-muted">Waiting to send: <span className="num">{d.pending_actions}</span>{busy ? " · updating now…" : ""}</div>
+          <button className="mt-2 w-full rounded-lg bg-accent px-2 py-1.5 text-white" onClick={async () => { await post("/api/refresh-all"); lu.reload(); setTimeout(lu.reload, 4000); }}>Refresh everything now · حدّث الحين</button>
+        </div>
+      )}
+    </div>
   );
 }
