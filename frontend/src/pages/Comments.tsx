@@ -74,7 +74,8 @@ export default function Comments() {
   const [sp] = useSearchParams();
   const [f, setF] = useState(sp.get("f") || "all");
   const [sel, setSel] = useState<number | null>(null);
-  const list = useApi<any>(`/api/comments?limit=100${f !== "all" ? `&filter=${f}` : ""}`, [f], 20000);
+  // "All" includes older comments the app only learns from (it never likes/replies to those automatically)
+  const list = useApi<any>(`/api/comments?limit=100${f !== "all" ? `&filter=${f}` : "&live_only=false"}`, [f], 20000);
   const stats = useApi<any>("/api/comments/stats", [], 20000);
   const s = useApi<any>("/api/settings");
   const toggle = async (k: string, v: boolean) => { await patch("/api/settings", { [k]: v }); s.reload(); };
@@ -102,7 +103,7 @@ export default function Comments() {
             <button key={c.id} onClick={() => setSel(c.id)} className="card flex w-full gap-3 p-3 text-start hover:border-accent">
               <Thumb src={c.media?.thumb} className="h-14 w-9 shrink-0 rounded" />
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between text-[11px] text-muted"><span>@{c.username || "—"} · {bh(c.received_at)}</span><span>{c.handled_at && `handled ${bh(c.handled_at, false)}`}</span></div>
+                <div className="flex items-center justify-between text-[11px] text-muted"><span>@{c.username || "—"} · {bh(c.timestamp || c.received_at)}{c.origin === "historical" && <span className="ms-1 rounded bg-surface2 px-1">old · learning only</span>}</span><span>{c.handled_at && `handled ${bh(c.handled_at, false)}`}</span></div>
                 <div className="truncate text-sm" dir="auto">{c.text}</div>
                 {c.ai_reply_text && <div className="truncate text-xs text-muted" dir="auto">↳ {c.ai_reply_text}</div>}
                 <div className="mt-1 flex flex-wrap gap-1">

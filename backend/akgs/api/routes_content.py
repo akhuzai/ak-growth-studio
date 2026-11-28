@@ -44,13 +44,30 @@ def _metrics_block(db: Session, m: Media) -> dict:
                      "available": bool(snap and snap.available), "captured_at": iso(snap.captured_at) if snap else None,
                      "age_hours": round(snap.age_hours, 1) if snap and snap.age_hours is not None else None,
                      "error": snap.error if snap and not snap.available else None,
-                     "label": meta.get("label", name), "definition": meta.get("def"), "source": "Instagram Graph API media insights",
+                     "label": meta.get("label", name), "definition": meta.get("def"), "unit": meta.get("unit"),
+                     "source": "Instagram Graph API media insights",
                      "cross_platform": bool(meta.get("cross_platform")), "period": "lifetime"}
     return out
 
 
+def reel_kind(m: Media) -> str:
+    """trial = confirmed Trial Reel (published by the app as one, or marked by the owner);
+    possible_trial = reel Instagram reports as not shared to the profile feed, not confirmed either way."""
+    if m.is_story:
+        return "story"
+    if m.media_product_type != "REELS":
+        return "post"
+    if m.is_trial:
+        return "trial"
+    f = m.features or {}
+    if f.get("is_shared_to_feed") is False and f.get("trial_source") != "owner_not_trial":
+        return "possible_trial"
+    return "reel"
+
+
 def media_dict(db: Session, m: Media, full: bool = False) -> dict:
     d = row(m, MEDIA_FIELDS)
+    d["reel_kind"] = reel_kind(m)
     d["thumb"] = f"/api/files/media/{m.id}" if m.thumb_path else (m.thumbnail_url or None)
     d["tags"] = m.tags
     d["momentum"] = m.momentum
@@ -73,8 +90,12 @@ def list_media(limit: int = 50, offset: int = 0, kind: str | None = None, q: str
                db: Session = Depends(get_db)):
     limit, offset = page_params(limit, offset)
     qry = db.query(Media)
-    if kind == "reels":
-        qry = qry.filter(Media.media_product_type == "REELS")
+    if kind == "reels":  # regular reels (confirmed Trial Reels are listed under kind=trials)
+        qry = qry.filter(Media.media_product_type == "REELS", Media.is_trial.is_(False))
+    elif kind == "trials":
+        rows = [m for m in qry.filter(Media.media_product_type == "REELS").order_by(Media.timestamp.desc())
+                if reel_kind(m) in ("trial", "possible_trial")]
+        return {"total": len(rows), "items": [media_dict(db, m) for m in rows[offset:offset + limit]]}
     elif kind == "stories":
         qry = qry.filter(Media.is_story.is_(True))
     elif kind == "posts":
@@ -425,13 +446,44 @@ def dna(db: Session = Depends(get_db)):
             "conversion": settings.get(db, "intel.conversion", {}), "posting_times": settings.get(db, "intel.posting_times", {})}
 
 
+class TrialMarkIn(BaseModel):
+    is_trial: bool
+
+
+@router.post("/media/{media_id}/trial")
+def mark_trial(media_id: int, body: TrialMarkIn, db: Session = Depends(get_db)):
+    """Owner marks a reel as a Trial Reel (or not). Meta's API cannot tell apps which reels are trials."""
+    m = db.get(Media, media_id)
+    if not m or m.media_product_type != "REELS":
+        raise HTTPException(404, "Reel not found")
+    feats = dict(m.features or {})
+    if feats.get("trial_source") == "published_by_app" and not body.is_trial:
+        raise HTTPException(400, "This reel was published by the app as a Trial Reel")
+    m.is_trial = body.is_trial
+    feats["trial_source"] = "owner" if body.is_trial else "owner_not_trial"
+    m.features = feats
+    return {"ok": True, "is_trial": m.is_trial}
+
+
 @router.get("/trial-reels")
 def trial_reels(db: Session = Depends(get_db)):
     items = [media_dict(db, m, full=True) for m in db.query(Media).filter(Media.is_trial.is_(True)).order_by(Media.timestamp.desc())]
+    # Possible trials: reels not marked either way that are not shown in the profile feed (trial reels start out
+    # shown to non-followers only). A hint for the owner to confirm, never assumed.
+    cands = []
+    for m in db.query(Media).filter(Media.media_product_type == "REELS", Media.is_trial.is_(False), Media.is_story.is_(False)) \
+            .order_by(Media.timestamp.desc()).limit(300):
+        if reel_kind(m) != "possible_trial":
+            continue
+        cands.append(media_dict(db, m))
+        if len(cands) >= 30:
+            break
     from ..ig.account import CAPS
     from ..models import Capability
     cap = db.get(Capability, "trial_reels")
-    return {"items": items, "capability": cap.status if cap else "not_connected",
+    return {"items": items, "candidates": cands, "capability": cap.status if cap else "not_connected",
+            "how_detected": "Meta's API does not say which reels are Trial Reels. A reel counts as a trial when this app published it "
+                            "as one, or when you mark it. 'Possible trials' are reels not shown in your profile feed.",
             "allowed": bool(settings.get(db, "publishing.trial_reels_allowed")), "cap_label": CAPS["trial_reels"][0],
             "manual_workflow": ["Instagram app > new Reel > Advanced settings > Trial.",
                                 "After it runs, AK Growth Studio imports its metrics automatically.",
@@ -472,13 +524,37 @@ def analytics(range: str = "30d", start: str | None = None, end: str | None = No
         if metric == "followers_count":
             continue
         rows = (db.query(MetricSnapshot).filter(MetricSnapshot.account_id == acct.id, MetricSnapshot.media_id.is_(None),
-                                                MetricSnapshot.metric == metric, MetricSnapshot.end_time.between(t0, t1))
+                                                MetricSnapshot.metric == metric, MetricSnapshot.period == "day",
+                                                MetricSnapshot.end_time.between(t0, t1))
                 .order_by(MetricSnapshot.end_time).all())
         series = [{"t": iso(r.end_time), "v": r.value} for r in rows if r.available]
+        # Instagram's own total for exactly this window (requested with since/until), when the range has one.
+        win = M.RANGE_FOR_BUTTON.get(range)
+        official = None
+        if win and metric in M.RANGE_TOTAL_METRICS:
+            official = (db.query(MetricSnapshot).filter(MetricSnapshot.account_id == acct.id, MetricSnapshot.media_id.is_(None),
+                                                        MetricSnapshot.metric == metric, MetricSnapshot.period == f"range_{win}d")
+                        .order_by(MetricSnapshot.captured_at.desc()).first())
+        last = official.captured_at if official else (rows[-1].captured_at if rows else None)
         entry = {"label": meta["label"], "definition": meta["def"], "period": meta["period"], "series": series,
-                 "available": bool(series), "source": "Instagram Graph API user insights",
-                 "last_capture": iso(rows[-1].captured_at) if rows else None}
-        if series and not meta.get("unique"):
+                 "available": bool(series) or bool(official and official.available), "source": "Instagram Graph API user insights",
+                 "last_capture": iso(last)}
+        if official and official.available:
+            entry["total_in_range"] = official.value
+            entry["note"] = "Instagram total for the last 24 hours" if win == 1 else f"Instagram total for the last {win} days"
+            parts = {}
+            for b in official.breakdown or []:
+                for r in (b or {}).get("results") or []:
+                    key = "/".join(str(x) for x in r.get("dimension_values") or []) or "?"
+                    parts[key] = r.get("value")
+            if parts:
+                entry["breakdown"] = parts
+                entry["note"] += " · " + ", ".join(f"{k}: {v:,}" if isinstance(v, (int, float)) else f"{k}: N/A"
+                                                   for k, v in parts.items())
+        elif metric in M.RANGE_TOTAL_METRICS:
+            entry["total_in_range"] = None
+            entry["note"] = "Instagram gives this total for today, 7, 14 or 30 days only"
+        elif series and not meta.get("unique"):
             entry["total_in_range"] = sum(p["v"] or 0 for p in series)
         elif series:
             entry["total_in_range"] = None

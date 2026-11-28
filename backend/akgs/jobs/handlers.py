@@ -133,6 +133,10 @@ def h_comment_sync(ctx: JobContext):
                                           limit=6 if mode == "relay" else 15)
     except GraphError as e:
         _graph_guard(ctx, e)
+    from ..comments.engine import label_unlabelled_history
+    labelled = label_unlabelled_history(ctx.db)
+    if labelled:
+        out["history_labelled"] = labelled
     return out
 
 

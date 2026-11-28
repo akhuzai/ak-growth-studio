@@ -3,6 +3,22 @@ import { bh, fmt, post, useApi } from "../api";
 import { Badge, Button, Card, Drawer, Empty, Field, JsonView, Loading, Page, Tabs, Thumb } from "../components/ui";
 import { useI18n } from "../i18n";
 
+// Instagram reports watch time in milliseconds and skip rate as a percent.
+export function metricText(x: any): string {
+  if (!x?.available || x.value == null) return "N/A";
+  if (x.unit === "ms") return x.value >= 3_600_000 ? `${fmt(Math.round(x.value / 3_600_000))} h` : `${(x.value / 1000).toFixed(1)} s`;
+  if (x.unit === "pct") return `${x.value}%`;
+  return fmt(x.value);
+}
+
+const KIND_LABEL: Record<string, string> = { reel: "Regular reel", trial: "Trial Reel", possible_trial: "Possible Trial Reel (not in your profile feed)", post: "Feed post", story: "Story" };
+
+export function KindBadge({ kind }: { kind: string }) {
+  if (kind === "trial") return <Badge tone="accent">Trial</Badge>;
+  if (kind === "possible_trial") return <Badge tone="warn">Trial?</Badge>;
+  return null;
+}
+
 export function MediaDetail({ id, onClose }: { id: number; onClose: () => void }) {
   const { data: m, reload } = useApi<any>(`/api/media/${id}`, [id]);
   const [k, setK] = useState("camera");
@@ -16,7 +32,14 @@ export function MediaDetail({ id, onClose }: { id: number; onClose: () => void }
           <Thumb src={m.thumb} className="h-44 w-26 shrink-0 rounded-lg" />
           <div className="min-w-0 space-y-1 text-sm">
             <pre className="whitespace-pre-wrap font-sans">{m.caption || "(no caption)"}</pre>
-            <div className="text-xs text-muted">{bh(m.timestamp)} · {m.media_product_type} · {m.origin}</div>
+            <div className="text-xs text-muted">{bh(m.timestamp)} · {KIND_LABEL[m.reel_kind] || m.media_product_type} · {m.origin}</div>
+            <div className="text-xs">♥ <span className="num">{fmt(m.like_count)}</span> · 💬 <span className="num">{fmt(m.comments_count)}</span> <span className="text-muted">(Instagram counts)</span></div>
+            {m.media_product_type === "REELS" && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {m.reel_kind !== "trial" && <Button small onClick={async () => { await post(`/api/media/${id}/trial`, { is_trial: true }); reload(); }}>This is a Trial Reel</Button>}
+                {(m.reel_kind === "trial" || m.reel_kind === "possible_trial") && <Button small onClick={async () => { await post(`/api/media/${id}/trial`, { is_trial: false }); reload(); }}>Regular reel, not a trial</Button>}
+              </div>
+            )}
             {m.permalink && <a href={m.permalink} target="_blank" rel="noreferrer" className="text-xs text-accent2">Open on Instagram</a>}
             <div><Badge tone={m.analysis_level === "full" ? "ok" : "warn"}>analysis: {m.analysis_level}</Badge> {m.analysis_note && <span className="text-[11px] text-warn">{m.analysis_note}</span>}</div>
           </div>
@@ -26,7 +49,7 @@ export function MediaDetail({ id, onClose }: { id: number; onClose: () => void }
             {Object.entries(m.metrics || {}).map(([key, x]: any) => (
               <div key={key} className="rounded-lg bg-surface2 p-2" title={`${x.definition}\nSource: ${x.source}${x.error ? `\n${x.error}` : ""}`}>
                 <div className="text-[11px] text-muted">{x.label}{x.cross_platform && " (IG+FB)"}</div>
-                <div className={`num text-lg ${x.available ? "" : "text-muted"}`}>{x.available ? fmt(x.value) : "N/A"}</div>
+                <div className={`num text-lg ${x.available ? "" : "text-muted"}`}>{metricText(x)}</div>
                 <div className="text-[10px] text-muted">{x.age_hours != null ? `@${x.age_hours}h · ` : ""}{x.captured_at ? bh(x.captured_at) : "never returned"}</div>
               </div>
             ))}
@@ -67,7 +90,7 @@ export default function Reels() {
   const { data, loading } = useApi<any>(`/api/media?kind=${kind}&limit=120${q ? `&q=${encodeURIComponent(q)}` : ""}`, [kind, q]);
   return (
     <Page title={t("Reels Intelligence")} subtitle="Every post discovered automatically through the official API — historical audit plus new posts.">
-      <div className="flex flex-wrap gap-2"><Tabs tabs={[{ key: "reels", label: "Reels" }, { key: "posts", label: "Photos & carousels" }, { key: "stories", label: "Stories" }, { key: "", label: "All" }]} value={kind} onChange={setKind} />
+      <div className="flex flex-wrap gap-2"><Tabs tabs={[{ key: "reels", label: "Reels" }, { key: "trials", label: "Trial Reels" }, { key: "posts", label: "Photos & carousels" }, { key: "stories", label: "Stories" }, { key: "", label: "All" }]} value={kind} onChange={setKind} />
         <div className="w-56"><Field label=""><input placeholder="Search captions" value={q} onChange={(e) => setQ(e.target.value)} /></Field></div></div>
       {loading ? <Loading /> : !data?.items?.length ? <Empty>No posts synced yet.</Empty> : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
@@ -77,7 +100,8 @@ export default function Reels() {
               <div className="space-y-1 p-2">
                 <div className="truncate text-xs">{m.caption?.split("\n")[0] || "—"}</div>
                 <div className="flex items-center justify-between text-[11px] text-muted"><span className="num">{fmt(m.views_latest)} views</span><span>{bh(m.timestamp).split(",")[0]}</span></div>
-                <div className="flex flex-wrap gap-1">{m.momentum?.hot && <Badge tone="accent">{m.momentum.stage?.replace(/_/g, " ")}</Badge>}{m.analysis_level !== "full" && <Badge tone="warn">{m.analysis_level}</Badge>}{m.is_trial && <Badge>trial</Badge>}</div>
+                <div className="text-[11px] text-muted">♥ <span className="num">{fmt(m.like_count)}</span> · 💬 <span className="num">{fmt(m.comments_count)}</span></div>
+                <div className="flex flex-wrap gap-1"><KindBadge kind={m.reel_kind} />{m.momentum?.hot && <Badge tone="accent">{m.momentum.stage?.replace(/_/g, " ")}</Badge>}{m.analysis_level !== "full" && <Badge tone="warn">{m.analysis_level}</Badge>}</div>
               </div>
             </button>
           ))}

@@ -31,8 +31,9 @@ def latest(db: Session, media_id: int, metric: str) -> float | None:
     return float(row[0]) if row else None
 
 
-def value_at_age(db: Session, media_id: int, metric: str, age_h: float, tol: float = 0.35) -> float | None:
-    """Interpolate the metric at a given post age from real snapshots; None if no bracketing data."""
+def value_at_age(db: Session, media_id: int, metric: str, age_h: float, tol: float = 0.1) -> float | None:
+    """Interpolate the metric at a given post age from real snapshots; None if no bracketing data.
+    A lone snapshot counts only when it was taken within 10% of that age (a 33h value is not a 48h value)."""
     s = series(db, media_id, metric)
     if not s:
         return None
@@ -42,7 +43,7 @@ def value_at_age(db: Session, media_id: int, metric: str, age_h: float, tol: flo
         (a0, v0), (a1, v1) = before[-1], after[0]
         if a1 == a0:
             return v0
-        if (a1 - a0) > max(2.0, age_h * 1.0):
+        if (a1 - a0) > max(2.0, age_h * 0.5):
             return None  # gap too large to interpolate honestly
         return v0 + (v1 - v0) * (age_h - a0) / (a1 - a0)
     near = min(s, key=lambda p: abs(p[0] - age_h))
@@ -86,8 +87,12 @@ def bootstrap_ratio(a: list[float], b: list[float], iters: int = 1000, seed: int
             "n_a": len(a), "n_b": len(b)}
 
 
-def reels(db: Session, account_id: int | None = None) -> list[Media]:
+def reels(db: Session, account_id: int | None = None, include_trials: bool = False) -> list[Media]:
+    """Posts used for baselines and recommendations. Confirmed Trial Reels are shown only to non-followers at
+    first, so they are left out unless asked for (mixing them would distort the regular-post baselines)."""
     q = db.query(Media).filter(Media.is_story.is_(False))
+    if not include_trials:
+        q = q.filter(Media.is_trial.is_(False))
     if account_id:
         q = q.filter(Media.account_id == account_id)
     return q.order_by(Media.timestamp.desc()).all()

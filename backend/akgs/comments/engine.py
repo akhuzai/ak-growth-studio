@@ -114,11 +114,29 @@ def ingest(db: Session, data: dict, *, media: Media | None, via: str, historical
                 username=user, from_owner=from_owner, timestamp=ts, origin="historical" if historical else "live",
                 via=via, hidden=bool(data.get("hidden")),
                 process_state="learning_only" if (historical or from_owner) else "new")
+    if c.process_state == "learning_only" and not from_owner:
+        label_cheaply(c)
     db.add(c)
     db.flush()
     if from_owner and c.parent_ig_id:
         on_owner_reply(db, c)
     return c, True
+
+
+def label_cheaply(c: Comment) -> None:
+    """Language/sentiment/intent for comments the app will not act on (history), with the local rule-based
+    classifier only - no AI call. Marked classifier='heuristic' so it is never mistaken for a full analysis."""
+    h = understand.heuristic(c, screen(c.text or ""))
+    c.language, c.dialect, c.sentiment, c.intent = h["language"], h["dialect"] or None, h["sentiment"], h["intent"]
+    c.confidence, c.classifier = h["confidence"], "heuristic"
+
+
+def label_unlabelled_history(db: Session, limit: int = 2000) -> int:
+    rows = db.query(Comment).filter(Comment.process_state == "learning_only", Comment.from_owner.is_(False),
+                                    Comment.language.is_(None)).limit(limit).all()
+    for c in rows:
+        label_cheaply(c)
+    return len(rows)
 
 
 def _parse_ts(v) -> datetime | None:

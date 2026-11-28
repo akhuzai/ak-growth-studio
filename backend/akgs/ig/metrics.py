@@ -33,19 +33,25 @@ STORY_METRICS = ["views", "reach", "shares", "total_interactions", "follows", "p
 
 ACCOUNT_METRICS: dict[str, dict] = {
     "followers_count": {"label": "Followers", "def": "Current follower count (field on IG User). Snapshot - history only exists from when this app started recording.", "period": "snapshot"},
-    "follower_count": {"label": "New followers (daily)", "def": "Net new followers per day reported by Instagram (last 30 days only).", "period": "day"},
+    "follower_count": {"label": "New followers (daily)", "def": "Accounts that started following you each day, as reported by Instagram (not net of unfollows; last 30 days only; the latest day can be filled in late).", "period": "day"},
     "reach": {"label": "Account reach", "def": "Unique accounts reached in the period. Never summed across periods.", "period": "day", "unique": True},
     "views": {"label": "Account views", "def": "Total views of content in the period.", "period": "day", "metric_type": "total_value"},
     "accounts_engaged": {"label": "Accounts engaged", "def": "Unique accounts that interacted with content in the period.", "period": "day", "metric_type": "total_value", "unique": True},
     "total_interactions": {"label": "Interactions", "def": "Interactions in the period.", "period": "day", "metric_type": "total_value"},
-    "profile_links_taps": {"label": "Profile link taps", "def": "Taps on profile links.", "period": "day", "metric_type": "total_value"},
-    "follows_and_unfollows": {"label": "Follows / unfollows", "def": "Follows and unfollows in the period (breakdown follow_type).", "period": "day", "metric_type": "total_value"},
+    "profile_links_taps": {"label": "Contact button taps", "def": "Taps on the profile's contact buttons (address, call, email, text). Not link-in-bio clicks.", "period": "day", "metric_type": "total_value"},
+    "follows_and_unfollows": {"label": "Follows + unfollows", "def": "Accounts that followed you plus accounts that unfollowed you or left Instagram in the period, split by Instagram's follow_type labels.", "period": "day", "metric_type": "total_value"},
 }
+
+# Period totals requested from Instagram with exact since/until windows (stored as period="range_<N>d").
+RANGE_TOTAL_DAYS = [1, 7, 14, 30]
+RANGE_TOTAL_METRICS = ["views", "reach", "accounts_engaged", "total_interactions", "profile_links_taps", "follows_and_unfollows"]
+# Which stored window answers each Analytics range button (None = Instagram gives no total for it).
+RANGE_FOR_BUTTON = {"today": 1, "7d": 7, "14d": 14, "30d": 30}
 
 CHECKPOINTS_H = [1, 3, 6, 12, 24, 48, 72, 168, 720]
 
 
-def checkpoint_for_age(age_h: float, tolerance: float = 0.25) -> str | None:
+def checkpoint_for_age(age_h: float, tolerance: float = 0.1) -> str | None:
     """Return the checkpoint label if a snapshot taken at age_h is close enough to one."""
     for cp in CHECKPOINTS_H:
         if abs(age_h - cp) <= max(0.5, cp * tolerance):

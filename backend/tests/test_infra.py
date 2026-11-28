@@ -319,3 +319,31 @@ def test_profile_fields_match_the_login_type():
     assert "account_type" not in seen["facebook"].split(",")
     assert "account_type" in seen["instagram"].split(",")
     assert "followers_count" in seen["facebook"] and "media_count" in seen["facebook"]
+
+
+def test_account_totals_use_exact_windows_not_metas_two_day_default(db, connected, meta, client):
+    """Regression (owner: "Account views 1.6M is wrong"): without since/until Meta returns a 2-day total.
+    Totals are now requested per window and shown for the matching Analytics range."""
+    from akgs.ig import sync
+    from akgs.models import MetricSnapshot
+
+    from .conftest import login
+
+    r = sync.account_snapshot(db)
+    db.commit()
+    assert r["views"] == "ok"
+    totals = [c for c in meta.user_insight_calls if c.get("metric_type") == "total_value"]
+    assert totals and all(c.get("since") and c.get("until") for c in totals)
+    assert {round((int(c["until"]) - int(c["since"])) / 86400) for c in totals} == {1, 7, 14, 30}
+    series = [c for c in meta.user_insight_calls if c.get("metric_type") != "total_value"]
+    assert series and all(c.get("since") for c in series)  # 30-day daily series, not the 2-day default
+    assert not db.query(MetricSnapshot).filter_by(metric="views", period="day").count()
+
+    login(client)
+    for rng, want in (("7d", 7000), ("30d", 30000), ("today", 1000)):
+        views = client.get(f"/api/analytics?range={rng}").json()["daily"]["views"]
+        assert views["total_in_range"] == want, (rng, views)
+    assert client.get("/api/analytics?range=90d").json()["daily"]["views"]["total_in_range"] is None
+    reach = client.get("/api/analytics?range=7d").json()["daily"]["reach"]
+    assert reach["total_in_range"] == 7000  # Instagram's unique total for the window, never a sum of days
+    assert len(reach["series"]) == 2

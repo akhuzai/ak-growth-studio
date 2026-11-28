@@ -3,6 +3,7 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Too
 import { bh, fmt, useApi } from "../api";
 import { Badge, Card, Empty, ErrorBox, Loading, Page, Stat, Table, Tabs, Thumb } from "../components/ui";
 import { useI18n } from "../i18n";
+import { KindBadge } from "./Reels";
 
 const RANGES = ["today", "yesterday", "7d", "14d", "30d", "90d", "all", "custom"];
 
@@ -61,9 +62,11 @@ export default function Analytics() {
           <Card title={`Posts in range (${d.posts_summary.count}, ${d.posts_summary.measured} measured)`} pad={false}>
             <Table rows={d.posts} cols={[
               { key: "thumb", label: "", render: (r) => <Thumb src={r.thumb} className="h-14 w-9 rounded" /> },
-              { key: "caption", label: "Post", render: (r) => <div className="max-w-xs truncate">{r.caption?.split("\n")[0] || "—"}<div className="text-[11px] text-muted">{bh(r.timestamp)} · {r.media_product_type}</div></div> },
+              { key: "caption", label: "Post", render: (r) => <div className="max-w-xs truncate">{r.caption?.split("\n")[0] || "—"}<div className="text-[11px] text-muted">{bh(r.timestamp)} · {r.media_product_type} <KindBadge kind={r.reel_kind} /></div></div> },
               { key: "views", label: "Views @ equal age", render: (r) => <span className="num">{fmt(r.views_index.value)}<span className="text-[10px] text-muted"> {r.views_index.at_age_h ? `@${r.views_index.at_age_h}h` : ""}</span></span> },
               { key: "latest", label: "Views (latest)", render: (r) => <span className="num">{fmt(r.views_latest)}</span> },
+              { key: "likes", label: "Likes", render: (r) => <span className="num">{fmt(r.like_count)}</span> },
+              { key: "comments", label: "Comments", render: (r) => <span className="num">{fmt(r.comments_count)}</span> },
               { key: "stage", label: "Momentum", render: (r) => r.momentum?.stage ? <Badge tone={r.momentum.hot ? "accent" : "muted"}>{r.momentum.stage.replace(/_/g, " ")}</Badge> : "—" },
               { key: "level", label: "Analysis", render: (r) => <Badge tone={r.analysis_level === "full" ? "ok" : "warn"}>{r.analysis_level}</Badge> },
             ]} />

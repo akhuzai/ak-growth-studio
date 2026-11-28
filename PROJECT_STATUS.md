@@ -1,7 +1,7 @@
 # Project status — 2026-11-28
 
 ## Summary
-The application is built end to end: backend service, 24-agent scheduler, web/PWA UI, desktop shell and sidecar, CI and release workflows, and documentation. 77 automated tests pass on Windows, macOS and Linux (GitHub Actions), run against a **mocked** Meta API with real media processing. The UI was verified in a real browser. A Linux `.deb` was built to validate packaging.
+The application is built end to end: backend service, 24-agent scheduler, web/PWA UI, desktop shell and sidecar, CI and release workflows, and documentation. 83 automated tests (77 + 6 data-accuracy tests in 2.0.4) on Windows, macOS and Linux (GitHub Actions), run against a **mocked** Meta API with real media processing. The UI was verified in a real browser. A Linux `.deb` was built to validate packaging.
 
 **Not yet done:** connecting the real @Akhuzai account, and trying the installers by hand on a real PC/Mac. The `.exe` and both `.dmg` files are built and smoke-tested on GitHub Actions.
 
@@ -15,6 +15,14 @@ See IMPLEMENTATION_PLAN.md (phases 1–7). Highlights:
 - Backups with verified restore and migration bundles. Webhook relay. LAN, QR, mDNS and HTTPS.
 
 ## Current task (handoff)
+2026-11-28 10:50 (Bahrain), **2.0.4**: the owner checked the numbers on the live account and reported "Account views: 1.6M is not right", the other data missing, and asked to verify comments, likes, and regular posts vs Trial Reels, and then every number. What was checked against the live app and Meta's docs, and fixed (details in CHANGELOG 2.0.4):
+- Account totals now come from exact since/until windows (24h/7/14/30 days). The old value was Meta's short default window.
+- Views at equal age, metric units, and the follower_count / profile_links_taps / follows_and_unfollows definitions are corrected.
+- Comments: the live app had 836 comments stored, all "historical" (comments_count across the 200 posts = 8,758; the sweep is still paging through them). Comments written after connecting were wrongly treated as history, so the app had nothing to like or reply to. Fixed. Like/unlike/reply calls match Meta's reference; the `comment_likes` capability stays "unverified" until the first live like succeeds.
+- Trial Reels: Meta exposes no read flag. The app uses confirmed trials (published by the app, or marked by the owner) plus "possible" trials (`is_shared_to_feed=false`) for the owner to confirm.
+Next: CI and the Apple Silicon build for 2.0.4 → owner installs → run `ig_account_snapshot`, then compare Analytics with Instagram's Professional dashboard (30 days), confirm a new comment gets liked/replied, and have the owner confirm the possible Trial Reels.
+
+### Earlier
 2026-11-28 10:15 (Bahrain): **@akhuzai is connected** (2.0.2 on the owner's M1 Mac, Facebook Login). The connection had failed silently at first: @akhuzai was not linked to any Facebook Page, so `/me/accounts` had no `instagram_business_account`. Fix, done with the owner: a new Facebook Page **"Akhuzai"** (Page asset <page id>) was created and @akhuzai (IG user 17840000000000000) linked to it. The authorization shares only that Page (Super Tuner © was left out, since its Page holds @super_tuner). Granted: all 8 requested scopes plus public_profile, none declined. The historical sync started (50 posts queued for metrics and analysis, no errors at first check). Note: the Claude built-in browser blocks Facebook's script redirect to `http://localhost`, but normal browsers follow it.
 To do next (small): show the last OAuth failure reason in Setup step 3, and keep "Start autonomous operation" disabled until Instagram is connected (today it could be pressed with no account).
 

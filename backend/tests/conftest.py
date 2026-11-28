@@ -57,6 +57,7 @@ class FakeMeta:
         self.replies_posted: list[tuple[str, str]] = []
         self.requests: list[tuple[str, str, dict]] = []
         self.insights: dict[str, dict[str, float]] = {}
+        self.user_insight_calls: list[dict] = []
         self.unsupported_metrics = {"reposts", "crossposted_views", "facebook_views"}
         self.throttle_next = 0
         self.like_error: dict | None = None
@@ -157,8 +158,16 @@ class FakeMeta:
         if node == self.ig_user and edge == "stories":
             return httpx.Response(200, json={"data": []})
         if node == self.ig_user and edge == "insights":
+            self.user_insight_calls.append(params)
+            if params.get("metric_type") == "total_value":
+                # like Meta: one total for the since..until window (here 1000 per day so tests can check the window)
+                days = round((int(params.get("until", 0)) - int(params.get("since", 0))) / 86400) if params.get("since") else 2
+                return httpx.Response(200, json={"data": [{"name": params.get("metric"), "period": "day",
+                                                           "total_value": {"value": 1000 * days}}]})
+            day = lambda n: (datetime.now(timezone.utc) - timedelta(days=n)).strftime("%Y-%m-%dT08:00:00+0000")  # noqa: E731
             return httpx.Response(200, json={"data": [{"name": params.get("metric"), "period": "day",
-                                                       "values": [{"value": 120, "end_time": "2026-11-26T08:00:00+0000"}]}]})
+                                                       "values": [{"value": 120, "end_time": day(2)},
+                                                                  {"value": 80, "end_time": day(1)}]}]})
         if node == self.ig_user and edge == "likes":
             if self.like_error:
                 return self._err(self.like_error["code"], self.like_error["msg"], self.like_error.get("status", 400))

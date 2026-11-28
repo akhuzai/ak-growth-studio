@@ -88,8 +88,18 @@ def upsert_media(db: Session, acct: IGAccount, d: dict, *, origin: str) -> tuple
     m.comments_count = d.get("comments_count", m.comments_count)
     m.children = [c for c in (d.get("children") or {}).get("data", [])] or m.children
     m.is_story = m.media_product_type == "STORY"
-    if d.get("is_trial") is not None:
-        m.is_trial = bool(d.get("is_trial"))
+    # Meta's API has no field that says whether a reel is a Trial Reel (trial_params exists only when
+    # publishing). So a reel is a trial when this app published it as one, or when the owner marks it.
+    feats = dict(m.features or {})
+    if "is_shared_to_feed" in d:
+        feats["is_shared_to_feed"] = d.get("is_shared_to_feed")
+    if not feats.get("trial_source"):
+        from ..models import PublishItem
+        pi = db.query(PublishItem).filter_by(published_ig_media_id=mid).first()
+        if pi is not None and pi.trial:
+            m.is_trial = True
+            feats["trial_source"] = "published_by_app"
+    m.features = feats
     if d.get("media_audio_type"):
         m.audio_type = d["media_audio_type"]
     tags = dict(m.tags or {})
@@ -214,19 +224,29 @@ def stories_sync(db: Session, client: GraphClient | None = None) -> dict:
 def sync_comments_for(db: Session, m: Media, client: GraphClient, max_pages: int = 4) -> dict:
     baseline = not (m.features or {}).get("comments_baselined")
     historical = baseline and m.origin == "historical"
+    # On the first scan of an old post, only comments written before Instagram was connected are history.
+    # Anything written after connecting is a real new comment (ingest still applies the live window).
+    acct = db.get(IGAccount, m.account_id) if historical else None
+    cutoff = acct.connected_at if acct and acct.connected_at else None
+
+    def _hist(d: dict) -> bool:
+        if not historical:
+            return False
+        ts = cengine._parse_ts(d.get("timestamp"))
+        return cutoff is None or ts is None or ts <= cutoff
     new_live, seen = 0, set()
     pages = 0
     for items, cursor in client.list_comments(m.ig_media_id):
         pages += 1
         for d in items:
             seen.add(str(d["id"]))
-            c, is_new = cengine.ingest(db, {**d, "media": {"id": m.ig_media_id}}, media=m, via="poll", historical=historical)
+            c, is_new = cengine.ingest(db, {**d, "media": {"id": m.ig_media_id}}, media=m, via="poll", historical=_hist(d))
             if is_new and c.process_state == "new":
                 new_live += 1
                 _enqueue_process(db, c)
             for r in (d.get("replies") or {}).get("data", []):
                 seen.add(str(r["id"]))
-                rc, rnew = cengine.ingest(db, {**r, "parent_id": d["id"]}, media=m, via="poll", historical=historical)
+                rc, rnew = cengine.ingest(db, {**r, "parent_id": d["id"]}, media=m, via="poll", historical=_hist(r))
                 if rnew and rc.process_state == "new":
                     new_live += 1
                     _enqueue_process(db, rc)
@@ -406,32 +426,63 @@ def account_snapshot(db: Session, client: GraphClient | None = None) -> dict:
     db.add(MetricSnapshot(account_id=acct.id, metric="followers_count", value=prof.get("followers_count"),
                           available=prof.get("followers_count") is not None, period="snapshot"))
     out = {"followers": prof.get("followers_count")}
-    # daily account insights (best effort; each unavailable metric recorded once per day as N/A)
+    # Account insights. Without since/until Meta returns only a 2-day window, so:
+    #  * day-by-day series (period=day values) are requested for the last 30 days, and
+    #  * period totals (metric_type=total_value) are requested for exact windows (1, 7, 14, 30 days) and stored
+    #    as period="range_<N>d". Those are Instagram's own totals (unique metrics are not double counted).
+    import time as _time
+    now_ts = int(_time.time())
+    # legacy rows: total_value metrics used to be stored as period="day" holding a 2-day total
+    total_metrics = [m for m, meta in M.ACCOUNT_METRICS.items() if meta.get("metric_type") == "total_value"]
+    db.query(MetricSnapshot).filter(MetricSnapshot.account_id == acct.id, MetricSnapshot.media_id.is_(None),
+                                    MetricSnapshot.metric.in_(total_metrics), MetricSnapshot.period == "day") \
+        .delete(synchronize_session=False)
     for metric, meta in M.ACCOUNT_METRICS.items():
-        if metric == "followers_count":
+        if metric == "followers_count" or meta.get("metric_type") == "total_value":
             continue
         try:
-            extra = {"metric_type": meta["metric_type"]} if meta.get("metric_type") else {}
-            if metric == "follows_and_unfollows":
-                extra["breakdown"] = "follow_type"
-            resp = client.user_insights(acct.ig_user_id, [metric], period="day", **extra)
+            resp = client.user_insights(acct.ig_user_id, [metric], period="day", since=now_ts - 29 * 86400, until=now_ts)
             for row in resp.get("data", []):
-                if row.get("values"):
-                    for v in row["values"][-3:]:
-                        end = parse_ts(v.get("end_time"))
-                        if end and not db.query(MetricSnapshot.id).filter_by(account_id=acct.id, metric=metric,
-                                                                             end_time=end, media_id=None).first():
-                            db.add(MetricSnapshot(account_id=acct.id, metric=metric, value=v.get("value"),
-                                                  available=True, period="day", end_time=end))
-                elif row.get("total_value") is not None:
-                    tv = row["total_value"]
-                    db.add(MetricSnapshot(account_id=acct.id, metric=metric, value=tv.get("value"),
-                                          breakdown=tv.get("breakdowns"), available=True, period="day",
-                                          end_time=utcnow().replace(hour=0, minute=0, second=0, microsecond=0)))
+                for v in row.get("values") or []:
+                    end = parse_ts(v.get("end_time"))
+                    if not end:
+                        continue
+                    old = db.query(MetricSnapshot).filter_by(account_id=acct.id, metric=metric, end_time=end,
+                                                             media_id=None, period="day").first()
+                    if old:
+                        old.value, old.captured_at = v.get("value"), utcnow()  # recent days get revised by Meta
+                    else:
+                        db.add(MetricSnapshot(account_id=acct.id, metric=metric, value=v.get("value"),
+                                              available=True, period="day", end_time=end))
             out[metric] = "ok"
         except GraphError as e:
             if e.kind == "token":
                 mark_token_failure(db, acct, e)
                 raise
             out[metric] = f"unavailable: {e.kind}"
+    today = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    for days in M.RANGE_TOTAL_DAYS:
+        for metric in M.RANGE_TOTAL_METRICS:
+            meta = M.ACCOUNT_METRICS[metric]
+            extra = {"breakdown": "follow_type"} if metric == "follows_and_unfollows" else {}
+            try:
+                resp = client.user_insights(acct.ig_user_id, [metric], period="day", metric_type="total_value",
+                                            since=now_ts - days * 86400 + 60, until=now_ts, **extra)
+            except GraphError as e:
+                if e.kind == "token":
+                    mark_token_failure(db, acct, e)
+                    raise
+                out[f"{metric}_{days}d"] = f"unavailable: {e.kind}"
+                continue
+            for row in resp.get("data", []):
+                tv = row.get("total_value")
+                if tv is None:
+                    continue
+                period = f"range_{days}d"
+                db.query(MetricSnapshot).filter_by(account_id=acct.id, metric=metric, media_id=None, period=period,
+                                                   end_time=today).delete(synchronize_session=False)
+                db.add(MetricSnapshot(account_id=acct.id, metric=metric, value=tv.get("value"),
+                                      breakdown=tv.get("breakdowns"), available=tv.get("value") is not None,
+                                      period=period, end_time=today))
+            out.setdefault(metric, "ok")
     return out
