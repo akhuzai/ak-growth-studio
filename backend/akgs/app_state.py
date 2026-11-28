@@ -22,6 +22,11 @@ class AppState:
         cfg = get_config()
         with session_scope() as db:
             ensure_seed(db)
+            from . import activity, settings as st
+            fixed = st.repair(db)
+            if fixed:
+                activity.log(db, "chief_of_staff", "Settings outside their allowed range were reset", "warn",
+                             result="; ".join(fixed))
             folders = [(f.id, f.path) for f in db.query(WatchedFolder).filter_by(enabled=True)]
         self.scheduler = Scheduler(workers=cfg.boot.workers)
         self.scheduler.start()

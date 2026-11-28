@@ -175,3 +175,11 @@ def test_many_wrong_passwords_lock_sign_in_and_new_devices_are_reported(db, clie
     assert r.status_code == 429 and "locked" in r.text
     _commit(db)
     assert db.query(Notification).filter_by(kind="security_lockout").count() == 1
+
+
+def test_out_of_range_settings_are_repaired_at_start(db):
+    from akgs.models import Setting
+    db.merge(Setting(key="comments.max_replies_per_thread", value=-8))
+    db.commit()
+    assert settings.repair(db) == ["comments.max_replies_per_thread: -8 -> 2"]
+    assert settings.get(db, "comments.max_replies_per_thread") == 2

@@ -122,3 +122,19 @@ def all_settings(db: Session) -> dict[str, Any]:
     for row in db.query(Setting).all():
         out[row.key] = row.value
     return out
+
+
+def repair(db: Session) -> list[str]:
+    """At start-up: a stored number outside its allowed range (e.g. a thread limit of -8 typed before 2.0.6
+    added validation) goes back to its default, so it can't silently stop replies."""
+    from .policy import NUMERIC_RANGES
+    fixed = []
+    for key, (lo, hi) in NUMERIC_RANGES.items():
+        row = db.get(Setting, key)
+        if row is None:
+            continue
+        v = row.value
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+            row.value = copy.deepcopy(DEFAULTS.get(key))
+            fixed.append(f"{key}: {v!r} -> {row.value!r}")
+    return fixed
