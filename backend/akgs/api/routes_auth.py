@@ -208,6 +208,7 @@ def setup_status(s: AuthSession = Auth, db: Session = Depends(get_db)):
         "meta_app": bool(settings.get(db, "ig.app_id")) and secret_store.has(db, "ig:app_secret"),
         "login_type": settings.get(db, "ig.login_type"), "redirect_uri": _redirect_uri(db),
         "app_id": settings.get(db, "ig.app_id") or "", "app_secret_saved": secret_store.has(db, "ig:app_secret"),
+        "oauth_error": None if (acct and acct.status == "connected") else settings.get(db, "oauth.last_error"),
         "instagram": acct and {**row(acct, ["username", "ig_user_id", "login_type", "status", "connected_at", "token_expires_at"]),
                                "granted_scopes": acct.granted_scopes, "declined_scopes": acct.declined_scopes},
         "ai_configured": any(resolve_route(db, p) for p in ("comment_reply", "strategy", "caption")),
@@ -282,6 +283,7 @@ def _finish_oauth(db: Session, code: str, state: str, ip: str | None) -> IGAccou
     db.flush()
     igacct.refresh_capabilities(db)
     audit(db, "instagram_connected", ip, username=tr.username, login_type=tr.login_type)
+    settings.set_(db, "oauth.last_error", None)
     activity.log(db, "account_auditor", f"Instagram account connected (@{tr.username})", "ok", source="oauth")
     # historical audit starts immediately
     enqueue(db, "ig_incremental_sync", {}, priority=7, dedupe_key="sched:incremental_sync", trigger="owner")
@@ -306,11 +308,13 @@ def oauth_callback(request: Request, code: str | None = None, state: str | None 
             f"<p><a style='color:#ff6b81' href='{back}'>Back to AK Growth Studio · ارجع للبرنامج</a></p></div>", status)
 
     if error or not code:
+        settings.set_(db, "oauth.last_error", {"at": utcnow().isoformat(), "message": f"Authorization not completed: {(error or 'no code')[:200]}"})
         msg = _html.escape((error or "no code")[:200])
         return page("Instagram was not connected · ما انربط إنستقرام", f"<p>{msg}</p><p>Try again from Setup → step 3.</p>", 400)
     try:
         acct = _finish_oauth(db, code, state or "", client_ip(request))
     except HTTPException as e:
+        settings.set_(db, "oauth.last_error", {"at": utcnow().isoformat(), "message": str(e.detail)[:500]})
         db.commit()
         return page("Instagram was not connected · ما انربط إنستقرام", f"<p>{_html.escape(str(e.detail))[:400]}</p>", e.status_code)
     return page(f"Connected @{_html.escape(acct.username or '')} ✓ · تم الربط",

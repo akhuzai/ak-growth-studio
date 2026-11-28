@@ -305,3 +305,17 @@ def test_oauth_redirect_defaults_to_localhost_over_plain_http(client):
     # a non-numeric App ID gets a clear message, not a validation dump
     bad = client.post("/api/setup/meta-app", json={"app_id": "AK Growth Studio", "login_type": "facebook"})
     assert bad.status_code == 400 and "number" in bad.json()["detail"]
+
+
+def test_profile_fields_match_the_login_type():
+    """Regression (owner's first real connection): Facebook Login's IG User node has no `account_type`."""
+    from akgs.ig.graph import GraphClient
+
+    seen = {}
+    for lt in ("facebook", "instagram"):
+        c = GraphClient("tok", login_type=lt)
+        c.get = lambda path, fields=None, **kw: seen.__setitem__(lt, fields) or {}
+        c.me("17841401303513060")
+    assert "account_type" not in seen["facebook"].split(",")
+    assert "account_type" in seen["instagram"].split(",")
+    assert "followers_count" in seen["facebook"] and "media_count" in seen["facebook"]

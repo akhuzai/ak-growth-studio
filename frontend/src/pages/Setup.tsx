@@ -100,6 +100,8 @@ export default function Setup() {
             {!s.meta_app && <div className="text-xs text-muted">Save the Meta app in step 2 first. · احفظ بيانات تطبيق Meta في الخطوة 2 أول.</div>}
             <Button kind="primary" disabled={!s.meta_app || !onComputer} onClick={startOauth}>Open Instagram authorization</Button>
             {oauthErr && <ErrorBox error={oauthErr} />}
+            {s.oauth_error && !oauth && <div className="space-y-1"><ErrorBox error={`Last attempt failed: ${s.oauth_error.message}`} />
+              {/Page|instagram_business_account/i.test(s.oauth_error.message) && <div className="text-xs text-muted" dir="rtl">حساب إنستقرام لازم يكون احترافي ومربوط بصفحة فيسبوك: Instagram ← Edit profile ← Page ← Connect.</div>}</div>}
             {oauth && <div className="text-xs text-muted">A browser window opened. Log in to Facebook, choose your Page and @Akhuzai, and allow everything. This page updates by itself when it's done. · انفتحت صفحة في المتصفح: سجّل دخول فيسبوك، اختر صفحتك وحساب @Akhuzai، ووافق على الصلاحيات. هالصفحة تتحدّث بروحها لما يخلص.</div>}
             {oauth && <div className="space-y-1"><div className="text-xs text-muted">If the browser couldn't return here automatically (e.g. self-signed HTTPS), paste the full address you were redirected to:</div>
               <div className="flex gap-2"><input value={code} onChange={(e) => setCode(e.target.value)} placeholder="https://…/callback?code=…" /><Button onClick={() => go(() => post("/api/ig/oauth/manual", { code, state: oauth.state }))}>Finish</Button></div></div>}
@@ -144,7 +146,8 @@ export default function Setup() {
       </Step>
 
       <Step n={10} title="Start the initial account analysis" done={s.completed}>
-        <Button kind="primary" disabled={!s.prohibited_confirmed} onClick={() => go(() => post("/api/setup/complete"))}>{s.completed ? "Running — re-run checks" : "Start autonomous operation"}</Button>
+        {!(s.instagram && s.instagram.status === "connected") && <div className="mb-2 text-xs text-warn">Connect Instagram in step 3 first. · اربط إنستقرام في الخطوة 3 أول.</div>}
+        <Button kind="primary" disabled={!s.prohibited_confirmed || !(s.instagram && s.instagram.status === "connected")} onClick={() => go(() => post("/api/setup/complete"))}>{s.completed ? "Running — re-run checks" : "Start autonomous operation"}</Button>
       </Step>
     </Page>
   );

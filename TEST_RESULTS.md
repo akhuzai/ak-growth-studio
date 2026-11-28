@@ -159,3 +159,6 @@ These are real runs on GitHub-hosted runners in the private repo `akhuzai/ak-gro
 ## 2.0.1 (2026-11-28)
 - Owner's M1 Mac: the Apple Silicon DMG installs and runs. The first-run password error showed `[object Object]`, which is fixed in 2.0.1.
 - 2.0.1 changes were not run locally (no Python/Node deps in the container). CI on GitHub runs the suite, including the new pairing test.
+
+## 2.0.3 (2026-11-28): first real account
+- Real @akhuzai account (Facebook Login, Meta app in Development mode, owner's M1 Mac, 2.0.2): OAuth granted all 8 scopes plus public_profile, with none declined. Historical sync indexed 200 posts. `ig_media_metrics` jobs captured 11 metrics each, with 2 marked unavailable, and no errors. `ig_account_snapshot` and `ig_incremental_sync` failed on `account_type`, which is fixed in 2.0.3. This is real API behavior, not mocked.

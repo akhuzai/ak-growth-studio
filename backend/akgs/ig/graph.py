@@ -204,9 +204,14 @@ class GraphClient:
                     "thumbnail_url,media_url,like_count,comments_count,is_shared_to_feed,"
                     "children{id,media_type,media_url,thumbnail_url}")
 
+    # `account_type` exists only on the Instagram-Login user node (graph.instagram.com). On the IG User node
+    # reached through Facebook Login (graph.facebook.com) Meta rejects it with "(#100) Tried accessing
+    # nonexisting field (account_type)", which broke the account snapshot and incremental sync.
+    PROFILE_FIELDS = "id,username,name,profile_picture_url,followers_count,follows_count,media_count"
+
     def me(self, ig_user_id: str) -> dict:
-        return self.get(ig_user_id, fields="id,username,name,account_type,profile_picture_url,followers_count,"
-                                           "follows_count,media_count")
+        fields = self.PROFILE_FIELDS + (",account_type" if self.login_type == "instagram" else "")
+        return self.get(ig_user_id, fields=fields)
 
     def list_media(self, ig_user_id: str, after: str | None = None, page_size: int = 50):
         return self.paginate(f"{ig_user_id}/media", fields=self.MEDIA_FIELDS, limit=page_size, after=after)

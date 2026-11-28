@@ -127,8 +127,14 @@ class FakeMeta:
             if "business_discovery" in params.get("fields", ""):
                 return httpx.Response(200, json={"business_discovery": {"username": "rival", "followers_count": 5000, "media_count": 10,
                                                                         "media": {"data": []}}})
-            return httpx.Response(200, json={"id": self.ig_user, "username": self.username, "followers_count": self.followers,
-                                             "media_count": len(self.media), "account_type": "MEDIA_CREATOR"})
+            # Like the real API: the IG User node behind Facebook Login has no `account_type` field.
+            if url.host == "graph.facebook.com" and "account_type" in params.get("fields", "").split(","):
+                return self._err(100, "Tried accessing nonexisting field (account_type) on node type (IGUser)")
+            body = {"id": self.ig_user, "username": self.username, "followers_count": self.followers,
+                    "media_count": len(self.media)}
+            if url.host != "graph.facebook.com":
+                body["account_type"] = "MEDIA_CREATOR"
+            return httpx.Response(200, json=body)
         if node == self.ig_user and edge == "media" and request.method == "GET":
             limit = int(params.get("limit", 25))
             start = int(params.get("after", "0") or 0)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.3 — 2026-11-28 (first real account: @akhuzai)
+- **Fix (Facebook Login):** the account snapshot (followers, media count, daily account insights) and the incremental sync failed with `GraphError: (#100) Tried accessing nonexisting field (account_type)`. `account_type` exists only on the Instagram-Login user node, so `GraphClient.me` now requests it only for `login_type == "instagram"`. The fake Graph API in the tests now rejects it the way Meta does. Test: `test_profile_fields_match_the_login_type`.
+- Setup step 3 shows why the last authorization failed (stored as `oauth.last_error` and cleared on success), with an Arabic hint when the cause is a missing Facebook Page link. Step 10, "Start autonomous operation", stays disabled until Instagram is connected.
+
 ## 2.0.2 — 2026-11-28 (connecting Instagram from the M1 Mac)
 - **OAuth redirect:** defaults to `http://localhost:<port>/api/ig/oauth/callback`. Meta allows `http://localhost` redirects automatically while the Meta app is in Development mode (its settings page says so, and refuses to list them). The old default `https://127.0.0.1:…` cannot be reached by the plain-http server. A redirect saved from a phone (`https://192.168.x.x:…`) was not whitelisted, and Meta answered "URL blocked". Saved https loopback/LAN values now fall back to localhost (`routes_auth._redirect_uri`). Test: `test_oauth_redirect_defaults_to_localhost_over_plain_http`.
 - **"Open Instagram authorization" did nothing in the desktop window:** `window.open` and `target=_blank` are ignored inside a webview. The shell now injects a small script and an `on_navigation` handler that open external sites in the default browser. The Setup page refreshes itself until the account shows as connected.
