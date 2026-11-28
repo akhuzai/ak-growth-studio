@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import case
 from sqlalchemy.orm import Session
 
 from .. import activity, policy, settings
@@ -454,7 +455,9 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
     """Execute queued actions whose grace period elapsed. Safe to call repeatedly."""
     now = utcnow()
     due = (db.query(CommentAction).filter(CommentAction.status == "queued", CommentAction.not_before <= now)
-           .order_by(CommentAction.action.asc(), CommentAction.id).limit(limit).all())  # hide, like, reply, unlike
+           .order_by(case((CommentAction.action == "hide", 0), (CommentAction.action == "reply", 1), else_=2),
+                     CommentAction.id).limit(limit).all())  # hide, then replies, then likes/unlikes
+    # replies first: a long like backlog (e.g. after a catch-up) must not hold replies back for many minutes
     stats = {"done": 0, "failed": 0, "cancelled": 0, "deferred": 0}
     if not due:
         return stats

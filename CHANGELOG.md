@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.8 — 2026-11-28
+- **No likes or replies for up to 20 minutes after each update or restart.** The like/reply executor job of the previous process stayed "running" until its 20-minute lease ran out, and the schedule's duplicate check blocked any new executor run meanwhile. At start-up, every "running" job now belongs to the dead process and is queued again at once. Test: `test_jobs_of_the_previous_process_are_requeued_at_start`.
+- **Replies are sent before likes** when both are due. After a catch-up, about 500 queued likes were holding replies back.
+- Live check on 2.0.7: the API answers in under 30 ms, there were no database-lock errors after start-up, and liking is authorized and working. The stuck executor job above was found and recovered (it ran at 13:39 UTC and sent 25 actions).
+
 ## 2.0.7 — 2026-11-28 (found on the live account right after installing 2.0.6)
 - **Likes stopped for everything after one failure.** A like on a comment that had been deleted on Instagram ("comment object could not be loaded") marked "Like public comments" as unavailable, so every later like was skipped. A deleted comment now only cancels that one action, and only a real permission error changes the capability. At start-up, a capability switched off this way is switched back on. Test: `test_a_deleted_comment_does_not_switch_liking_off`.
 - **The API still hung under load** ("database is locked", the app slow to open) while the 314 caught-up comments were being processed. Comment processing held the write lock during its AI calls (seconds each, 2–3 at a time). It now commits before each AI call. A signed-in device's "last seen" is written every 10 minutes instead of every minute.

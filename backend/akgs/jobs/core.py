@@ -137,10 +137,14 @@ def cancel(db: Session, job_id: int) -> bool:
 
 
 # --------------------------------------------------------------------------- recovery
-def recover(db: Session) -> int:
+def recover(db: Session, at_startup: bool = False) -> int:
+    """Requeue jobs whose worker died. At start-up every 'running' job belongs to the previous (dead) process,
+    lease or not - waiting for its lease (20 min) blocked the like/reply executor after each update."""
     now = utcnow()
-    stale = db.query(Job).filter(Job.status == "running",
-                                 or_(Job.lease_until.is_(None), Job.lease_until < now)).all()
+    q = db.query(Job).filter(Job.status == "running")
+    if not at_startup:
+        q = q.filter(or_(Job.lease_until.is_(None), Job.lease_until < now))
+    stale = q.all()
     for j in stale:
         j.status = "queued" if j.attempts < j.max_attempts else "failed"
         j.lease_until = None
@@ -311,7 +315,7 @@ class Scheduler:
     def start(self) -> None:
         with session_scope() as db:
             ensure_schedules(db)
-            n = recover(db)
+            n = recover(db, at_startup=True)
             m = reconcile_schedules(db)
             activity.log(db, "system_recovery", "Scheduler started", "ok",
                          result=f"recovered {n} interrupted job(s); {m} missed schedule(s) enqueued once")

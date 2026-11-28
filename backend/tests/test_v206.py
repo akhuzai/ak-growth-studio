@@ -226,3 +226,20 @@ def test_catch_up_also_covers_new_comments_left_without_a_reply(db, connected, m
     _commit(db)
     assert db.get(Comment, c.id).reply_status == "posted"
     assert meta.likes.count(c.ig_comment_id) == 1          # liked once only, not twice
+
+
+def test_jobs_of_the_previous_process_are_requeued_at_start(db):
+    """Live: after updating, the like/reply executor job of the old process stayed 'running' with a 20-minute
+    lease, and the schedule's dedupe blocked new executor runs - no likes or replies for up to 20 minutes."""
+    from datetime import timedelta as td
+
+    from akgs.jobs.core import recover
+    from akgs.models import Job, utcnow
+    j = Job(kind="comment_action_execute", status="running", attempts=1, lease_until=utcnow() + td(minutes=19),
+            started_at=utcnow(), dedupe_key="sched:action_executor")
+    db.add(j)
+    db.commit()
+    assert recover(db) == 0                      # a live lease is left alone while running normally
+    assert recover(db, at_startup=True) == 1     # but not after a restart
+    db.commit()
+    assert db.get(Job, j.id).status == "queued"
