@@ -1,5 +1,8 @@
 # Test results
 
+## 2.0.5 — 2026-11-28 (GitHub Actions CI run 46125068314)
+**92 passed, 0 failed** on ubuntu-latest (20.9 s), windows-latest and macos-15, plus the frontend build. New: history analysed from 30+ day-old posts, reels outside the profile feed kept out of baselines, daily post refresh, uncounted days not shown as 0, owner catch-up of recent comments, comment checks every minute. (The first 2.0.5 push, run 46124518713, failed on one wrong test: it re-imported a post with an already-finished historical sync. The test was fixed; the app code was not the cause.)
+
 ## 2.0.4 — 2026-11-28 (GitHub Actions CI run 46123278187)
 **86 passed, 0 failed** on ubuntu-latest (21.6 s), windows-latest and macos-15, plus the frontend type-check and build. New tests in `tests/test_data_accuracy.py`: comments written after connecting are live on the first scan; history gets local labels; Trial Reels vs regular reels; views at equal age never taken from a younger snapshot; metric units. Plus `test_account_totals_use_exact_windows_not_metas_two_day_default` in `test_infra.py`. The Meta API is still **mocked** in tests.
 Live check on @akhuzai (by hand, not automated): for reel DgLJFQbs4ua, Instagram showed 118K likes and 240 comments, and the app had like_count 118,214 and comments_count 240. Shares (3,049 vs 3,036 shown) and reposts (4,139 vs 4,144) were within 0.5%, read about an hour apart.

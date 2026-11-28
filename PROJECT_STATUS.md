@@ -1,7 +1,7 @@
 # Project status — 2026-11-28
 
 ## Summary
-The application is built end to end: backend service, 24-agent scheduler, web/PWA UI, desktop shell and sidecar, CI and release workflows, and documentation. 86 automated tests (CI run 46123278187 for 2.0.4, all passed on Ubuntu, Windows and macOS) on Windows, macOS and Linux (GitHub Actions), run against a **mocked** Meta API with real media processing. The UI was verified in a real browser. A Linux `.deb` was built to validate packaging.
+The application is built end to end: backend service, 24-agent scheduler, web/PWA UI, desktop shell and sidecar, CI and release workflows, and documentation. 92 automated tests (CI run 46125068314 for 2.0.5, all passed on Ubuntu, Windows and macOS) on Windows, macOS and Linux (GitHub Actions), run against a **mocked** Meta API with real media processing. The UI was verified in a real browser. A Linux `.deb` was built to validate packaging.
 
 **Not yet done:** connecting the real @Akhuzai account, and trying the installers by hand on a real PC/Mac. The `.exe` and both `.dmg` files are built and smoke-tested on GitHub Actions.
 
@@ -15,6 +15,13 @@ See IMPLEMENTATION_PLAN.md (phases 1–7). Highlights:
 - Backups with verified restore and migration bundles. Webhook relay. LAN, QR, mDNS and HTTPS.
 
 ## Current task (handoff)
+2026-11-28 11:20 (Bahrain), **2.0.5**: after installing 2.0.4, the owner asked to check everything again, like and reply to yesterday's comments, check comments every minute, and add AI.
+- Live 2.0.4 check: all 48 UI read endpoints return 200 in under 3 s. 30-day views come from Instagram's own total. Comment counts match for recent posts.
+- Found and fixed in 2.0.5: the analyses were empty for an imported history, so they now fall back to 30+ day-old posts. Possible trials are kept out of baselines. Old posts' counts were frozen, so there is now a daily refresh. Uncounted days showed as 0. The follows/unfollows total was missing.
+- Owner requests: comment catch-up (48 h) and one-minute checks. The live schedule was already switched to 60 s through the API.
+- AI: the owner chose Claude. He creates the API key himself and pastes it in Setup step 4. Then test `/api/ai/test/comment_reply`, run `POST /api/comments/catch-up {"hours":48}`, and watch the first likes/replies (the `comment_likes` capability becomes "authorized" after the first successful like).
+
+### Earlier
 2026-11-28 10:50 (Bahrain), **2.0.4**: the owner checked the numbers on the live account and reported "Account views: 1.6M is not right", the other data missing, and asked to verify comments, likes, and regular posts vs Trial Reels, and then every number. What was checked against the live app and Meta's docs, and fixed (details in CHANGELOG 2.0.4):
 - Account totals now come from exact since/until windows (24h/7/14/30 days). The old value was Meta's short default window.
 - Views at equal age, metric units, and the follower_count / profile_links_taps / follows_and_unfollows definitions are corrected.
