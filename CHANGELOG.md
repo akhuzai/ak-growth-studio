@@ -2,6 +2,7 @@
 
 ## 2.0.8 — 2026-11-28
 - **No likes or replies for up to 20 minutes after each update or restart.** The like/reply executor job of the previous process stayed "running" until its 20-minute lease ran out, and the schedule's duplicate check blocked any new executor run meanwhile. At start-up, every "running" job now belongs to the dead process and is queued again at once. Test: `test_jobs_of_the_previous_process_are_requeued_at_start`.
+- **Fewer comments left for the owner.** Of the 119 in "Needs you", 11 were AI replies rejected as repeated, 5 were emoji replies rejected for having 3 emojis, and 48 were left while the daily AI budget was used up. A rejected draft (repeated phrase, too many emojis, wrong language) now gets one more draft with the reason. Emoji-only replies may use 3 emojis. Catch-up also retries comments that were left only because of the budget, a fixable rejection, or an unclear meaning. Test: `test_a_repeated_reply_gets_one_more_draft`.
 - **Replies are sent before likes** when both are due. After a catch-up, about 500 queued likes were holding replies back.
 - Live check on 2.0.7: the API answers in under 30 ms, there were no database-lock errors after start-up, and liking is authorized and working. The stuck executor job above was found and recovered (it ran at 13:39 UTC and sent 25 actions).
 

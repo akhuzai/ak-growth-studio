@@ -244,3 +244,14 @@ def test_jobs_of_the_previous_process_are_requeued_at_start(db):
     assert recover(db, at_startup=True) == 1     # but not after a restart
     db.commit()
     assert db.get(Job, j.id).status == "queued"
+
+
+def test_a_repeated_reply_gets_one_more_draft(db, connected, meta, fake_ai):
+    enable_autonomy(db)
+    settings.set_(db, "comments.reply_mode", "all")
+    _commit(db)
+    m = _post(db, meta)
+    _run(db, meta, m, "Insane footage", "Clean shot")          # both answered "Appreciate it bro"
+    (third,) = _run(db, meta, m, "Bro never misses")           # same text again -> repetitive
+    assert any("SECOND TRY" in c["user"] for c in fake_ai.calls)
+    assert third.reply_status in (None, "none") and third.needs_owner   # fake AI repeats itself -> owner decides

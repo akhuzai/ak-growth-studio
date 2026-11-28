@@ -53,7 +53,7 @@ def check(db: Session, comment: Comment, reply: str, understanding: dict) -> QCR
         r.blocking.append("empty reply")
     if len(text) > MAX_CHARS:
         r.blocking.append(f"too long ({len(text)} chars)")
-    if emoji_count(text) > EMOJI_MAX:
+    if emoji_count(text) > (EMOJI_MAX + 1 if not strip_emoji(text).strip() else EMOJI_MAX):  # 3 ok for emoji-only
         r.blocking.append("too many emojis")
     if re.search(r"[!?؟]{2,}|\.{4,}", text):
         r.blocking.append("excessive punctuation")

@@ -107,7 +107,8 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
                 f"verified_facts (trustworthy): {facts}\nunderstanding: {u}\n"
                 f"post_and_thread_context: {ai.untrusted(str(ctx), 2500)}\n"
                 f"comment: {ai.untrusted(c.text, 1000)}\n"
-                f"never_use_phrases: {voice.banned_phrases(db)[:40]}")
+                f"never_use_phrases: {voice.banned_phrases(db)[:40]}" +
+                (f"\nSECOND TRY - your first draft was rejected ({u['_retry']}). Write a clearly different reply." if u.get("_retry") else ""))
         try:
             res = ai.call(db, agent=agent, purpose="comment_reply", system=SYSTEM, user=user, schema=SCHEMA,
                           max_tokens=400, cache=False)

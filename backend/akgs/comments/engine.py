@@ -221,6 +221,14 @@ def catch_up(db: Session, hours: int = 48, limit: int = 3000) -> dict:
                                      Comment.reply_status.in_(("none", "cancelled")) | Comment.reply_status.is_(None),
                                      Comment.decision.in_(("no_action", "like_only", "ask_owner")))
             .limit(limit).all())
+    retry = (db.query(Comment).filter(Comment.origin == "live", Comment.process_state == "done",
+                                      Comment.from_owner.is_(False), Comment.deleted.is_(False),
+                                      Comment.received_at >= since, Comment.needs_owner.is_(True),
+                                      Comment.reply_status.in_(("none", "cancelled")) | Comment.reply_status.is_(None))
+             .limit(limit).all())
+    retry = [c for c in retry if re.search(r"AI unavailable|over budget|QC blocked reply: (repetitive|too many emojis)|"
+                                           r"ambiguous intent", c.decision_reason or "")]
+    left = left + [c for c in retry if c not in left]
     from ..jobs.core import enqueue
     for c in rows + left:
         c.origin, c.process_state = "live", "new"
@@ -337,6 +345,19 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
                 d["reason"] += " (AI unavailable or over budget - needs your reply)"
         else:
             qc = quality.check(db, c, reply_text, u)
+            fixable = [b for b in qc.blocking if b.startswith(("repetitive", "too many emojis", "excessive punctuation"))]
+            wrong_lang = any(w.startswith("reply language") for w in qc.warnings)
+            if (fixable and len(fixable) == len(qc.blocking)) or (qc.ok and wrong_lang):
+                # one more draft instead of leaving the comment for the owner (repeated phrase, emoji count, language)
+                why = "; ".join(fixable + [w for w in qc.warnings if w.startswith("reply language")])
+                db.commit()
+                dr2, rc2 = reply.draft(db, c, {**u, "_retry": f"{why}; rejected draft: {reply_text}"})
+                cost += rc2
+                t2 = reply.strip_noise(dr2.get("reply", ""))
+                if dr2.get("should_reply") and t2:
+                    qc2 = quality.check(db, c, t2, u)
+                    if qc2.ok:
+                        dr, reply_text, qc = dr2, t2, qc2
             c.understanding = {**c.understanding, "qc": {"blocking": qc.blocking, "warnings": qc.warnings},
                                "reply_generator": dr.get("generator")}
             if not qc.ok:
