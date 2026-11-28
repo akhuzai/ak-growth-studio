@@ -183,3 +183,15 @@ def test_out_of_range_settings_are_repaired_at_start(db):
     db.commit()
     assert settings.repair(db) == ["comments.max_replies_per_thread: -8 -> 2"]
     assert settings.get(db, "comments.max_replies_per_thread") == 2
+
+
+def test_gif_comments_get_a_like_and_an_emoji_reply(db, connected, meta):
+    enable_autonomy(db)
+    settings.set_(db, "comments.reply_mode", "all")
+    _commit(db)
+    m = _post(db, meta)
+    g1, g2 = _run(db, meta, m, "", "")
+    assert (g1.like_status, g1.reply_status) == ("liked", "posted")
+    assert (g2.like_status, g2.reply_status) == ("liked", "posted")
+    texts = [r[1] for r in meta.replies_posted]
+    assert len(set(texts)) == 2 and all(t.strip() for t in texts)  # rotated, not the same twice

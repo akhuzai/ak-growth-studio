@@ -63,8 +63,30 @@ def _mode_rules(db: Session) -> str:
     return " ".join(rules)
 
 
+GIF_REPLIES = ["🔥🙏", "😂🔥", "🙌", "❤️🔥", "🫡", "😂😂", "🔥🔥", "🙏❤️"]
+
+
+def _gif_reply(db: Session, c: Comment) -> str:
+    """GIF/sticker comments carry no text the API can read: answer with a short friendly emoji, rotating so the
+    same post doesn't get the same answer over and over."""
+    used = {(a.payload or {}).get("text") for a in db.query(CommentAction).join(Comment, Comment.id == CommentAction.comment_id)
+            .filter(Comment.media_id == c.media_id, CommentAction.action == "reply").order_by(CommentAction.id.desc()).limit(8)}
+    start = (c.id or 0) % len(GIF_REPLIES)
+    for r in GIF_REPLIES[start:] + GIF_REPLIES[:start]:
+        if r not in used:
+            return r
+    return GIF_REPLIES[start]
+
+
 def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding") -> tuple[dict, float]:
     """Return ({should_reply, reply, needs_owner, reason, generator}, cost)."""
+    from .. import settings as _st
+    if not (c.text or "").strip():
+        if _st.get(db, "comments.reply_to_gif"):
+            return ({"should_reply": True, "reply": _gif_reply(db, c), "uses_facts": [], "needs_owner": False,
+                     "reason": "GIF/sticker comment - short emoji reply", "generator": "deterministic:gif"}, 0.0)
+        return ({"should_reply": False, "reply": "", "uses_facts": [], "needs_owner": False,
+                 "reason": "GIF/sticker comment", "generator": "deterministic"}, 0.0)
     media = db.get(Media, c.media_id) if c.media_id else None
     facts = facts_for_media(db, media)
     if ai.available(db, "comment_reply"):

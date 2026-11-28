@@ -36,7 +36,8 @@ DEFAULTS: dict[str, Any] = {
     # "selective": the older behaviour (likes only for simple reactions, replies only when confident).
     "comments.reply_mode": "all",
     "comments.reply_to_emoji": True,   # emoji-only comments get a short matching reply (e.g. 🫡 -> 🫡)
-    "comments.reply_to_spam": False,   # generic promo spam; scams/phishing are never answered
+    "comments.reply_to_spam": False,
+    "comments.reply_to_gif": True,     # GIF/sticker comments (no text) get a like and a short emoji reply   # generic promo spam; scams/phishing are never answered
     "voice.persona": "",  # owner's knowledge base: personality, rules, decision system (Brand Voice > Knowledge)
     "comments.historical_engagement": False,  # never mass-engage old comments by default
     "comments.live_window_hours": 48,  # comments older than this at discovery are 'historical'

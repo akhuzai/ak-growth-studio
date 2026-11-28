@@ -109,7 +109,10 @@ def decide_all(db: Session, c: Comment, u: dict, scr) -> dict:
     out = {"like": not hostile and not scr.hard_block_like, "reply": True, "escalate": False,
            "decision": "like_and_reply", "reason": f"{intent} - reply in the owner's voice (reply-to-all mode)"}
     if not text:
-        out.update(reply=False, decision="like_only", reason="no text (GIF/sticker) - a like is the natural response")
+        if settings.get(db, "comments.reply_to_gif"):
+            out["reason"] = "GIF/sticker comment - like and a short emoji reply"
+        else:
+            out.update(reply=False, decision="like_only", reason="no text (GIF/sticker) - like only ('reply to GIFs' is off)")
     elif intent in NO_AUTO_REPLY_INTENTS or u.get("reply_could_cause_harm") and intent not in ("complaint", "safety_question"):
         out.update(like=False, reply=False, escalate=True, decision="escalate", reason=f"{intent} needs the owner")
     elif intent == "bot_or_ai_question":
