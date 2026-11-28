@@ -295,11 +295,11 @@ def test_oauth_redirect_defaults_to_localhost_over_plain_http(client):
     port = client.get("/api/network").json()["port"]
     want = f"http://localhost:{port}/api/ig/oauth/callback"
     for saved in ("", f"https://127.0.0.1:{port}/api/ig/oauth/callback", f"https://192.168.1.20:{port}/api/ig/oauth/callback"):
-        r = client.post("/api/setup/meta-app", json={"app_id": "4538778169711490", "app_secret": "s3cret-value",
+        r = client.post("/api/setup/meta-app", json={"app_id": "1234567890123456", "app_secret": "s3cret-value",
                                                      "login_type": "facebook", "redirect_uri": saved})
         assert r.status_code == 200, r.text
         st = client.get("/api/setup/status").json()
-        assert st["redirect_uri"] == want and st["app_id"] == "4538778169711490" and st["app_secret_saved"] and st["meta_app"]
+        assert st["redirect_uri"] == want and st["app_id"] == "1234567890123456" and st["app_secret_saved"] and st["meta_app"]
         start = client.get("/api/ig/oauth/start").json()
         assert "redirect_uri=" + __import__("urllib.parse").parse.quote(want, safe="") in start["url"]
     # a non-numeric App ID gets a clear message, not a validation dump
@@ -315,7 +315,7 @@ def test_profile_fields_match_the_login_type():
     for lt in ("facebook", "instagram"):
         c = GraphClient("tok", login_type=lt)
         c.get = lambda path, fields=None, **kw: seen.__setitem__(lt, fields) or {}
-        c.me("17841401303513060")
+        c.me("17840000000000000")
     assert "account_type" not in seen["facebook"].split(",")
     assert "account_type" in seen["instagram"].split(",")
     assert "followers_count" in seen["facebook"] and "media_count" in seen["facebook"]

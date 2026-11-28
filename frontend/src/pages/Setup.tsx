@@ -77,7 +77,7 @@ export default function Setup() {
         <div className="grid gap-2 md:grid-cols-2">
           <Field label="Login type"><select value={app.login_type} onChange={(e) => setApp({ ...app, login_type: e.target.value })}><option value="facebook">Instagram API with Facebook Login (recommended)</option><option value="instagram">Instagram API with Instagram Login (no likes / audio / discovery)</option></select></Field>
           <Field label="Redirect URI" hint="Leave as is. http://localhost works automatically while the Meta app is in Development mode."><input value={app.redirect_uri} onChange={(e) => setApp({ ...app, redirect_uri: e.target.value })} /></Field>
-          <Field label="App ID" hint="A number, e.g. 4538778169711490"><input inputMode="numeric" value={app.app_id} onChange={(e) => setApp({ ...app, app_id: e.target.value.trim() })} /></Field>
+          <Field label="App ID" hint="A number, e.g. 1234567890123456"><input inputMode="numeric" value={app.app_id} onChange={(e) => setApp({ ...app, app_id: e.target.value.trim() })} /></Field>
           <Field label="App Secret" hint={s.app_secret_saved ? "Saved ✓ (encrypted). Leave empty to keep it." : "Meta app → App settings → Basic → App secret → Show. Stored encrypted; never shown again."}><input type="password" autoComplete="off" placeholder={s.app_secret_saved ? "•••••••• saved" : ""} value={app.app_secret} onChange={(e) => setApp({ ...app, app_secret: e.target.value.trim() })} /></Field>
           <Field label="Webhook verify token (optional, for the relay)"><input value={app.webhook_verify_token} onChange={(e) => setApp({ ...app, webhook_verify_token: e.target.value })} /></Field>
         </div>
