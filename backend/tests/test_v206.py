@@ -235,7 +235,8 @@ def test_jobs_of_the_previous_process_are_requeued_at_start(db):
 
     from akgs.jobs.core import recover
     from akgs.models import Job, utcnow
-    j = Job(kind="comment_action_execute", status="running", attempts=1, lease_until=utcnow() + td(minutes=19),
+    j = Job(kind="comment_action_execute", agent="community_engagement", status="running", attempts=1,
+            lease_until=utcnow() + td(minutes=19),
             started_at=utcnow(), dedupe_key="sched:action_executor")
     db.add(j)
     db.commit()
