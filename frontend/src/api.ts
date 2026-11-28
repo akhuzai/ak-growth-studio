@@ -8,6 +8,21 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+// FastAPI returns `detail` as a string, an object, or (validation errors) a list of {loc, msg}. Never show "[object Object]".
+export function errorText(data: any, status: number): string {
+  const d = data && typeof data === "object" ? (data.detail ?? data.message) : data;
+  if (typeof d === "string" && d) return d.slice(0, 500);
+  if (Array.isArray(d)) {
+    return d.map((x: any) => {
+      const field = Array.isArray(x?.loc) ? x.loc.filter((p: any) => p !== "body" && typeof p === "string").join(".") : "";
+      const msg = typeof x?.msg === "string" ? x.msg : typeof x === "string" ? x : JSON.stringify(x);
+      return field ? `${field}: ${msg}` : msg;
+    }).join(" · ");
+  }
+  if (d && typeof d === "object") return d.message || d.msg || JSON.stringify(d).slice(0, 300);
+  return `HTTP ${status}`;
+}
+
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const method = opts.method || (opts.body !== undefined ? "POST" : "GET");
   const headers: Record<string, string> = {};
@@ -20,7 +35,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const text = await r.text();
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  if (!r.ok) throw new ApiError(r.status, (data && (data.detail || data.message)) || `HTTP ${r.status}`);
+  if (!r.ok) throw new ApiError(r.status, errorText(data, r.status));
   return data as T;
 }
 

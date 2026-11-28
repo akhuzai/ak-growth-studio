@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1 — 2026-11-28 (owner feedback from the first real install on an M1 Mac)
+- **Phone sign-in by QR code:** Network Access (and a new phone button in the top bar) shows a one-time QR code. Scanning it on a phone on the same Wi-Fi signs that phone in without typing the password. Codes expire after 10 minutes, work once, are stored hashed in memory, and are accepted only from private/LAN addresses. New endpoints: `POST /api/auth/pair` and `POST /api/auth/pair/redeem`. Test: `test_phone_qr_sign_in_is_one_time_and_lan_only`.
+- **Readable errors:** validation errors showed as `[object Object]` (for example, a first-run password shorter than 10 characters). `api.errorText` now formats FastAPI `detail` lists and objects. The first-run form also checks the length itself, in English and Arabic.
+- **Startup screen:** the desktop window opens immediately with a "Starting…" page (desktop/placeholder) and switches to the dashboard when the service answers (up to 5 min). Before, nothing showed for up to 40 s.
+
 ## 2.0.0 build fixes — 2026-11-28
 - Release workflow: replaced the retired `macos-13`/`macos-14` runners with `macos-15-intel`/`macos-15` (CI too). The Windows smoke test now finds the app in Tauri's currentUser folder (`%LOCALAPPDATA%\AK Growth Studio`), checks the sidecar is next to it, and fails if the database is missing. The macOS smoke test detects the main binary name. Installers are uploaded under their final names, and a `release` job publishes a GitHub Release on `v*` tags.
 - **Fix (Windows and macOS startup):** the database migration crashed with `ValueError: invalid interpolation syntax` whenever the data path needed URL encoding (every Windows path such as `C:\Users\...`, and macOS `Application Support`). `str(engine.url)` percent-encodes the path, and Alembic's ConfigParser treats `%` as interpolation. `migrate.alembic_config` now escapes `%`, and `db._make_engine` builds the URL with `URL.create` instead of parsing a string. Regression test: `test_migrations_work_when_data_path_needs_url_encoding`. Found by the first CI run on windows-latest.

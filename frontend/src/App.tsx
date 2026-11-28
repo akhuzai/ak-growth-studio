@@ -1,14 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import {
-  Activity, BarChart3, Bell, Bot, Brain, CalendarDays, Camera, ClipboardList, Cpu, DollarSign, Dna, Film, FlaskConical,
-  Gauge, HardDrive, Home, Languages, LayoutGrid, LineChart, Lock, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon,
-  Network, Radar, Rocket, Settings, Shield, Sparkles, Sun, Target, TrendingUp, Type, Users, Video, Wand2,
+  Activity, BarChart3, Bell, Bot, Brain, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Film, FlaskConical, Gauge, HardDrive, Home, Languages, LayoutGrid, LineChart, Lock, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, Rocket, Settings, Shield, Smartphone, Sparkles, Sun, Target, TrendingUp, Type, Users, Video, Wand2,
 } from "lucide-react";
 import { api, post, setCsrf, useApi } from "./api";
 import { useI18n } from "./i18n";
 import { ErrorBoundary, Loading, Toggle } from "./components/ui";
 import Login from "./pages/Login";
+import Pair from "./pages/Pair";
 
 const P = (f: () => Promise<any>) => lazy(f);
 const pages = {
@@ -121,6 +120,7 @@ function Shell({ mode, onLogout }: { mode: string; onLogout: () => void }) {
               <Toggle on={autopilot} onChange={toggleAutopilot} />
               <span className={`text-[11px] font-bold ${autopilot ? "text-accent2" : "text-muted"}`}>{autopilot ? t("ON") : t("OFF")}</span>
             </div>
+            <NavLink to="/network" className="rounded-lg p-1.5 hover:bg-surface2" title="Open on your phone (QR) · افتح من التلفون" aria-label="Open on your phone"><Smartphone size={17} /></NavLink>
             <NavLink to="/notifications" className="relative rounded-lg p-1.5 hover:bg-surface2" aria-label="Notifications">
               <Bell size={17} />
               {!!notes.data?.length && <span className="absolute -end-0.5 -top-0.5 rounded-full bg-accent px-1 text-[9px] font-bold text-white">{notes.data.length}</span>}
@@ -179,6 +179,8 @@ export default function App() {
   }, []);
   if (!auth) return <Loading />;
   if (auth.error) return <div className="p-8 text-center text-sm text-muted">Can't reach the AK Growth Studio service on this computer. Is it running?</div>;
+  const pairCode = location.hash.match(/^#\/pair\/([\w-]{16,100})/)?.[1];
+  if (pairCode && !auth.logged_in && auth.has_owner) return <Pair token={pairCode} onDone={refresh} />;
   if (!auth.logged_in) return <Login hasOwner={auth.has_owner} onDone={refresh} />;
   return (
     <HashRouter>

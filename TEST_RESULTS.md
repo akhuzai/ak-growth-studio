@@ -155,3 +155,7 @@ These are real runs on GitHub-hosted runners in the private repo `akhuzai/ak-gro
 | Release: macOS Intel DMG (`macos-15-intel`) | ✅ built (90 MB, ad-hoc signed), same checks. The first two runs failed: the server crashed because of an OpenSSL clash (now fixed) |
 | Real Windows 10/11 PC / real Mac, by hand | ⬜ not done yet: needs the owner |
 | GitHub Release page | ⬜ not created. This session's git proxy refused the tag push (HTTP 403), so the owner creates it (see PROJECT_STATUS.md) |
+
+## 2.0.1 (2026-11-28)
+- Owner's M1 Mac: the Apple Silicon DMG installs and runs. The first-run password error showed `[object Object]`, which is fixed in 2.0.1.
+- 2.0.1 changes were not run locally (no Python/Node deps in the container). CI on GitHub runs the suite, including the new pairing test.

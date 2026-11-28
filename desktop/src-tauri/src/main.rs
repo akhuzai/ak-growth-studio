@@ -119,15 +119,34 @@ fn show_dashboard(app: &AppHandle) {
     }
     let (port, scheme) = endpoint();
     let url = format!("{scheme}://127.0.0.1:{port}/");
-    let built = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse().unwrap()))
+    // Open the window at once. While the service is still starting, show the bundled "Starting…" page
+    // (desktop/placeholder/index.html) and switch to the dashboard as soon as it answers.
+    let up = backend_up();
+    let target = if up { WebviewUrl::External(url.parse().unwrap()) } else { WebviewUrl::App("index.html".into()) };
+    let built = WebviewWindowBuilder::new(app, "main", target)
         .title("AK Growth Studio")
         .inner_size(1360.0, 860.0)
         .min_inner_size(380.0, 600.0)
         .build();
-    if built.is_err() {
-        // e.g. WebView2 runtime missing on an old Windows 10 install: use the default browser instead
-        #[allow(deprecated)]
-        let _ = app.shell().open(url, None);
+    match built {
+        Ok(w) => {
+            if !up {
+                std::thread::spawn(move || {
+                    if wait_for_backend(300) {
+                        if let Ok(u) = url.parse::<tauri::Url>() {
+                            let _ = w.navigate(u);
+                        }
+                    } else {
+                        let _ = w.eval("window.akgsFailed && window.akgsFailed()");
+                    }
+                });
+            }
+        }
+        Err(_) => {
+            // e.g. WebView2 runtime missing on an old Windows 10 install: use the default browser instead
+            #[allow(deprecated)]
+            let _ = app.shell().open(url, None);
+        }
     }
 }
 
@@ -181,12 +200,7 @@ fn main() {
             });
             let background = std::env::args().any(|a| a == "--background");
             if !background {
-                let h2 = handle.clone();
-                std::thread::spawn(move || {
-                    wait_for_backend(40);
-                    let h3 = h2.clone();
-                    let _ = h2.run_on_main_thread(move || show_dashboard(&h3));
-                });
+                show_dashboard(&handle);
             }
             Ok(())
         })

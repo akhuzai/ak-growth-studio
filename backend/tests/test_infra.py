@@ -255,3 +255,32 @@ def test_migrations_work_when_data_path_needs_url_encoding(tmp_path):
         assert url == engine.url.render_as_string(hide_password=False)
     finally:
         engine.dispose()
+
+
+def test_phone_qr_sign_in_is_one_time_and_lan_only(client):
+    from fastapi.testclient import TestClient
+
+    from .conftest import login
+
+    login(client)
+    r = client.post("/api/auth/pair")
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["expires_in"] == 600
+    code = (data["url"] or "").rsplit("/pair/", 1)[-1] if data["url"] else None
+    if not code:  # no LAN address in this environment: create one directly through the same endpoint
+        import akgs.api.routes_auth as ra
+        code = "x" * 32
+        with ra._pair_lock:
+            ra._pair_codes[ra._pair_hash(code)] = __import__("time").monotonic() + 600
+
+    app = client.app
+    with TestClient(app, client=("203.0.113.9", 40000)) as public:  # internet address: refused
+        assert public.post("/api/auth/pair/redeem", json={"token": code}).status_code == 403
+    with TestClient(app, client=("192.168.1.44", 40001)) as phone:
+        r = phone.post("/api/auth/pair/redeem", json={"token": code, "device_name": "iPhone"})
+        assert r.status_code == 200, r.text
+        assert phone.get("/api/auth/state").json()["logged_in"] is True
+        again = phone.post("/api/auth/pair/redeem", json={"token": code})  # one-time
+        assert again.status_code == 400
+        assert "expired" in again.json()["detail"]

@@ -1,7 +1,10 @@
 """Authentication, devices, first-run setup, Instagram OAuth."""
 from __future__ import annotations
 
+import hashlib
 import secrets as pysecrets
+import threading
+import time
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -9,7 +12,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import activity, policy, settings
+from .. import activity, network, policy, settings
 from ..config import get_config
 from ..ig import account as igacct
 from ..ig import oauth
@@ -69,6 +72,61 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
         raise HTTPException(401, "Wrong password")
     token, csrf, dev = create_session(db, body.device_name, request.headers.get("user-agent"), ip)
     audit(db, "login_ok", ip, device_id=dev.id)
+    _set_cookie(response, request, token)
+    return {"ok": True, "csrf": csrf}
+
+
+# --------------------------------------------------------------------------- phone sign-in by QR code
+# The computer (already signed in) shows a one-time QR code. Scanning it on a phone on the same Wi-Fi
+# signs that phone in without typing the app password. Codes expire after 10 minutes, work once, are
+# kept only in memory (hashed) and are accepted only from private/LAN addresses.
+PAIR_TTL_S = 600
+_pair_codes: dict[str, float] = {}
+_pair_lock = threading.Lock()
+
+
+def _pair_hash(code: str) -> str:
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+class PairIn(BaseModel):
+    token: str = Field(min_length=16, max_length=100)
+    device_name: str = Field(default="Phone", max_length=120)
+
+
+@router.post("/auth/pair")
+def pair_start(request: Request, s: AuthSession = Auth, db: Session = Depends(get_db)):
+    code = pysecrets.token_urlsafe(24)
+    now = time.monotonic()
+    with _pair_lock:
+        for k in [k for k, exp in _pair_codes.items() if exp < now]:
+            del _pair_codes[k]
+        _pair_codes[_pair_hash(code)] = now + PAIR_TTL_S
+    links = [f"{u}/#/pair/{code}" for u in network.access_urls()]
+    audit(db, "pair_code_created", client_ip(request), device_id=s.device_id)
+    return {"url": links[0] if links else None, "urls": links, "expires_in": PAIR_TTL_S,
+            "qr_svg": network.qr_svg(links[0]) if links else None}
+
+
+@router.post("/auth/pair/redeem")
+def pair_redeem(body: PairIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    ip = client_ip(request) or "?"
+    if not rate_limiter.allow(f"pair:{ip}", 10, 300):
+        raise HTTPException(429, "Too many attempts - wait 5 minutes")
+    if not network.is_private_client(client_ip(request)):
+        audit(db, "pair_rejected_public_ip", ip, "warning")
+        db.commit()
+        raise HTTPException(403, "QR sign-in works only on your home Wi-Fi")
+    with _pair_lock:
+        exp = _pair_codes.pop(_pair_hash(body.token), None)
+    if exp is None or exp < time.monotonic():
+        audit(db, "pair_failed", ip, "warning")
+        db.commit()
+        raise HTTPException(400, "This QR code has expired or was already used. Show a new one on the computer.")
+    if not db.query(Owner).count():
+        raise HTTPException(409, "Create the app password on the computer first")
+    token, csrf, dev = create_session(db, body.device_name, request.headers.get("user-agent"), ip)
+    audit(db, "device_paired", ip, device_id=dev.id)
     _set_cookie(response, request, token)
     return {"ok": True, "csrf": csrf}
 

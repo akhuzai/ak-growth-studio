@@ -11,13 +11,14 @@ export default function Login({ hasOwner, onDone }: { hasOwner: boolean; onDone:
     setErr(null);
     try {
       if (!hasOwner) {
-        if (pw !== pw2) return setErr("Passwords don't match");
+        if (pw.length < 10) return setErr("The password must be at least 10 characters (كلمة السر لازم تكون 10 أحرف أو أكثر)");
+        if (pw !== pw2) return setErr("Passwords don't match (كلمتا السر غير متطابقتين)");
         await post("/api/auth/setup", { password: pw, device_name: device });
       } else {
         await post("/api/auth/login", { password: pw, device_name: device });
       }
       onDone();
-    } catch (e: any) { setErr(e.message); }
+    } catch (e: any) { setErr(typeof e?.message === "string" ? e.message : String(e)); }
   };
   return (
     <div className="flex min-h-full items-center justify-center p-4">
