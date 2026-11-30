@@ -199,7 +199,7 @@ def test_owner_catch_up_likes_and_replies_to_recent_history(db, connected, meta,
     assert old.process_state == "learning_only" and old.like_status in (None, "none")
     # running it again does nothing twice
     assert client.post("/api/comments/catch-up", json={"hours": 48}).json()["queued"] == 0
-    assert client.post("/api/comments/catch-up", json={"hours": 200}).status_code == 422
+    assert client.post("/api/comments/catch-up", json={"hours": -1}).status_code == 422
 
 
 def test_comment_checks_run_every_minute(db):

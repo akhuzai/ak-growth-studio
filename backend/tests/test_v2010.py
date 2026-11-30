@@ -75,3 +75,11 @@ def test_catch_up_all_old_posts_dry_run(db):
     from akgs.comments import engine
     r = engine.catch_up(db, 0, dry_run=True)
     assert r["hours"] == 0 and "would_queue" in r and "estimated_cost_usd" in r
+
+
+def test_english_comment_with_arabic_reply_is_blocked(db):
+    from akgs.comments import quality
+    c = Comment(text="This shot is crazy, what camera bro?", media_id=None)
+    r = quality.check(db, c, "تسلم حبيبي", {"language": "en", "intent": "compliment"})
+    assert any(b.startswith("reply language") for b in r.blocking)
+    assert not any(b.startswith("reply language") for b in quality.check(db, c, "🔥🙏", {"language": "en"}).blocking)

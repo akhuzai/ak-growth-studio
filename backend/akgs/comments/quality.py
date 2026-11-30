@@ -79,7 +79,12 @@ def check(db: Session, comment: Comment, reply: str, understanding: dict) -> QCR
         # Equipment/location names in English are fine in an Arabic thread (e.g. "Insta360 X5").
         if not re.fullmatch(r"[\w\s\-./]+", text) or understanding.get("intent") not in (
                 "camera_question", "mount_question", "location_question", "automotive_question"):
-            r.warnings.append(f"reply language {r_lang} differs from comment {c_lang}")
+            # owner: "an English comment gets an Arabic reply". When the comment text itself clearly agrees,
+            # this blocks the reply (and the engine asks for one more draft in the right language).
+            if detect(comment.text)["language"] == c_lang and strip_emoji(text).strip():
+                r.blocking.append(f"reply language {r_lang} differs from comment {c_lang}")
+            else:
+                r.warnings.append(f"reply language {r_lang} differs from comment {c_lang}")
     # unsupported claims
     media = db.get(Media, comment.media_id) if comment.media_id else None
     grounded = grounded_values(db, media)

@@ -52,7 +52,12 @@ SYSTEM = (
     "(4) only then write the reply, and make it answer THAT - a question gets an answer (or an honest 'not sure' "
     "without inventing), a joke gets a light joke back, a request gets a real response, a specific compliment gets "
     "a reply that fits it (not a generic 'thanks'). A reply that could be pasted under any comment is a bad reply. "
-    "Reply in the commenter's language and dialect. Return JSON only."
+    "LANGUAGE: reply in the commenter's language and dialect - English comment -> English reply, Arabic -> Bahraini "
+    "Arabic, any other language (Hindi, Urdu, French, Spanish, Turkish, Persian...) -> a short reply in that language. "
+    "This rule beats the knowledge base: its Arabic examples show tone, not the language to use. "
+    "Be self-sufficient: the owner wants replies without his help, so set needs_owner only when a wrong answer "
+    "would really mislead (a price, a date, a fact you do not have) and still write a friendly honest reply. "
+    "Return JSON only."
 )
 
 # comments that need thinking (not plain praise/emoji) may use a stronger model of the same provider

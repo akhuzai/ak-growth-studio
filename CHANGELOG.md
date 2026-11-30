@@ -7,6 +7,8 @@
 - **The prompt includes the owner's own past replies to the same person**, so a regular gets an answer that fits how the owner talks to him.
 - **Comments that tag friends are liked.** Tagging 4 or more friends counted as "mass mention spam", and the AI sometimes called a tag "spam". Now only many tags plus a pitch or a link count as spam.
 - **Catch-up covers every old post.** In Comments you can pick 48 h, 7 days, 30 days or all old posts, see first how many comments have no like/reply and the estimated AI cost, then start. Comments the owner already answered are skipped, and the hourly and daily limits still apply.
+- **The reply language matches the comment.** An English comment that got an Arabic reply is now blocked and redrafted in the comment's language. Other languages (Hindi, Urdu, French…) get a reply in that language. The prompt says the knowledge base's Arabic examples show tone, not language.
+- **Fewer comments left for the owner.** The AI is told to reply by itself and to ask the owner only when a wrong answer would mislead (a price, a date, a missing fact).
 - **Every button says what happened.** Pressing Refresh / Run now / Check now shows "✓ Done · تم" or the error, instead of nothing.
 - Tests: two v2.0.8/2.0.9 tests that were wrong are fixed (the deleted-post test did not make the posts due).
 - Tests: `test_v2010.py` (smart model only where needed, understanding comes before the reply, cache plus cost), and the knowledge-base prompt test is updated.

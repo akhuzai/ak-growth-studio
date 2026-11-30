@@ -355,11 +355,13 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
                 d["reason"] += " (AI unavailable or over budget - needs your reply)"
         else:
             qc = quality.check(db, c, reply_text, u)
-            fixable = [b for b in qc.blocking if b.startswith(("repetitive", "too many emojis", "excessive punctuation"))]
+            fixable = [b for b in qc.blocking if b.startswith(("repetitive", "too many emojis", "excessive punctuation", "reply language"))]
             wrong_lang = any(w.startswith("reply language") for w in qc.warnings)
             if (fixable and len(fixable) == len(qc.blocking)) or (qc.ok and wrong_lang):
                 # one more draft instead of leaving the comment for the owner (repeated phrase, emoji count, language)
                 why = "; ".join(fixable + [w for w in qc.warnings if w.startswith("reply language")])
+                if any(x.startswith("reply language") for x in fixable + qc.warnings):
+                    why += f" - write the reply in the SAME language as the comment ({u.get('language') or 'its language'})"
                 db.commit()
                 dr2, rc2 = reply.draft(db, c, {**u, "_retry": f"{why}; rejected draft: {reply_text}"})
                 cost += rc2
