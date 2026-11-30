@@ -91,6 +91,7 @@ def upsert_media(db: Session, acct: IGAccount, d: dict, *, origin: str) -> tuple
     # Meta's API has no field that says whether a reel is a Trial Reel (trial_params exists only when
     # publishing). So a reel is a trial when this app published it as one, or when the owner marks it.
     feats = dict(m.features or {})
+    feats.pop("deleted_on_instagram", None)
     if "is_shared_to_feed" in d:
         feats["is_shared_to_feed"] = d.get("is_shared_to_feed")
     if not feats.get("trial_source"):
@@ -327,6 +328,20 @@ def _enqueue_process(db: Session, c: Comment) -> None:
                  evidence={"comment_id": c.ig_comment_id})
 
 
+def media_gone(e: Exception) -> bool:
+    s = str(e)
+    return "does not exist" in s or "could not be loaded" in s or "Unsupported get request" in s
+
+
+def mark_media_gone(m: Media, why: str) -> None:
+    f = dict(m.features or {})
+    f["deleted_on_instagram"] = True
+    f["deleted_reason"] = why[:200]
+    m.features = f
+    m.next_comments_at = utcnow() + timedelta(days=3650)
+    m.next_metrics_at = utcnow() + timedelta(days=3650)
+
+
 def comments_sweep(db: Session, media_id: int | None = None, limit: int = 15) -> dict:
     acct = active_account(db)
     if not acct:
@@ -339,11 +354,19 @@ def comments_sweep(db: Session, media_id: int | None = None, limit: int = 15) ->
     else:
         targets = q.filter((Media.next_comments_at.is_(None)) | (Media.next_comments_at <= now)) \
             .order_by(Media.next_comments_at.asc().nullsfirst()).limit(limit).all()
-    tot = {"media": 0, "new_live": 0, "deleted": 0}
+    tot = {"media": 0, "new_live": 0, "deleted": 0, "posts_gone": 0}
+    targets = [m for m in targets if not (m.features or {}).get("deleted_on_instagram")]
     for m in targets:
         try:
             r = sync_comments_for(db, m, client)
         except GraphError as e:
+            if media_gone(e):
+                # the post was deleted (or archived) on Instagram: stop polling it instead of failing the whole
+                # comment check every minute (live bug: one deleted reel blocked all comments)
+                mark_media_gone(m, str(e))
+                tot["posts_gone"] += 1
+                db.commit()
+                continue
             mark_token_failure(db, acct, e)
             if e.kind in ("permission",):
                 set_cap(db, "comments_read", "requires_permission", f"probe: {e}")
@@ -392,6 +415,9 @@ def capture_media_metrics(db: Session, m: Media, client: GraphClient) -> dict:
     except GraphError as e:
         if e.kind == "token":
             raise
+        if media_gone(e):
+            mark_media_gone(m, str(e))
+            return {"gone": True}
         # Probe one by one to learn which metrics this media type supports.
         for metric in req:
             try:

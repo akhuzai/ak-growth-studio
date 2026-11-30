@@ -54,6 +54,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { to: "/sponsors", label: "Sponsorships", icon: DollarSign, page: "sponsors" },
     { to: "/reports", label: "Reports", icon: ClipboardList, page: "reports" }] },
   { group: "System", items: [
+    { to: "/setup", label: "Setup · الإعداد", icon: Wand2, page: "setup" },
     { to: "/activity", label: "Autonomous Activity", icon: Activity, page: "activity" },
     { to: "/agents", label: "Agent Management", icon: Bot, page: "agents" },
     { to: "/health", label: "Account Health", icon: Gauge, page: "health" },

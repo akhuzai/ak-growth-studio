@@ -255,3 +255,21 @@ def test_a_repeated_reply_gets_one_more_draft(db, connected, meta, fake_ai):
     (third,) = _run(db, meta, m, "Bro never misses")           # same text again -> repetitive
     assert any("SECOND TRY" in c["user"] for c in fake_ai.calls)
     assert third.reply_status in (None, "none") and third.needs_owner   # fake AI repeats itself -> owner decides
+
+
+def test_a_deleted_post_does_not_break_comment_checks(db, connected, meta):
+    """Live: one reel deleted on Instagram made comment_sync fail every minute ('Object ... does not exist'),
+    so no comments were read at all until the app was reinstalled."""
+    meta.add_media(2, age_h=3)
+    sync.incremental_sync(db)
+    _commit(db)
+    gone_id, live_id = meta.media[0]["id"], meta.media[1]["id"]
+    meta.comments.pop(gone_id)
+    meta.deleted.add(gone_id) if isinstance(meta.deleted, set) else meta.deleted.append(gone_id)
+    meta.add_comment(live_id, "Insane footage", age_min=1)
+    r = sync.comments_sweep(db)
+    _commit(db)
+    assert r["posts_gone"] == 1 and r["media"] == 1
+    assert db.query(Comment).filter_by(text="Insane footage").count() == 1
+    assert (db.query(Media).filter_by(ig_media_id=gone_id).one().features or {}).get("deleted_on_instagram")
+    assert sync.comments_sweep(db)["posts_gone"] == 0   # not asked again

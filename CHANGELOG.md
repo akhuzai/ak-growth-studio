@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.9 — 2026-11-30
+- **"comment_sync will retry / failed permanently" every minute** (owner screenshots). One post had been deleted or archived on Instagram ("Object with ID … does not exist"). That made the whole comment check fail, so no comments were read, liked or replied to until the app was reinstalled. Such a post is now marked `deleted_on_instagram` and skipped by comment and metrics checks, and every other post goes on normally. If the post reappears in the media list, it is checked again. Test: `test_a_deleted_post_does_not_break_comment_checks`.
+- Setup is in the sidebar (System > Setup).
+
 ## 2.0.8 — 2026-11-28
 - **No likes or replies for up to 20 minutes after each update or restart.** The like/reply executor job of the previous process stayed "running" until its 20-minute lease ran out, and the schedule's duplicate check blocked any new executor run meanwhile. At start-up, every "running" job now belongs to the dead process and is queued again at once. Test: `test_jobs_of_the_previous_process_are_requeued_at_start`.
 - **Fewer comments left for the owner.** Of the 119 in "Needs you", 11 were AI replies rejected as repeated, 5 were emoji replies rejected for having 3 emojis, and 48 were left while the daily AI budget was used up. A rejected draft (repeated phrase, too many emojis, wrong language) now gets one more draft with the reason. Emoji-only replies may use 3 emojis. Catch-up also retries comments that were left only because of the budget, a fixable rejection, or an unclear meaning. Test: `test_a_repeated_reply_gets_one_more_draft`.
