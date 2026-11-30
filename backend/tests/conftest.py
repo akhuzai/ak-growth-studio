@@ -268,6 +268,7 @@ class FakeAI:
     def __init__(self):
         self.calls: list[dict] = []
         self.reply_text = "Appreciate it bro"
+        self.reply_text_ar = "تسلم يا الغالي"
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
@@ -296,7 +297,10 @@ class FakeAI:
             elif "camera" in user.lower():
                 data = {"should_reply": False, "reply": "", "uses_facts": [], "needs_owner": True, "reason": "camera unknown"}
             else:
-                data = {"should_reply": True, "reply": self.reply_text, "uses_facts": [], "needs_owner": False, "reason": "compliment"}
+                cm = re.search(r"\ncomment: (.*)", user)
+                arabic = bool(cm and re.search(r"[\u0600-\u06FF]", cm.group(1)))  # a real model answers in the comment's language
+                data = {"should_reply": True, "reply": self.reply_text_ar if arabic else self.reply_text, "uses_facts": [],
+                        "needs_owner": False, "reason": "compliment"}
         elif "caption OPENING LINES" in system:
             data = {"options": [{"style": "cinematic", "opening_line": "Lights down engine up", "content_hashtag": "#carsatnight"}]}
         else:
