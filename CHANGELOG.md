@@ -4,6 +4,11 @@
 - **Replies read the comment before answering** (owner: "the replies are dumb, why doesn't it read and understand first"). The AI now has to write what the comment means (`understood_as`) and what a good reply must address (`what_they_want`) before it writes the reply. The prompt tells it to read the caption and the thread first, read Gulf slang, sarcasm and jokes, and answer that point: an answer for a question, a joke for a joke. A generic "thanks" that could go under any comment counts as a bad reply. The Comments page "why" shows how the comment was understood.
 - **A stronger model for comments that need thinking.** Questions, jokes, requests and criticism use Claude Sonnet (setting `comments.smart_reply_model`; empty = off). Plain praise and emojis stay on the cheap Haiku. The reasoning effort for replies goes from low to medium.
 - **The knowledge base is cached.** The owner's knowledge base (about 7,000 characters) has moved into the system prompt, which is cached between comments. Later replies read it at about 10% of the price. The cost page counts cache writes and cache reads at their real price.
+- **The prompt includes the owner's own past replies to the same person**, so a regular gets an answer that fits how the owner talks to him.
+- **Comments that tag friends are liked.** Tagging 4 or more friends counted as "mass mention spam", and the AI sometimes called a tag "spam". Now only many tags plus a pitch or a link count as spam.
+- **Catch-up covers every old post.** In Comments you can pick 48 h, 7 days, 30 days or all old posts, see first how many comments have no like/reply and the estimated AI cost, then start. Comments the owner already answered are skipped, and the hourly and daily limits still apply.
+- **Every button says what happened.** Pressing Refresh / Run now / Check now shows "✓ Done · تم" or the error, instead of nothing.
+- Tests: two v2.0.8/2.0.9 tests that were wrong are fixed (the deleted-post test did not make the posts due).
 - Tests: `test_v2010.py` (smart model only where needed, understanding comes before the reply, cache plus cost), and the knowledge-base prompt test is updated.
 
 ## 2.0.9 — 2026-11-30

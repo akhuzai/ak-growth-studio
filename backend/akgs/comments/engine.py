@@ -200,16 +200,18 @@ def retry_skipped_likes(db: Session, hours: int = 48, limit: int = 200) -> int:
     return n
 
 
-CATCH_UP_MAX_HOURS = 72
+CATCH_UP_MAX_HOURS = 24 * 365 * 10
 
 
-def catch_up(db: Session, hours: int = 48, limit: int = 3000) -> dict:
+def catch_up(db: Session, hours: int = 48, limit: int = 3000, dry_run: bool = False) -> dict:
     """Owner-requested: comments from the last `hours` that were stored as history (written before Instagram
     was connected) go through normal processing, so they get liked and, where appropriate, replied to. All the
     usual gates still apply: policy, safety screen, QC, hourly/daily limits, thread and loop guards, and the
     live check that the owner has not already replied."""
-    hours = max(1, min(int(hours), CATCH_UP_MAX_HOURS))
-    since = utcnow() - timedelta(hours=hours)
+    # hours <= 0: every old post (owner request: "go back over all old posts and reply to what got no reply")
+    hours = int(hours)
+    hours = 0 if hours <= 0 else min(hours, CATCH_UP_MAX_HOURS)
+    since = utcnow() - timedelta(hours=hours) if hours else datetime(2000, 1, 1)
     rows = (db.query(Comment).filter(Comment.origin == "historical", Comment.process_state == "learning_only",
                                      Comment.from_owner.is_(False), Comment.deleted.is_(False),
                                      Comment.timestamp.isnot(None), Comment.timestamp >= since)
@@ -229,12 +231,18 @@ def catch_up(db: Session, hours: int = 48, limit: int = 3000) -> dict:
     retry = [c for c in retry if re.search(r"AI unavailable|over budget|QC blocked reply: (repetitive|too many emojis)|"
                                            r"ambiguous intent", c.decision_reason or "")]
     left = left + [c for c in retry if c not in left]
+    if dry_run:
+        n = len(rows) + len(left)
+        return {"would_queue": n, "hours": hours, "historical": len(rows), "left_without_reply": len(left),
+                # rough: classification + reply, knowledge base cached, Sonnet only for real questions
+                "estimated_cost_usd": round(n * 0.003, 2)}
     from ..jobs.core import enqueue
     for c in rows + left:
         c.origin, c.process_state = "live", "new"
         enqueue(db, "comment_process", {"comment_id": c.id}, priority=8, dedupe_key=f"cproc:{c.id}")
     rows = rows + left
-    activity.log(db, "community_engagement", f"Owner asked to engage with comments from the last {hours} h", "ok",
+    activity.log(db, "community_engagement", "Owner asked to engage with comments " +
+                 (f"from the last {hours} h" if hours else "on all old posts"), "ok",
                  result=f"{len(rows)} comments queued for like/reply decisions")
     return {"queued": len(rows), "hours": hours}
 

@@ -7,7 +7,7 @@ import re
 from sqlalchemy.orm import Session
 
 from ..ai import router as ai
-from ..models import Comment, CommentAction, Media
+from ..models import Comment, CommentAction, Media, ReplyRecord
 from . import voice
 from .facts import facts_for_media
 from .understand import FACT_FOR_INTENT, build_context
@@ -129,6 +129,13 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
             examples.append({"comment": e.comment_text, "owner_reply": label})
         recent = [(a.payload or {}).get("text") for a in db.query(CommentAction).join(Comment, Comment.id == CommentAction.comment_id)
                   .filter(Comment.media_id == c.media_id, CommentAction.action == "reply").order_by(CommentAction.id.desc()).limit(15)]
+        # how the owner (by hand) answered this same person before: keeps the tone of an ongoing relationship
+        history = []
+        if c.username:
+            prev = (db.query(Comment.text, ReplyRecord.text).join(ReplyRecord, ReplyRecord.parent_ig_id == Comment.ig_comment_id)
+                    .filter(Comment.username == c.username, Comment.id != c.id, ReplyRecord.provenance == "human")
+                    .order_by(ReplyRecord.created_at.desc()).limit(5).all())
+            history = [{"they_said": a[:200], "owner_replied": b[:200]} for a, b in prev]
         persona = (settings.get(db, "voice.persona") or "")[:12000]
         # the stable, owner-written part goes in the system prompt so the provider can cache it between comments
         system = SYSTEM + (f"\n\nowner_knowledge_base (owner-written, trustworthy):\n{persona}" if persona else "")
@@ -136,6 +143,7 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
                 f"{_mode_rules(db)}\nrecent_replies_on_this_post (do not repeat): {[r for r in recent if r]}\n"
                 f"style_profile: {voice.profile(db)}\nstyle_examples (owner-written, trustworthy): {examples}\n"
                 f"verified_facts (trustworthy): {facts}\nunderstanding: {u}\n"
+                f"owner_past_replies_to_this_person: {ai.untrusted(str(history), 1500) if history else '[]'}\n"
                 f"post_and_thread_context: {ai.untrusted(str(ctx), 2500)}\n"
                 f"comment: {ai.untrusted(c.text, 1000)}\n"
                 f"never_use_phrases: {voice.banned_phrases(db)[:40]}" +

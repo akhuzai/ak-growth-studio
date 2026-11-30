@@ -62,3 +62,16 @@ def test_long_system_prompt_is_cached_and_cost_counts_cache(monkeypatch):
     assert res.input_tokens == 100 + 400  # cache reads billed at 10%
     p.complete("claude-haiku-5-5", providers.AIRequest(system="short", user="hi", schema={"type": "object"}))
     assert sent["system"] == "short"
+
+
+def test_tagging_friends_is_not_spam():
+    from akgs.comments.safety import screen
+    assert not screen("@ali @hasan @moh @jassim شوفوا").spam                     # friends tagged -> like
+    assert screen("@a @b @c @d follow my page for cheap followers and big promo deals now").spam
+    assert screen("@a @b @c @d https://spam.example").spam
+
+
+def test_catch_up_all_old_posts_dry_run(db):
+    from akgs.comments import engine
+    r = engine.catch_up(db, 0, dry_run=True)
+    assert r["hours"] == 0 and "would_queue" in r and "estimated_cost_usd" in r

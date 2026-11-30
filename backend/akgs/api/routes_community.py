@@ -119,13 +119,14 @@ def _owner_action(db: Session, c: Comment, action: str, payload: dict) -> dict:
 
 
 class CatchUpIn(BaseModel):
-    hours: int = Field(default=48, ge=1, le=cengine.CATCH_UP_MAX_HOURS)
+    hours: int = Field(default=48, ge=0, le=cengine.CATCH_UP_MAX_HOURS)  # 0 = all old posts
+    dry_run: bool = False
 
 
 @router.post("/comments/catch-up")
 def catch_up(body: CatchUpIn, db: Session = Depends(get_db)):
     """Owner action: like and (where appropriate) reply to recent comments written before Instagram was connected."""
-    return cengine.catch_up(db, body.hours)
+    return cengine.catch_up(db, body.hours, dry_run=body.dry_run)
 
 
 @router.post("/comments/{comment_id}/like")

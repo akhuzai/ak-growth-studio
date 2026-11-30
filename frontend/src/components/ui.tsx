@@ -61,6 +61,8 @@ export const statusTone = (s?: string | null) =>
 
 export function Button({ children, onClick, kind = "default", disabled, small, type = "button", title }: { children: ReactNode; onClick?: () => any; kind?: "default" | "primary" | "danger" | "ghost"; disabled?: boolean; small?: boolean; type?: "button" | "submit"; title?: string }) {
   const [busy, setBusy] = useState(false);
+  // owner: "I press refresh and nothing shows - did it happen or not?" -> every button says how it went
+  const [done, setDone] = useState<null | { ok: boolean; msg?: string }>(null);
   const cls = {
     default: "bg-surface2 hover:bg-line border border-line",
     primary: "bg-accent hover:bg-accent2 text-white",
@@ -69,9 +71,21 @@ export function Button({ children, onClick, kind = "default", disabled, small, t
   }[kind];
   return (
     <button type={type} title={title} disabled={disabled || busy}
-      onClick={async () => { if (!onClick) return; setBusy(true); try { await onClick(); } finally { setBusy(false); } }}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition disabled:opacity-50 ${small ? "px-2.5 py-1 text-xs" : "px-3.5 py-2 text-sm"} ${cls}`}>
+      onClick={async () => {
+        if (!onClick) return;
+        setBusy(true); setDone(null);
+        try { await onClick(); setDone({ ok: true }); }
+        catch (e: any) { setDone({ ok: false, msg: String(e?.message || e) }); }
+        finally { setBusy(false); setTimeout(() => setDone(null), 4000); }
+      }}
+      className={`relative inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition disabled:opacity-50 ${small ? "px-2.5 py-1 text-xs" : "px-3.5 py-2 text-sm"} ${cls}`}>
       {busy && <Loader2 size={14} className="animate-spin" />}{children}
+      {done && (
+        <span dir="auto" title={done.msg}
+          className={`absolute -bottom-6 start-0 z-40 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-normal shadow ${done.ok ? "bg-ok text-white" : "bg-bad text-white"}`}>
+          {done.ok ? "✓ Done · تم" : `✗ ${(done.msg || "Failed · ما صار").slice(0, 60)}`}
+        </span>
+      )}
     </button>
   );
 }

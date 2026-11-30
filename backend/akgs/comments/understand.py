@@ -175,5 +175,11 @@ def understand(db: Session, c: Comment, scr: Screen, agent: str = "comment_under
         data["risk"] = scr.risk
     if scr.spam and data["intent"] not in ("spam", "scam"):
         data["intent"] = "spam"
+    # owner: "why are comments that mention someone not liked?" - the model sometimes called a friend tag
+    # "spam". With no link and no spam pattern, a comment that tags people is a friend tag and gets a like.
+    if data["intent"] == "spam" and not scr.spam and not scr.has_link and scr.mentions >= 1:
+        data["intent"] = "tag_friend"
+        if data.get("risk") == "spam":
+            data["risk"] = "low"
     data["classifier"] = f"{res.provider}:{res.model}"
     return data, float(getattr(res, "cost", 0.0))

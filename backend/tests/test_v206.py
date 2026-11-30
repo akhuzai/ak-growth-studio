@@ -254,7 +254,8 @@ def test_a_repeated_reply_gets_one_more_draft(db, connected, meta, fake_ai):
     m = _post(db, meta)
     _run(db, meta, m, "Insane footage", "Clean shot")          # both answered "Appreciate it bro"
     (third,) = _run(db, meta, m, "Bro never misses")           # same text again -> repetitive
-    assert any("SECOND TRY" in c["user"] for c in fake_ai.calls)
+    assert any("SECOND TRY" in c["user"] for c in fake_ai.calls), (third.decision, third.decision_reason,
+                                                                     third.reply_status, third.ai_reply_text)
     assert third.reply_status in (None, "none") and third.needs_owner   # fake AI repeats itself -> owner decides
 
 
@@ -268,6 +269,9 @@ def test_a_deleted_post_does_not_break_comment_checks(db, connected, meta):
     meta.comments.pop(gone_id)
     meta.deleted.add(gone_id) if isinstance(meta.deleted, set) else meta.deleted.append(gone_id)
     meta.add_comment(live_id, "Insane footage", age_min=1)
+    for mm in db.query(Media).all():   # both posts due for a comment check now
+        mm.next_comments_at = None
+    _commit(db)
     r = sync.comments_sweep(db)
     _commit(db)
     assert r["posts_gone"] == 1 and r["media"] == 1

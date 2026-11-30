@@ -113,7 +113,9 @@ def screen(text: str) -> Screen:
     if _any(SPAM_PATTERNS, low) or _any(SPAM_PATTERNS, norm_ar):
         s.spam = True
         s.reasons.append("spam pattern")
-    if s.mentions >= 4:
+    # tagging friends ("@a @b @c @d شوفوا") is normal and gets a like; only many tags plus a pitch/link is spam
+    rest = MENTION_RE.sub(" ", t).strip()
+    if s.mentions >= 4 and (s.has_link or len(rest.split()) > 6):
         s.spam = True
         s.reasons.append("mass mentions")
     if _any(SCAM_PATTERNS, low):

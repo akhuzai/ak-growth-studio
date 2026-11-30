@@ -75,6 +75,8 @@ export default function Comments() {
   const [f, setF] = useState(sp.get("f") || "all");
   const [sel, setSel] = useState<number | null>(null);
   const [catchUp, setCatchUp] = useState("");
+  const [cuHours, setCuHours] = useState(48);
+  const [cuPreview, setCuPreview] = useState<any>(null);
   // "All" includes older comments the app only learns from (it never likes/replies to those automatically)
   const list = useApi<any>(`/api/comments?limit=100${f !== "all" ? `&filter=${f}` : "&live_only=false"}`, [f], 20000);
   const stats = useApi<any>("/api/comments/stats", [], 20000);
@@ -97,8 +99,21 @@ export default function Comments() {
           {!st["autopilot.enabled"] && <Badge tone="warn">AUTOPILOT is OFF — nothing is sent</Badge>}
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3 text-xs text-muted">
-          <Button small onClick={async () => { const r = await post("/api/comments/catch-up", { hours: 48 }); setCatchUp(`${r.queued} comments from the last 48 hours queued for like/reply`); list.reload(); stats.reload(); }}>Catch up: like & reply to comments from the last 48 h</Button>
-          <span>{catchUp || "For comments written before Instagram was connected. Same limits and checks as new comments."}</span>
+          <span className="font-semibold text-fg">Catch up · رجّع للكومنتات القديمة:</span>
+          <select className="rounded-lg border border-line bg-surface2 px-2 py-1" value={cuHours} onChange={(e) => { setCuHours(Number(e.target.value)); setCuPreview(null); }}>
+            <option value={48}>Last 48 hours · آخر يومين</option>
+            <option value={168}>Last 7 days · آخر أسبوع</option>
+            <option value={720}>Last 30 days · آخر شهر</option>
+            <option value={0}>All old posts · كل البوستات القديمة</option>
+          </select>
+          {!cuPreview
+            ? <Button small onClick={async () => { setCuPreview(await post("/api/comments/catch-up", { hours: cuHours, dry_run: true })); }}>Check how many · شوف كم كومنت</Button>
+            : <Button small kind="primary" onClick={async () => { const r = await post("/api/comments/catch-up", { hours: cuHours }); setCatchUp(`✓ ${r.queued} comments queued for like/reply · انضافوا للطابور`); setCuPreview(null); list.reload(); stats.reload(); }}>
+                Start: like & reply to {cuPreview.would_queue} · ابدا
+              </Button>}
+          <span dir="auto">{cuPreview
+            ? `${cuPreview.would_queue} comments without a like/reply (${cuPreview.historical} old + ${cuPreview.left_without_reply} left) · about $${cuPreview.estimated_cost_usd} of AI. Hourly and daily limits still apply, so a big batch is sent over hours or days.`
+            : catchUp || "Likes and replies to comments that got none. Comments you already answered are skipped. Same limits and checks as new comments."}</span>
         </div>
       </Card>
       {stats.data && <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
