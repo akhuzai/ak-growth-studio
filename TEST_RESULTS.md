@@ -1,5 +1,19 @@
 # Test results
 
+## 2.0.10 — 2026-11-30 (GitHub Actions CI run 46415239780: success on Linux, macOS and Windows plus the frontend)
+- New tests in `tests/test_v2010.py`:
+  - the stronger model is used only for comments that need reading, and the owner can switch it off;
+  - the understanding fields come before the reply;
+  - a long system prompt is cached, and cache reads are priced at 10%;
+  - friend tags are not spam;
+  - catch-up over all old posts (dry run);
+  - an English comment with an Arabic reply is blocked.
+- Fixed two tests that had been failing since 2.0.8/2.0.9:
+  - the deleted-post test did not make the posts due for a check;
+  - the fake AI log cut the prompt at 2,000 characters, so "SECOND TRY" was not visible.
+- The fake AI now answers in the comment's language, as the language QC requires.
+- Live check (built-in browser, 2.0.7 still installed, 11:48 UTC): comment_sync and comment_reconcile fail on media 3 (ig 17897687202436414, reel "Too close 😅", posted 03:27 UTC): "Object … does not exist". That is the case fixed in 2.0.9/2.0.10. Last like at 11:41 UTC, last reply at 11:42 UTC, 0 actions waiting.
+
 ## 2.0.7 — 2026-11-28 (GitHub Actions CI run 46149719870)
 **105 passed** on ubuntu-latest (28.6 s) and on windows-latest; the frontend build passed. New tests: a deleted comment does not switch liking off; catch-up re-handles live comments that got no reply, and likes them only once. Release run 46149317318 built the Apple Silicon DMG and the Windows x64 installer (both include the install/launch smoke tests). The Meta API and AI are **mocked** in tests.
 Live check after the owner installed 2.0.7 (13:29 UTC):
