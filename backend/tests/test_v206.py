@@ -84,8 +84,9 @@ def test_reply_to_all_mode_uses_the_knowledge_base(db, connected, meta, fake_ai,
     m = _post(db, meta)
     praise, emoji, tag, spam = _run(db, meta, m, "ما شاء الله تصوير", "🫡", "@friend1", "Promote your page on @growfast")
     assert (praise.like_status, praise.reply_status) == ("liked", "posted")
-    prompts = [c["user"] for c in fake_ai.calls if "owner_knowledge_base" in c["user"]]
-    assert prompts and "مصور سيارات" in prompts[0] and "REPLY-TO-ALL" in prompts[0]
+    calls = [c for c in fake_ai.calls if "owner_knowledge_base" in c["system"]]
+    assert calls and "مصور سيارات" in calls[0]["system"] and "REPLY-TO-ALL" in calls[0]["user"]
+    assert "read before you write" in calls[0]["system"]  # 2.0.10: understand first, then reply
     assert emoji.like_status == "liked" and emoji.reply_status == "posted"   # emoji gets a reply (setting on)
     assert tag.like_status == "liked" and tag.reply_status in (None, "none")  # tagging a friend: like only
     assert spam.like_status in (None, "none", "skipped") and spam.reply_status in (None, "none")

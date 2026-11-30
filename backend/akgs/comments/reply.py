@@ -15,13 +15,18 @@ from .understand import FACT_FOR_INTENT, build_context
 SCHEMA = {
     "type": "object",
     "properties": {
+        # read first, answer second: the model must say what the comment means before it writes anything
+        "understood_as": {"type": "string", "description": "one short English sentence: what this person actually "
+                          "said or asked, read together with the caption and thread (slang, sarcasm, jokes included)"},
+        "what_they_want": {"type": "string", "description": "praise | answer | joke | request | criticism | other - "
+                           "and in a few words what a good reply must address"},
         "should_reply": {"type": "boolean", "description": "false when a like alone is the natural response"},
         "reply": {"type": "string"},
         "uses_facts": {"type": "array", "items": {"type": "string"}},
         "needs_owner": {"type": "boolean", "description": "true if a correct answer needs a fact not in verified_facts"},
         "reason": {"type": "string"},
     },
-    "required": ["should_reply", "reply", "uses_facts", "needs_owner", "reason"],
+    "required": ["understood_as", "what_they_want", "should_reply", "reply", "uses_facts", "needs_owner", "reason"],
     "additionalProperties": False,
 }
 
@@ -40,8 +45,18 @@ SYSTEM = (
     "owner_knowledge_base is written by the owner: follow its personality, rules and examples (examples marked "
     "'like only' mean a like is enough; examples with [conditions] apply only when verified_facts confirm them; "
     "instruction-style examples tell you what to look up, never post them). Never repeat a reply already used on "
-    "this post (recent_replies_on_this_post). Return JSON only."
+    "this post (recent_replies_on_this_post). "
+    "HOW TO WORK - read before you write: (1) read the post caption and the thread so you know what the video is "
+    "about; (2) read the comment slowly, including Gulf slang, typos, sarcasm, jokes and emojis, and write in "
+    "understood_as what the person really means; (3) decide what a good reply must address (what_they_want); "
+    "(4) only then write the reply, and make it answer THAT - a question gets an answer (or an honest 'not sure' "
+    "without inventing), a joke gets a light joke back, a request gets a real response, a specific compliment gets "
+    "a reply that fits it (not a generic 'thanks'). A reply that could be pasted under any comment is a bad reply. "
+    "Reply in the commenter's language and dialect. Return JSON only."
 )
+
+# comments that need thinking (not plain praise/emoji) may use a stronger model of the same provider
+SIMPLE_INTENTS = {"compliment", "congratulations", "greeting", "emoji_reaction", "tag_friend", "spam"}
 
 
 def _mode_rules(db: Session) -> str:
@@ -78,6 +93,21 @@ def _gif_reply(db: Session, c: Comment) -> str:
     return GIF_REPLIES[start]
 
 
+def _smart_model(db: Session, c: Comment, u: dict) -> str | None:
+    """A stronger model for comments that need real reading (questions, jokes, requests, criticism).
+    Plain praise and emojis stay on the cheap model. Empty setting = always use the routed model."""
+    from .. import settings
+    from .lang import is_emoji_only
+    smart = (settings.get(db, "comments.smart_reply_model") or "").strip()
+    route = ai.resolve_route(db, "comment_reply")
+    if not smart or not route or route[0] != "anthropic" or route[1] == smart:
+        return None
+    text = (c.text or "").strip()
+    if is_emoji_only(text) or (u.get("intent") in SIMPLE_INTENTS and len(text.split()) <= 4):
+        return None
+    return smart
+
+
 def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding") -> tuple[dict, float]:
     """Return ({should_reply, reply, needs_owner, reason, generator}, cost)."""
     from .. import settings as _st
@@ -100,8 +130,9 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
         recent = [(a.payload or {}).get("text") for a in db.query(CommentAction).join(Comment, Comment.id == CommentAction.comment_id)
                   .filter(Comment.media_id == c.media_id, CommentAction.action == "reply").order_by(CommentAction.id.desc()).limit(15)]
         persona = (settings.get(db, "voice.persona") or "")[:12000]
-        user = ((f"owner_knowledge_base (owner-written, trustworthy):\n{persona}\n\n" if persona else "") +
-                f"mode_rules (the owner's CURRENT switches - where they differ from the knowledge base, follow these): "
+        # the stable, owner-written part goes in the system prompt so the provider can cache it between comments
+        system = SYSTEM + (f"\n\nowner_knowledge_base (owner-written, trustworthy):\n{persona}" if persona else "")
+        user = (f"mode_rules (the owner's CURRENT switches - where they differ from the knowledge base, follow these): "
                 f"{_mode_rules(db)}\nrecent_replies_on_this_post (do not repeat): {[r for r in recent if r]}\n"
                 f"style_profile: {voice.profile(db)}\nstyle_examples (owner-written, trustworthy): {examples}\n"
                 f"verified_facts (trustworthy): {facts}\nunderstanding: {u}\n"
@@ -110,8 +141,8 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
                 f"never_use_phrases: {voice.banned_phrases(db)[:40]}" +
                 (f"\nSECOND TRY - your first draft was rejected ({u['_retry']}). Write a clearly different reply." if u.get("_retry") else ""))
         try:
-            res = ai.call(db, agent=agent, purpose="comment_reply", system=SYSTEM, user=user, schema=SCHEMA,
-                          max_tokens=400, cache=False)
+            res = ai.call(db, agent=agent, purpose="comment_reply", system=system, user=user, schema=SCHEMA,
+                          max_tokens=700, cache=False, effort="medium", model_override=_smart_model(db, c, u))
             d = dict(res.data)
             d["reply"] = (d.get("reply") or "").strip()
             d["generator"] = f"{res.provider}:{res.model}"

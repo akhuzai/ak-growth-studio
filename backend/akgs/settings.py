@@ -76,6 +76,8 @@ DEFAULTS: dict[str, Any] = {
         "image_analysis": "anthropic:claude-opus-5-5",
         "chat": "anthropic:claude-opus-5-5",
     },
+    # stronger model (same provider) for comments that need real reading; "" = always use the routed model
+    "comments.smart_reply_model": "claude-sonnet-5-5",
     "ai.allow_cloud_media": False,  # never send frames/thumbnails to cloud AI without consent
     "ai.allow_cloud_text": True,
     "ai.daily_budget_usd": 2.0,

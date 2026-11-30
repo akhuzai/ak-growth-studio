@@ -96,11 +96,13 @@ def available(db: Session, purpose: str) -> bool:
 
 def call(db: Session, *, agent: str, purpose: str, system: str, user: str, schema: dict,
          images: list[ImageInput] | None = None, max_tokens: int = 1500, effort: str = "low",
-         cache: bool = True) -> AIResult:
+         cache: bool = True, model_override: str | None = None) -> AIResult:
     route = resolve_route(db, purpose)
     if not route:
         raise AIUnavailable(f"No AI provider configured for '{purpose}'")
     provider, model = route
+    if model_override:  # same provider (same key), a different model - e.g. a stronger model for real questions
+        model = model_override
     images = images or []
     if images and provider not in LOCAL_PROVIDERS and not settings.get(db, "ai.allow_cloud_media"):
         raise AIUnavailable("Sending private media to a cloud AI provider is not consented (Settings > AI)")

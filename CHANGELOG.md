@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.10 — 2026-11-30
+- **Replies read the comment before answering** (owner: "the replies are dumb, why doesn't it read and understand first"). The AI now has to write what the comment means (`understood_as`) and what a good reply must address (`what_they_want`) before it writes the reply. The prompt tells it to read the caption and the thread first, read Gulf slang, sarcasm and jokes, and answer that point: an answer for a question, a joke for a joke. A generic "thanks" that could go under any comment counts as a bad reply. The Comments page "why" shows how the comment was understood.
+- **A stronger model for comments that need thinking.** Questions, jokes, requests and criticism use Claude Sonnet (setting `comments.smart_reply_model`; empty = off). Plain praise and emojis stay on the cheap Haiku. The reasoning effort for replies goes from low to medium.
+- **The knowledge base is cached.** The owner's knowledge base (about 7,000 characters) has moved into the system prompt, which is cached between comments. Later replies read it at about 10% of the price. The cost page counts cache writes and cache reads at their real price.
+- Tests: `test_v2010.py` (smart model only where needed, understanding comes before the reply, cache plus cost), and the knowledge-base prompt test is updated.
+
 ## 2.0.9 — 2026-11-30
 - **"comment_sync will retry / failed permanently" every minute** (owner screenshots). One post had been deleted or archived on Instagram ("Object with ID … does not exist"). That made the whole comment check fail, so no comments were read, liked or replied to until the app was reinstalled. Such a post is now marked `deleted_on_instagram` and skipped by comment and metrics checks, and every other post goes on normally. If the post reappears in the media list, it is checked again. Test: `test_a_deleted_post_does_not_break_comment_checks`.
 - Setup is in the sidebar (System > Setup).

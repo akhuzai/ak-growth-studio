@@ -100,7 +100,10 @@ class AnthropicProvider(Provider):
                                                         "data": base64.standard_b64encode(img.data).decode()}})
         content.append({"type": "text", "text": req.user})
         kwargs: dict[str, Any] = dict(
-            model=model, max_tokens=req.max_tokens, system=req.system,
+            model=model, max_tokens=req.max_tokens,
+            # long, stable system prompts (owner knowledge base) are cached: later calls read them at ~10% price
+            system=([{"type": "text", "text": req.system, "cache_control": {"type": "ephemeral"}}]
+                    if len(req.system) > 6000 else req.system),
             messages=[{"role": "user", "content": content}],
             output_config={"effort": req.effort, "format": {"type": "json_schema", "schema": req.schema}},
         )
@@ -117,7 +120,11 @@ class AnthropicProvider(Provider):
         if resp.stop_reason == "refusal":
             raise AIError("model declined the request")
         text = next((b.text for b in resp.content if getattr(b, "type", "") == "text"), "")
-        return AIResult(_parse_json(text), resp.usage.input_tokens, resp.usage.output_tokens,
+        u = resp.usage
+        # count cache writes (1.25x) and cache reads (0.1x) as their price-equivalent input tokens so costs stay true
+        eff_in = (u.input_tokens + round(1.25 * (getattr(u, "cache_creation_input_tokens", 0) or 0))
+                  + round(0.1 * (getattr(u, "cache_read_input_tokens", 0) or 0)))
+        return AIResult(_parse_json(text), eff_in, u.output_tokens,
                         getattr(resp, "model", model), self.name, text)
 
 

@@ -331,6 +331,8 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
         db.commit()
         dr, rc = reply.draft(db, c, u)
         cost += rc
+        if dr.get("understood_as"):  # show the owner how the AI read the comment (Comments page "why")
+            d["reason"] += f"; understood as: {str(dr['understood_as'])[:160]}"
         reply_text = reply.strip_noise(dr.get("reply", ""))
         if not dr.get("should_reply") or not reply_text:
             d["reply"] = False

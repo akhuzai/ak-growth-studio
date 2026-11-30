@@ -15,7 +15,7 @@ See IMPLEMENTATION_PLAN.md (phases 1–7). Highlights:
 - Backups with verified restore and migration bundles. Webhook relay. LAN, QR, mDNS and HTTPS.
 
 ## Current task (handoff)
-2026-11-28 16:40 (Bahrain), **2.0.7** is installed on the owner's Mac and running normally (see TEST_RESULTS 2.0.7). Windows 2.0.7 installer: run 46149317318, artifact 15265072855.
+2026-11-30: **2.0.10** released (2.0.8 job recovery at start, 2.0.9 deleted-post fix plus Setup in the sidebar, 2.0.10 replies that read the comment first plus a smart model). Before that, on 2026-11-28 16:40 (Bahrain), **2.0.7** was installed on the owner's Mac and running normally (see TEST_RESULTS 2.0.7). Windows 2.0.7 installer: run 46149317318, artifact 15265072855.
 
 Open items:
 - 119 comments are in "needs you", mostly questions that need a verified fact (camera, car). The owner can add per-post facts (Reels > post > Verified facts) to unlock automatic answers.

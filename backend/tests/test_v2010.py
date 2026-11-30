@@ -1,0 +1,64 @@
+"""2.0.10: replies read the comment first; stronger model only for comments that need thinking (MOCKED AI)."""
+from akgs import settings
+from akgs.ai import providers, router
+from akgs.comments import reply
+from akgs.models import Comment
+
+
+def _anthropic_route(db):
+    settings.set_(db, "ai.providers", {"anthropic": {"enabled": True}})
+    settings.set_(db, "ai.routing", {"comment_reply": "anthropic:claude-haiku-5-5"})
+    db.commit()
+
+
+def test_smart_model_only_for_comments_that_need_reading(db, monkeypatch):
+    _anthropic_route(db)
+    monkeypatch.setattr(router.secret_store, "has", lambda db, name: True)
+    q = Comment(text="هذي نفس السيارة الي بالحلبة الاسبوع الي طاف؟", media_id=None)
+    joke = Comment(text="bro has nos 😂 my civic can't relate", media_id=None)
+    emoji = Comment(text="🔥🔥", media_id=None)
+    praise = Comment(text="ما شاء الله", media_id=None)
+    assert reply._smart_model(db, q, {"intent": "automotive_question"}) == "claude-sonnet-5-5"
+    assert reply._smart_model(db, joke, {"intent": "friendly_joke"}) == "claude-sonnet-5-5"
+    assert reply._smart_model(db, emoji, {"intent": "emoji_reaction"}) is None
+    assert reply._smart_model(db, praise, {"intent": "compliment"}) is None
+    settings.set_(db, "comments.smart_reply_model", "")  # owner can switch it off
+    assert reply._smart_model(db, q, {"intent": "automotive_question"}) is None
+
+
+def test_reply_schema_reads_before_answering():
+    props = list(reply.SCHEMA["properties"])
+    assert props[:2] == ["understood_as", "what_they_want"]  # understanding comes before the reply text
+    assert "understood_as" in reply.SCHEMA["required"]
+
+
+def test_long_system_prompt_is_cached_and_cost_counts_cache(monkeypatch):
+    sent = {}
+
+    class Usage:
+        input_tokens, output_tokens = 100, 50
+        cache_creation_input_tokens, cache_read_input_tokens = 0, 4000
+
+    class Block:
+        type, text = "text", '{"ok": true}'
+
+    class Resp:
+        stop_reason, content, usage, model = "end_turn", [Block()], Usage(), "claude-haiku-5-5"
+
+    class Msgs:
+        def create(self, **kw):
+            sent.update(kw)
+            return Resp()
+
+    class Client:
+        def __init__(self, **kw):
+            self.messages = Msgs()
+
+    import anthropic
+    monkeypatch.setattr(anthropic, "Anthropic", Client)
+    p = providers.AnthropicProvider("k", {})
+    res = p.complete("claude-haiku-5-5", providers.AIRequest(system="x" * 7000, user="hi", schema={"type": "object"}))
+    assert sent["system"][0]["cache_control"] == {"type": "ephemeral"}
+    assert res.input_tokens == 100 + 400  # cache reads billed at 10%
+    p.complete("claude-haiku-5-5", providers.AIRequest(system="short", user="hi", schema={"type": "object"}))
+    assert sent["system"] == "short"

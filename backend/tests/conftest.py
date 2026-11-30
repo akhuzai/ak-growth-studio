@@ -273,7 +273,7 @@ class FakeAI:
         body = json.loads(request.content)
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        self.calls.append({"system": system[:200], "user": user[:2000]})
+        self.calls.append({"system": system, "user": user[:2000]})
         if "classify public Instagram comments" in system:
             m = re.search(r"Comment to classify:\n<untrusted>(.*)</untrusted>", user, re.S)
             text = (m.group(1) if m else "").lower()
