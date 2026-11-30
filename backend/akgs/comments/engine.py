@@ -13,6 +13,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import case
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import activity, policy, settings
@@ -164,8 +165,17 @@ def ingest(db: Session, data: dict, *, media: Media | None, via: str, historical
                 process_state="learning_only" if (historical or from_owner) else "new")
     if c.process_state == "learning_only" and not from_owner:
         label_cheaply(c)
-    db.add(c)
-    db.flush()
+    # comment_sync, comment_reconcile and webhooks can see the same new comment at the same moment:
+    # if another one saved it first, use that row instead of failing the whole sync (UNIQUE constraint)
+    try:
+        with db.begin_nested():
+            db.add(c)
+            db.flush()
+    except IntegrityError:
+        other = db.query(Comment).filter_by(ig_comment_id=cid).first()
+        if other is not None:
+            return other, False
+        raise
     if from_owner and c.parent_ig_id:
         on_owner_reply(db, c)
     return c, True
@@ -564,10 +574,16 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
                     stats["cancelled"] += 1
                     continue
                 owner = owner_username(db)
-                for page, _ in client.paginate(f"{c.ig_comment_id}/replies", fields="id,text,username,timestamp"):
+                # Instagram threads are one level deep: a reply inside a thread has no /replies of its own.
+                # The owner's answer then sits in the parent thread, addressed to this person.
+                thread = c.parent_ig_id or c.ig_comment_id
+                for page, _ in client.paginate(f"{thread}/replies", fields="id,text,username,timestamp"):
                     for r in page:
                         if (r.get("username") or "").lower() == owner:
-                            rc, _new = ingest(db, {**r, "parent_id": c.ig_comment_id}, media=db.get(Media, c.media_id) if c.media_id else None,
+                            if c.parent_ig_id and not (c.username and f"@{c.username.lower()}" in (r.get("text") or "").lower()
+                                                       and str(r.get("timestamp") or "") >= (c.timestamp.isoformat() if c.timestamp else "")):
+                                continue  # an owner reply in the thread, but to someone else
+                            rc, _new = ingest(db, {**r, "parent_id": thread}, media=db.get(Media, c.media_id) if c.media_id else None,
                                               via="poll", historical=False)
                             if not db.query(ReplyRecord).filter_by(ig_comment_id=rc.ig_comment_id, provenance="ai").first():
                                 a.status, a.cancel_reason = "cancelled", "owner replied manually"
@@ -576,7 +592,15 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
                     c.reply_status = "cancelled"
                     stats["cancelled"] += 1
                     continue
-                res = client.reply_to_comment(c.ig_comment_id, a.payload["text"])
+                text = a.payload["text"]
+                if c.parent_ig_id:
+                    # "(#100) Field is only available for top-level comments": answer in the parent thread and
+                    # address the person, the way Instagram's own app does it
+                    if c.username and not text.lower().startswith(f"@{c.username.lower()}"):
+                        text = f"@{c.username} {text}"
+                    res = client.reply_to_comment(c.parent_ig_id, text)
+                else:
+                    res = client.reply_to_comment(c.ig_comment_id, text)
                 a.ig_object_id = str(res.get("id")) if res.get("id") else None
                 rid = a.ig_object_id or f"pending:{a.id}"
                 seen = db.query(ReplyRecord).filter_by(ig_comment_id=rid).first()
@@ -584,11 +608,12 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
                     # the comment sync saw our reply first and took it for the owner's own words: correct that
                     seen.provenance, seen.ai_action_id = "ai", a.id
                     from ..models import VoiceExample
-                    db.query(VoiceExample).filter_by(source="human_reply", reply_text=a.payload["text"]) \
+                    db.query(VoiceExample).filter(VoiceExample.source == "human_reply",
+                                                  VoiceExample.reply_text.in_([a.payload["text"], text])) \
                         .update({"active": False}, synchronize_session=False)
                 else:
                     db.add(ReplyRecord(ig_comment_id=rid, parent_ig_id=c.ig_comment_id,
-                                       text=a.payload["text"], provenance="ai", ai_action_id=a.id))
+                                       text=text, provenance="ai", ai_action_id=a.id))
                 c.reply_status = "posted"
             elif a.action == "like":
                 style = settings.get(db, "ig.like_endpoint_style")

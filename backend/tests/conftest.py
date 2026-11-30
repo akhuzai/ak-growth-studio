@@ -209,6 +209,8 @@ class FakeMeta:
             if edge is None and request.method == "POST":  # hide
                 c["hidden"] = params.get("hide") == "true"
                 return httpx.Response(200, json={"success": True})
+            if edge == "replies" and c.get("parent_id"):  # real API: threads are one level deep
+                return self._err(100, "Field is only available for top-level comments.")
             if edge == "replies" and request.method == "GET":
                 return httpx.Response(200, json={"data": c.get("replies", [])})
             if edge == "replies" and request.method == "POST":

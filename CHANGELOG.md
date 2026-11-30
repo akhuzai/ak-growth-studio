@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.11 — 2026-11-30
+Live log on the owner's Mac (2.0.10) showed three red items:
+- **Replying to a reply in a thread failed with "(#100) Field is only available for top-level comments".** Instagram threads are one level deep, so the reply now goes into the parent thread and starts with "@username", the way the Instagram app does it. The owner-already-replied check also looks in the parent thread, counting only owner replies addressed to that person.
+- **comment_sync/comment_reconcile failed with "UNIQUE constraint failed: comments.ig_comment_id".** Two jobs saw the same new comment at the same moment. The insert is now race-safe: if the other job saved it first, that row is used and the sync carries on.
+- **"analyze_published_media paused - waiting for idle hours" flooded the problems list (one line per post).** It is a planned pause, so it is now noted once per 6 hours as info, not as a problem.
+- Tests: nested-thread reply (the mock now rejects /replies on a reply, like the real API) and the insert race.
+
 ## 2.0.10 — 2026-11-30
 - **Replies read the comment before answering** (owner: "the replies are dumb, why doesn't it read and understand first"). The AI now has to write what the comment means (`understood_as`) and what a good reply must address (`what_they_want`) before it writes the reply. The prompt tells it to read the caption and the thread first, read Gulf slang, sarcasm and jokes, and answer that point: an answer for a question, a joke for a joke. A generic "thanks" that could go under any comment counts as a bad reply. The Comments page "why" shows how the comment was understood.
 - **A stronger model for comments that need thinking.** Questions, jokes, requests and criticism use Claude Sonnet (setting `comments.smart_reply_model`; empty = off). Plain praise and emojis stay on the cheap Haiku. The reasoning effort for replies goes from low to medium.

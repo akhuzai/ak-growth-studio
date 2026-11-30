@@ -83,3 +83,52 @@ def test_english_comment_with_arabic_reply_is_blocked(db):
     r = quality.check(db, c, "تسلم حبيبي", {"language": "en", "intent": "compliment"})
     assert any(b.startswith("reply language") for b in r.blocking)
     assert not any(b.startswith("reply language") for b in quality.check(db, c, "🔥🙏", {"language": "en"}).blocking)
+
+
+def test_a_reply_inside_a_thread_is_answered_in_the_parent_thread(db, connected, meta, fake_ai):
+    """Live 2026-11-30: '(#100) Field is only available for top-level comments' when replying to a reply."""
+    from akgs.ig import sync
+    from akgs.ig.account import client_for
+    from akgs.jobs import handlers  # noqa: F401
+    from akgs.jobs.core import drain
+    from akgs.models import Media
+    from .conftest import enable_autonomy
+    enable_autonomy(db)
+    settings.set_(db, "comments.reply_mode", "all")
+    meta.add_media(1, age_h=5)
+    sync.incremental_sync(db)
+    db.commit()
+    m = db.query(Media).one()
+    m.features = {"comments_baselined": True}
+    db.commit()
+    top = meta.add_comment(m.ig_media_id, "Insane footage", username="u1", age_min=3)
+    nested = meta.add_comment(m.ig_media_id, "Clean shot bro", username="u2", age_min=2, parent=top["id"])
+    sync.sync_comments_for(db, m, client_for(db))
+    db.commit()
+    drain(80, min_priority=8)
+    db.commit()
+    db.expire_all()
+    c = db.query(Comment).filter_by(ig_comment_id=nested["id"]).one()
+    assert c.reply_status == "posted", (c.decision, c.decision_reason)
+    posted = [x for x in meta.replies_posted if x[1].startswith("@u2 ")]
+    assert posted and posted[0][0] == top["id"]          # answered in the parent thread, addressed to u2
+
+
+def test_two_syncs_saving_the_same_comment_do_not_fail(db, monkeypatch):
+    from akgs.comments import engine
+    db.add(Comment(ig_comment_id="dup1", text="first", origin="live"))
+    db.commit()
+    real = db.query
+
+    def stale_query(model, *a, **k):  # simulate the other job saving it right after our check
+        q = real(model, *a, **k)
+        if model is Comment:
+            class Once:
+                def filter_by(self, **kw):
+                    monkeypatch.setattr(db, "query", real)
+                    return type("Q", (), {"first": lambda self: None})()
+            return Once()
+        return q
+    monkeypatch.setattr(db, "query", stale_query)
+    c, is_new = engine.ingest(db, {"id": "dup1", "text": "first"}, media=None, via="poll", historical=False)
+    assert c.ig_comment_id == "dup1" and is_new is False

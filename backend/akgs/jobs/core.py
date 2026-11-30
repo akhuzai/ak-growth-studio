@@ -294,7 +294,11 @@ def run_job(job_id: int) -> str:
             j.status, j.error = "queued", err
             j.attempts = max(0, j.attempts - 1)  # blocked runs don't consume retries
             j.run_after = utcnow() + timedelta(seconds=delay)
-            activity.log(db, agent.key, f"{kind} paused", "blocked", error=err, job_id=j.id, duration_ms=elapsed)
+            # a planned pause (e.g. "waiting for idle hours") is not a problem: note it once per 6 h, not per post
+            from ..models import ActivityLog
+            if not db.query(ActivityLog.id).filter(ActivityLog.task == f"{kind} paused", ActivityLog.error == err,
+                                                   ActivityLog.ts >= utcnow() - timedelta(hours=6)).first():
+                activity.log(db, agent.key, f"{kind} paused", "info", error=err, job_id=j.id, duration_ms=elapsed)
             return "blocked"
         j.status, j.error, j.finished_at = status, err, utcnow()
         if isinstance(result, dict):
