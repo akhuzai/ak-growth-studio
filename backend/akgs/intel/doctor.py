@@ -9,6 +9,7 @@ against the owner's OWN other Reels, never a claim about the algorithm.
 """
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
 from sqlalchemy.orm import Session
@@ -104,6 +105,17 @@ def diagnose(db: Session, m: Media, base: dict) -> dict:
     if rel["follow"] is not None and rel["follow"] >= 1.5:
         add(good, "brings_follows", "يجيب متابعين أكثر من عادتك", "Brings more follows than usual", "follow")
 
+    # what the app's own video analysis saw (only when the file was analysed)
+    vid = (m.features or {}).get("video") or {}
+    dur = vid.get("duration")
+    if dur and "low_watch" in {r["code"] for r in reasons} and dur > 20:
+        reasons.append({"code": "long", "ar": f"طوله {dur:.0f} ثانية — أطول من اللازم لريل سيارات", "en": f"{dur:.0f}s long",
+                        "value": f"{dur:.0f}s", "usual": "N/A"})
+    motion = ((vid.get("hook") or {}).get("relative_motion_0_3s"))
+    if motion is not None and motion < 0.7 and "weak_hook" in {r["code"] for r in reasons}:
+        reasons.append({"code": "static_open", "ar": "أول ٣ ثواني فيها حركة قليلة (لقطة ثابتة)", "en": "little motion in the first 3 s",
+                        "value": f"{motion:.2f}", "usual": "1.0"})
+
     if age_h is not None and age_h < 6:
         verdict = "too_early"
     elif vrel is None:
@@ -166,7 +178,43 @@ def review_all(db: Session, limit: int = 200) -> dict:
         if w:
             pattern[code] = round(sum(1 for r in w if code in {g["code"] for g in r["good"]}) / len(w), 2)
     return {"items": rows, "counts": counts, "basis": base["_basis"], "sample": base["views"].get("n", 0),
-            "winner_pattern": pattern}
+            "winner_pattern": pattern, "series": series(db, rows)}
+
+
+PART_RE = re.compile(r"(?:\b(?:part|pt)\.?\s*(\d+)\b|الجزء\s*(\d+|الأول|الاول|الثاني|الثالث|الرابع)|\bp(\d)\b)", re.I)
+AR_NUM = {"الأول": 1, "الاول": 1, "الثاني": 2, "الثالث": 3, "الرابع": 4}
+
+
+def _part(caption: str | None) -> tuple[str, int] | None:
+    c = caption or ""
+    mt = PART_RE.search(c)
+    if not mt:
+        return None
+    raw = next(g for g in mt.groups() if g)
+    n = AR_NUM.get(raw) or (int(raw) if raw.isdigit() else None)
+    if not n:
+        return None
+    stem = re.sub(r"#\S+|@\S+|[^\w\s]", " ", PART_RE.sub(" ", c).lower())
+    return " ".join(stem.split()[:5]), n
+
+
+def series(db: Session, items: list[dict]) -> list[dict]:
+    """Part 1 vs part 2...: did the follow-up do better or worse? Grouped by the caption's first words with the
+    'part N' marker removed (a reading of captions, shown with the posts so the owner can check it)."""
+    groups: dict[str, list[tuple[int, dict]]] = {}
+    for r in items:
+        p = _part(r.get("caption"))
+        if p and p[0]:
+            groups.setdefault(p[0], []).append((p[1], r))
+    out = []
+    for stem, parts in groups.items():
+        if len({n for n, _ in parts}) < 2:
+            continue
+        parts.sort(key=lambda x: x[0])
+        out.append({"name": stem, "parts": [{"part": n, "id": r["id"], "views": r["views"],
+                                             "views_vs_usual": r["views_vs_usual"], "permalink": r["permalink"]}
+                                            for n, r in parts]})
+    return out
 
 
 def act(db: Session) -> dict:
@@ -175,6 +223,17 @@ def act(db: Session) -> dict:
     notification with the reason. Posting, editing or reposting stays with the owner (publishing mode)."""
     res = review_all(db, limit=60)
     made = 0
+    # this week's best and weakest Reel, kept for the Daily Command Center
+    week = [r for r in res["items"] if r["age_h"] is not None and 24 <= r["age_h"] <= 7 * 24 and r["views_vs_usual"] is not None]
+    if week:
+        from .. import settings
+        best = max(week, key=lambda r: r["views_vs_usual"])
+        worst = min(week, key=lambda r: r["views_vs_usual"])
+        pick = lambda r: {"id": r["id"], "caption": r["caption"][:80], "permalink": r["permalink"], "x": r["views_vs_usual"],
+                          "why": (r["good"] or r["reasons"] or [{"ar": ""}])[0]["ar"] if r is best else (r["reasons"] or [{"ar": ""}])[0]["ar"],
+                          "do": (r["actions"] or [{"ar": ""}])[0]["ar"]}
+        settings.set_(db, "intel.doctor_week", {"best": pick(best), "worst": pick(worst) if worst is not best else None,
+                                                "at": utcnow().isoformat()})
     for r in res["items"]:
         if r["age_h"] is None or r["age_h"] > 96:
             continue

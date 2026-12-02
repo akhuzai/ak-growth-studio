@@ -179,7 +179,14 @@ def video_doctor(db: Session = Depends(get_db)):
     r = doctor.review_all(db)
     for x in r["items"]:
         x["timestamp"] = iso(x["timestamp"])
+    pt = settings.get(db, "intel.posting_times") or {}
+    r["times_by_category"] = pt.get("by_category") or []
     return r
+
+
+@router.get("/doctor/week")
+def video_doctor_week(db: Session = Depends(get_db)):
+    return settings.get(db, "intel.doctor_week") or {}
 
 
 @router.post("/doctor/{media_id}/explain")
@@ -193,6 +200,30 @@ def video_doctor_explain(media_id: int, db: Session = Depends(get_db)):
     if r.get("timestamp"):
         r["timestamp"] = iso(r["timestamp"])
     return r
+
+
+@router.get("/tagged")
+def tagged_posts(db: Session = Depends(get_db)):
+    """Public posts by other accounts that tagged the owner (official /tags edge, Facebook Login only).
+    Read-only: the app never comments or likes on other people's posts."""
+    from ..ig.account import active_account, client_for
+    from ..ig.graph import GraphError
+    acct = active_account(db)
+    if not acct:
+        return {"items": [], "note": "Not connected"}
+    if acct.login_type != "facebook":
+        return {"items": [], "note": "Instagram only lists posts that tag you for Facebook Login connections."}
+    try:
+        rows = []
+        for page, _ in client_for(db, acct).paginate(f"{acct.ig_user_id}/tags", limit_pages=2,
+                                                     fields="id,caption,media_type,media_product_type,permalink,timestamp,username,like_count,comments_count"):
+            rows.extend(page)
+    except GraphError as e:
+        return {"items": [], "note": f"Instagram did not return tagged posts: {str(e)[:200]}"}
+    return {"items": [{"id": r.get("id"), "username": r.get("username"), "caption": (r.get("caption") or "")[:200],
+                       "type": r.get("media_product_type") or r.get("media_type"), "permalink": r.get("permalink"),
+                       "timestamp": r.get("timestamp"), "likes": r.get("like_count"), "comments": r.get("comments_count")}
+                      for r in rows], "note": None}
 
 
 @router.get("/viral")

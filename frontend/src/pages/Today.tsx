@@ -8,6 +8,7 @@ export default function Today() {
   const { t } = useI18n();
   const { data: d, error, loading } = useApi<any>("/api/today", [], 60000);
   const act = useApi<any>("/api/activity?limit=12", [], 15000);
+  const wk = useApi<any>("/api/doctor/week", [], 300000);
   if (loading) return <Loading />;
   if (error || !d) return <Page title={t("Daily Command Center")}><ErrorBox error={error} /></Page>;
   const s = d.summary;
@@ -15,6 +16,14 @@ export default function Today() {
   return (
     <Page title={t("What should I do today?")} subtitle={<>Bahrain {d.day} · brief generated {bh(d.generated_at, false)} · {d.connected ? "account connected" : "Instagram not connected yet"}</>}>
       {!d.connected && <Card><div className="flex flex-wrap items-center justify-between gap-3 text-sm"><span>Connect your Instagram professional account to start the historical audit and comment monitoring.</span><Link to="/setup" className="rounded-lg bg-accent px-3 py-2 text-white">Open setup</Link></div></Card>}
+      {wk.data?.best && (
+        <Card title="This week's videos · فيديوهات هالأسبوع" right={<Link to="/doctor" className="text-xs text-accent2">Video Doctor →</Link>}>
+          <div className="grid gap-3 text-sm md:grid-cols-2" dir="rtl">
+            <div className="rounded-lg bg-ok/10 p-3"><div className="font-medium">🔥 الأقوى: {wk.data.best.x}x عادتك</div><div className="truncate text-xs text-muted" dir="auto">{wk.data.best.caption}</div><div className="mt-1">✅ {wk.data.best.why}</div><div className="font-medium">👉 {wk.data.best.do}</div></div>
+            {wk.data.worst && <div className="rounded-lg bg-bad/10 p-3"><div className="font-medium">الأضعف: {wk.data.worst.x}x عادتك</div><div className="truncate text-xs text-muted" dir="auto">{wk.data.worst.caption}</div><div className="mt-1">❌ {wk.data.worst.why || "ما في سبب واضح من الأرقام"}</div><div className="font-medium">👉 {wk.data.worst.do}</div></div>}
+          </div>
+        </Card>
+      )}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2" title={<span className="flex items-center gap-2"><Sparkles size={15} className="text-accent" /> Recommended to post</span>} right={<Link to="/next" className="text-xs text-accent2">All ranked →</Link>}>
           {rec ? (

@@ -151,6 +151,28 @@ def posting_times(db: Session) -> dict:
            "confidence": perf.fmt_conf(len(idx_vals)),
            "note": "Account-specific evidence only. Fewer than 2 posts in a block = not ranked." if idx_vals else
                    "No measured posts yet - no posting-time recommendation is made."}
+    # best hours per kind of video (car category), when there are enough of that kind - a drift video and a
+    # supercar fly-by do not need to share one best time
+    by_cat: dict[str, list[tuple[int, float]]] = defaultdict(list)
+    for m in posts:
+        cat = ((m.tags or {}).get("category") or {})
+        cat = cat.get("value") if isinstance(cat, dict) else cat
+        if not cat or m.id not in cmp or not med:
+            continue
+        by_cat[str(cat)].append(((m.timestamp + BAHRAIN_OFFSET).hour, cmp[m.id][0] / med))
+    cats = []
+    for cat, vals in by_cat.items():
+        if len(vals) < 6:
+            continue
+        blocks3: dict[int, list[float]] = defaultdict(list)
+        for h, r in vals:
+            blocks3[h // 3].append(r)
+        best = sorted(((median(v), len(v), b) for b, v in blocks3.items() if len(v) >= 2), reverse=True)[:2]
+        if best:
+            cats.append({"category": cat, "posts": len(vals),
+                         "best": [{"start_hour": b * 3, "end_hour": b * 3 + 3, "relative_median": round(r, 2), "n": n}
+                                  for r, n, b in best]})
+    out["by_category"] = sorted(cats, key=lambda c: -c["posts"])
     row = db.get(Setting, "intel.posting_times")
     if row:
         row.value = out

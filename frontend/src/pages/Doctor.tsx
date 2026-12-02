@@ -32,6 +32,34 @@ export default function Doctor() {
         </div>
         <div className="mt-2 text-xs text-muted" dir="auto">The app does this by itself every 2 hours: a fresh winner gets a "part 2" idea in Ideas and a notification while it is still moving; a fresh weak one gets a notification with the reason. Posting, recutting and reposting stay with you.</div>
       </Card>
+      {!!data?.series?.length && (
+        <Card title="Part 1 vs Part 2 · الأجزاء">
+          <div className="space-y-2 text-sm">
+            {data.series.map((g: any) => (
+              <div key={g.name} className="rounded-lg bg-surface2 p-2" dir="auto">
+                <div className="font-medium">{g.name}</div>
+                <div className="flex flex-wrap gap-3 text-xs">
+                  {g.parts.map((p: any) => <a key={p.id} href={p.permalink} target="_blank" rel="noreferrer" className="num">Part {p.part}: {fmt(p.views)} views{p.views_vs_usual != null && ` (${p.views_vs_usual}x)`}</a>)}
+                </div>
+              </div>
+            ))}
+            <div className="text-[11px] text-muted">Grouped from captions that say "part 2 / pt 2 / الجزء الثاني".</div>
+          </div>
+        </Card>
+      )}
+      {!!data?.times_by_category?.length && (
+        <Card title="Best time by kind of video · أحسن وقت حسب نوع الفيديو">
+          <div className="flex flex-wrap gap-2 text-xs">
+            {data.times_by_category.map((c: any) => (
+              <div key={c.category} className="rounded-lg bg-surface2 px-3 py-2">
+                <b>{c.category}</b> <span className="text-muted">({c.posts} posts)</span>
+                {c.best.map((b: any, i: number) => <div key={i} className="num">{b.start_hour}:00–{b.end_hour}:00 · ×{b.relative_median} (n={b.n})</div>)}
+              </div>
+            ))}
+          </div>
+          <div className="mt-1 text-[11px] text-muted">Bahrain time, from your own posts of that kind (×1 = your usual views).</div>
+        </Card>
+      )}
       {!items.length ? <Empty>No Reels in this group.</Empty> : items.map((r: any) => (
         <Card key={r.id}>
           <div className="flex gap-3">

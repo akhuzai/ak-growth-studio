@@ -24,6 +24,27 @@ export default function Audience() {
           <ResponsiveContainer width="100%" height={260}><BarChart layout="vertical" data={(data.intents || []).map(([k, v]: any) => ({ k, v }))}><XAxis type="number" tick={{ fill: "var(--muted)", fontSize: 10 }} /><YAxis type="category" dataKey="k" width={150} tick={{ fill: "var(--muted)", fontSize: 10 }} /><Tooltip contentStyle={{ background: "var(--surface)" }} /><Bar dataKey="v" fill="#E52545" radius={[0, 6, 6, 0]} /></BarChart></ResponsiveContainer>
         </Card>
       </div>
+      <Tagged />
     </Page>
+  );
+}
+
+// posts by other accounts that tagged @akhuzai (official /tags edge; read-only - the app never acts on others' posts)
+function Tagged() {
+  const { data } = useApi<any>("/api/tagged");
+  return (
+    <Card title="Posts that tag you · البوستات اللي تاقّتك">
+      {data?.items?.length ? (
+        <div className="space-y-1 text-sm">
+          {data.items.slice(0, 40).map((r: any) => (
+            <div key={r.id} className="flex flex-wrap items-center gap-2 border-b border-line/60 pb-1" dir="auto">
+              <b>@{r.username || "?"}</b><span className="text-xs text-muted">{r.type} · {(r.timestamp || "").slice(0, 10)} · ♥ {r.likes ?? "N/A"} · 💬 {r.comments ?? "N/A"}</span>
+              <span className="min-w-0 flex-1 truncate text-xs">{r.caption}</span>
+              {r.permalink && <a className="text-xs text-accent2" href={r.permalink} target="_blank" rel="noreferrer">open</a>}
+            </div>
+          ))}
+        </div>
+      ) : <Empty>{data?.note || "No posts tag you yet."}</Empty>}
+    </Card>
   );
 }

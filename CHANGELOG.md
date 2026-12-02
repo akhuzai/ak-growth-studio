@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.15 — 2026-12-03
+The owner picked ideas 1, 3, 4 and 5 (no phone alerts) and asked for more without asking.
+- **Posts that tag you · البوستات اللي تاقّتك (Audience page).** Public posts by other accounts that tag @akhuzai, from the official `/tags` edge (Facebook Login), with likes, comments and a link. Read-only: the app never likes or comments on other people's posts.
+- **Best time by kind of video (Video Doctor).** For each car category with at least 6 measured posts, the two best 3-hour blocks (Bahrain time) relative to the owner's usual views, with n.
+- **Part 1 vs Part 2 (Video Doctor).** Captions that say part 2 / pt 2 / الجزء الثاني are grouped, so the owner sees whether the follow-up did better or worse.
+- **Recurring questions → video ideas** already exists as Audience Requests (3+ different commenters → an idea).
+- Extra:
+  - the Daily Command Center shows this week's strongest and weakest Reel with the reason and the next step;
+  - the doctor adds what the app's own video analysis saw: "N s long" when people left early, and "little motion in the first 3 s" when they skipped.
+- Tests: part detection.
+
 ## 2.0.14 — 2026-12-03
 - **Video Doctor · دكتور الفيديو (new page, Overview).** For every Reel: the verdict (🔥 winner / below usual / normal / too early) and why, from its real funnel numbers against the owner's own other Reels:
   - skipped in the first 3 s (weak opening);

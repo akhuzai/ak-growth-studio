@@ -269,3 +269,10 @@ def test_video_doctor_explains_a_weak_and_a_winning_reel(db, connected):
     doctor.act(db)  # second run: no duplicate idea
     db.commit()
     assert db.query(Idea).filter_by(related_media_id=win.id).count() == 1
+
+
+def test_part_detection_for_series():
+    from akgs.intel.doctor import _part
+    assert _part("M5 F90 fly by part 2 🔥 #bmw") == ("m5 f90 fly by", 2)
+    assert _part("درفت الجزء الثاني ما شاء الله")[1] == 2
+    assert _part("too close") is None
