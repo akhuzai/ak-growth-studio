@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.13 — 2026-12-02
+- **Windows: the app opened MediaVault under the AK Growth Studio name.** Both apps use port 8765 by default. The desktop shell took any open port as "our service is already running" and showed whatever answered there. The shell now asks `/api/ping` and accepts the answer only when it says "AK Growth Studio". If another program holds the port, AK Growth Studio moves to the first free port from 8766 to 8799, saves it in its own `config.json`, and starts there. MediaVault is not touched.
+- **Account Health problem list.** Problems from before the current version started (already fixed by the update) are hidden and counted, with a button to show them. When nothing new happened it says "No problems since this version started ✓".
+- Live check (built-in browser, 2.0.12 running since 12:41 UTC): no failed job. The only new entry is the one-time start-up repair that switched Reels views/reach back on. Viral Radar now lists 191 posts. The comment-count probe works: one sweep saw 2 changed posts and found 1 new comment. Views of "possible trial" reels stay N/A, because Instagram returns no insights for them.
+
 ## 2.0.12 — 2026-12-02
 Checked live in the built-in browser: no job failed in 36 h, the queue is empty, comments are checked every minute, and replies are posted in the commenter's language (Spanish, Portuguese and Arabic seen).
 - **Reels views were N/A everywhere, and Viral Radar and Content DNA stayed empty.** Before 2.0.9, probing the metrics of the deleted post marked every metric "unsupported" for all Reels, so views and reach were never asked again. Core metrics (views, reach, likes, comments, shares, saved, interactions) are now never remembered as unsupported. A failing probe on a deleted post marks only that post. At start-up the wrong list is cleaned and all posts are measured again.

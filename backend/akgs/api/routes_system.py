@@ -806,7 +806,16 @@ def system_logs(lines: int = 300, db: Session = Depends(get_db)):
     failures = [{"ts": iso(a.ts), "agent": a.agent, "task": a.task, "status": a.status, "error": mask_secrets(a.error or "")[:600]}
                 for a in db.query(ActivityLog).filter(ActivityLog.status.in_(("failed", "warn", "blocked")))
                 .order_by(ActivityLog.ts.desc()).limit(50)]
-    return {"log_file": str(path), "lines": [mask_secrets(x) for x in tail], "recent_problems": failures}
+    # owner: "look at the problems that show" - most were from before the last update (already fixed);
+    # mark them so the page shows only what happened since this version started
+    from datetime import datetime, timezone
+    from ..app_state import state
+    started = (datetime.fromtimestamp(state.started_at, timezone.utc).replace(tzinfo=None)
+               if getattr(state, "started_at", None) else None)
+    for f in failures:
+        f["before_restart"] = bool(started and f["ts"] and f["ts"] < iso(started))
+    return {"log_file": str(path), "lines": [mask_secrets(x) for x in tail], "recent_problems": failures,
+            "started_at": iso(started) if started else None, "version": __version__}
 
 
 @router.get("/system")

@@ -29,15 +29,20 @@ export default function Health() {
 function LogCard() {
   const { data, reload } = useApi<any>("/api/system/logs?lines=200");
   const [open, setOpen] = useState(false);
+  const [showOld, setShowOld] = useState(false);
   return (
     <Card title="Recent problems & server log" right={<Button small onClick={reload}>Refresh</Button>}>
-      {data?.recent_problems?.length ? (
+      {(() => { const old = (data?.recent_problems || []).filter((p: any) => p.before_restart).length;
+        return old ? <div className="mb-2 flex items-center gap-2 text-xs text-muted" dir="auto">
+          {old} older problem(s) from before version {data?.version} started (most are fixed by the update) · مشاكل قديمة قبل التحديث
+          <button className="text-accent2" onClick={() => setShowOld(!showOld)}>{showOld ? "Hide · اخفها" : "Show · اعرضها"}</button></div> : null; })()}
+      {(data?.recent_problems || []).filter((p: any) => showOld || !p.before_restart).length ? (
         <div className="max-h-64 space-y-1 overflow-y-auto text-xs">
-          {data.recent_problems.slice(0, 25).map((p: any, i: number) => (
-            <div key={i} className="border-b border-line/60 pb-1"><span className="text-muted">{bh(p.ts)}</span> <Badge tone={p.status === "failed" ? "bad" : "warn"}>{p.status}</Badge> <b>{p.task}</b> <span className="text-muted">({p.agent})</span>{p.error && <div className="font-mono text-[11px] text-muted" dir="ltr">{p.error.slice(0, 300)}</div>}</div>
+          {(data.recent_problems || []).filter((p: any) => showOld || !p.before_restart).slice(0, 25).map((p: any, i: number) => (
+            <div key={i} className={`border-b border-line/60 pb-1 ${p.before_restart ? "opacity-50" : ""}`}><span className="text-muted">{bh(p.ts)}</span> <Badge tone={p.status === "failed" ? "bad" : "warn"}>{p.status}</Badge> <b>{p.task}</b> <span className="text-muted">({p.agent})</span>{p.error && <div className="font-mono text-[11px] text-muted" dir="ltr">{p.error.slice(0, 300)}</div>}</div>
           ))}
         </div>
-      ) : <div className="text-sm text-ok">No recent problems.</div>}
+      ) : <div className="text-sm text-ok">No problems since this version started · ما في مشاكل من بعد التحديث ✓</div>}
       <button className="mt-2 text-xs text-accent2" onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} server log ({data?.lines?.length ?? 0} lines)</button>
       {open && <pre className="mt-2 max-h-80 overflow-auto rounded bg-surface2 p-2 text-[10px] leading-4" dir="ltr">{(data?.lines || []).join("\n") || "(empty)"}</pre>}
       <div className="mt-1 text-[10px] text-muted">{data?.log_file} · passwords, tokens and keys are hidden.</div>

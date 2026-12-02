@@ -5,4 +5,4 @@ Permanent rule: this application never accesses Instagram Direct Messages.
 See akgs.policy for the backend enforcement.
 """
 
-__version__ = "2.0.12"
+__version__ = "2.0.13"

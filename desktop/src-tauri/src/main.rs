@@ -78,10 +78,66 @@ fn endpoint() -> (u16, &'static str) {
     (port, if https { "https" } else { "http" })
 }
 
-fn backend_up() -> bool {
-    let (port, _) = endpoint();
+#[derive(PartialEq)]
+enum PortOwner { Free, Akgs, Other }
+
+/// Who answers on this port? Windows owner report: MediaVault also uses 8765, and the AK Growth Studio window
+/// showed MediaVault under this app's name, because an open port was taken as "our service is running".
+fn port_owner(port: u16, scheme: &str) -> PortOwner {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok()
+    let mut s = match TcpStream::connect_timeout(&addr, Duration::from_millis(400)) {
+        Ok(s) => s,
+        Err(_) => return PortOwner::Free,
+    };
+    if scheme == "https" {
+        return PortOwner::Akgs; // only we switch our own port to https
+    }
+    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+    if s.write_all(b"GET /api/ping HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").is_err() {
+        return PortOwner::Other;
+    }
+    let mut body = Vec::new();
+    let mut buf = [0u8; 1024];
+    while body.len() < 8192 {
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => body.extend_from_slice(&buf[..n]),
+        }
+    }
+    let txt = String::from_utf8_lossy(&body);
+    if txt.contains("AK Growth Studio") {
+        PortOwner::Akgs
+    } else if body.is_empty() {
+        PortOwner::Akgs // ours, busy starting up (accepts but has not answered yet)
+    } else {
+        PortOwner::Other
+    }
+}
+
+fn backend_up() -> bool {
+    let (port, scheme) = endpoint();
+    port_owner(port, scheme) == PortOwner::Akgs
+}
+
+/// Another program holds our port: move AK Growth Studio to the first free port and remember it in config.json
+/// (the service reads its port from there, and so does this shell).
+fn move_off_taken_port() {
+    let (port, scheme) = endpoint();
+    if port_owner(port, scheme) != PortOwner::Other {
+        return;
+    }
+    let path = data_dir().join("config.json");
+    let mut v: serde_json::Value = std::fs::read_to_string(&path).ok()
+        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}));
+    for p in 8766u16..8800 {
+        if port_owner(p, "http") == PortOwner::Free {
+            v["port"] = serde_json::json!(p);
+            let _ = std::fs::create_dir_all(data_dir());
+            let _ = std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap_or_default());
+            return;
+        }
+    }
 }
 
 /// A real answer from the service (/api/ping), not just an open port: a stuck process still accepts connections.
@@ -112,6 +168,7 @@ fn start_backend(app: &AppHandle) -> Result<(), String> {
     if backend_up() {
         return Ok(()); // already running (OS service or previous instance)
     }
+    move_off_taken_port();
     *STARTED_AT.lock().unwrap() = Some(Instant::now());
     if let Some((py, rt)) = bundled_runtime() {
         let ext = if cfg!(windows) { ".exe" } else { "" };
