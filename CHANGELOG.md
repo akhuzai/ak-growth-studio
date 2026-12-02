@@ -7,7 +7,10 @@ Checked live in the built-in browser: no job failed in 36 h, the queue is empty,
 - **Sidebar.** Pages that need extra setup or are rarely used (Publish Next, Editor, DNA, Calendar, Trends, Competitors, Experiments, Planner, Sponsors, Reports, Agents, Security, Backup, Network) moved under a collapsible "More tools · أدوات ثانية".
 - **Cut AI answers.** A comment classification cut mid-JSON ("Unterminated string") gets a second call with more room, and the classifier limit went from 500 to 900 tokens. Both calls are counted in costs.
 - **Unrepliable threads.** When Instagram says "This API call does not support the requested response format" on a thread reply, the reply is cancelled quietly. There is no "needs you" alert, because the owner cannot fix it.
-- Tests: metrics repair, retry of a cut answer, and refresh pulling the scheduled run forward.
+- **New comments are noticed in about a minute on every post.** Measured live: once a comment was seen, the like came within 1 min and the reply about 2 min later. The slow part was *seeing* it. Older posts were checked only every 15–60 min, and new replies inside threads ("@akhuzai 🔥🔥") were found 3–5.5 h late. Each minute's check now asks Instagram for the comment count of the latest 100 posts in one call (300 posts every 10 min). A post whose count went up is read right away, and deeper, so a reply in an old thread is found.
+- **Replies no longer stop mid-day.** The comment agent had a fixed $0.50/day AI limit, and Sonnet replies (~$0.016 each) hit it, leaving comments with only a like ("AI unavailable or over budget"). It may now use 60% of the owner's daily budget (an owner override still wins). Near that limit it switches to Haiku so every comment still gets a reply. Comments skipped for the budget get their reply automatically within 30 min once AI is available again.
+- The wait for a manual owner reply before an auto-reply went from 90 s to 30 s.
+- Tests: metrics repair, retry of a cut answer, refresh pulling the scheduled run forward, a thread reply on an old post found in the next minute, the budget scaling with the owner's budget, and the automatic retry of budget skips.
 
 ## 2.0.11 — 2026-11-30
 Live log on the owner's Mac (2.0.10) showed three red items:

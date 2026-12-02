@@ -187,3 +187,48 @@ def test_refresh_all_pulls_the_waiting_scheduled_run_forward(db):
     assert "ig_account_snapshot" in r["already_running"]
     assert db.get(Job, j.id).run_after <= utcnow()
     assert db.query(Job).filter_by(kind="ig_account_snapshot").count() == 1
+
+
+def test_a_new_reply_on_an_old_post_is_found_in_the_next_minute(db, connected, meta):
+    """Live 2026-12-02: replies inside threads on older posts were seen 3-5 hours late."""
+    from datetime import timedelta
+    from akgs.ig import sync
+    from akgs.models import Media, utcnow
+    meta.add_media(1, age_h=24 * 30)            # 'mature' post: normally its comments are checked hourly
+    sync.incremental_sync(db)
+    db.commit()
+    m = db.query(Media).one()
+    m.features = {**(m.features or {}), "comments_baselined": True}
+    top = meta.add_comment(m.ig_media_id, "Insane footage", username="u1", age_min=30)
+    m.next_comments_at = None
+    db.commit()
+    sync.comments_sweep(db)                      # first look: learns the count, schedules the post an hour away
+    db.commit()
+    assert db.get(Media, m.id).next_comments_at > utcnow() + timedelta(minutes=30)
+    meta.add_comment(m.ig_media_id, "@akhuzai 🔥🔥", username="u2", age_min=0, parent=top["id"])
+    r = sync.comments_sweep(db)
+    db.commit()
+    assert r["changed_posts"] == 1 and r["new_live"] == 1
+    assert db.query(Comment).filter_by(username="u2").count() == 1
+
+
+def test_comment_agent_budget_scales_with_owner_budget(db):
+    from akgs.ai import router as ai
+    settings.set_(db, "ai.daily_budget_usd", 2.0)
+    assert ai.agent_daily_budget(db, "comment_understanding") == 1.2       # 60% of $2, not a fixed $0.50
+    settings.set_(db, "ai.agent_budgets_usd", {"comment_understanding": 0.3})
+    assert ai.agent_daily_budget(db, "comment_understanding") == 0.3       # owner override wins
+
+
+def test_comments_skipped_for_budget_are_retried_automatically(db):
+    from akgs.comments import engine
+    from akgs.models import Job, utcnow
+    settings.set_(db, "ai.daily_budget_usd", 2.0)
+    settings.set_(db, "ai.monthly_budget_usd", 30.0)
+    c = Comment(ig_comment_id="b1", text="Can we get another video?", origin="live", process_state="done", needs_owner=True,
+                reply_status="none", received_at=utcnow(),
+                decision_reason="content_request; drafting chose like-only (AI unavailable or over budget - needs your reply)")
+    db.add(c)
+    db.commit()
+    assert engine.retry_ai_skips(db) == 1
+    assert c.process_state == "new" and db.query(Job).filter_by(kind="comment_process").count() == 1

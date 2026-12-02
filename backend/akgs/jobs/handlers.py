@@ -167,6 +167,9 @@ def h_comment_reconcile(ctx: JobContext):
         _graph_guard(ctx, e)
     if r.get("new_live"):
         ctx.log("Missed comments reconciled", result=f"{r['new_live']} new comment(s) found", source="instagram_graph_api")
+    r["ai_retries"] = cengine.retry_ai_skips(ctx.db)
+    if r["ai_retries"]:
+        ctx.log("Replies retried", result=f"{r['ai_retries']} comment(s) skipped earlier (AI budget/unavailable) sent to AI again")
     return r
 
 

@@ -257,6 +257,27 @@ def catch_up(db: Session, hours: int = 48, limit: int = 3000, dry_run: bool = Fa
     return {"queued": len(rows), "hours": hours}
 
 
+def retry_ai_skips(db: Session, hours: int = 48, limit: int = 60) -> int:
+    """Comments left without a reply because the AI budget was reached / AI was down get their reply later by
+    themselves once AI is available again (owner: "sometimes it just won't reply")."""
+    from ..ai import router as ai_router
+    b = ai_router.budget_status(db)
+    if b.get("daily_exhausted") or b.get("monthly_exhausted") or b.get("daily_budget", 0) <= 0:
+        return 0
+    since = utcnow() - timedelta(hours=hours)
+    rows = (db.query(Comment).filter(Comment.origin == "live", Comment.process_state == "done",
+                                     Comment.from_owner.is_(False), Comment.deleted.is_(False),
+                                     Comment.received_at >= since, Comment.needs_owner.is_(True),
+                                     Comment.reply_status.in_(("none", "cancelled")) | Comment.reply_status.is_(None))
+            .order_by(Comment.received_at.desc()).limit(limit * 3).all())
+    rows = [c for c in rows if re.search(r"AI unavailable|over budget", c.decision_reason or "")][:limit]
+    from ..jobs.core import enqueue
+    for c in rows:
+        c.process_state = "new"
+        enqueue(db, "comment_process", {"comment_id": c.id}, priority=7, dedupe_key=f"cproc:{c.id}")
+    return len(rows)
+
+
 def label_unlabelled_history(db: Session, limit: int = 2000) -> int:
     rows = db.query(Comment).filter(Comment.process_state == "learning_only", Comment.from_owner.is_(False),
                                     Comment.language.is_(None)).limit(limit).all()

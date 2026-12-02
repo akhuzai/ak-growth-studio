@@ -26,7 +26,7 @@ DEFAULTS: dict[str, Any] = {
     "comments.auto_reply": True,
     "comments.follow_up_replies": False,
     "comments.moderation": False,  # hiding obvious spam - separately authorized
-    "comments.reply_grace_seconds": 90,  # wait for a manual owner reply before posting
+    "comments.reply_grace_seconds": 30,  # was 90: owner wants replies fast  # wait for a manual owner reply before posting
     "comments.max_replies_per_thread": 2,
     "comments.max_ai_replies_per_hour": 30,
     "comments.max_likes_per_hour": 120,

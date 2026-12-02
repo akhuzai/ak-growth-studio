@@ -107,6 +107,13 @@ def _smart_model(db: Session, c: Comment, u: dict) -> str | None:
     route = ai.resolve_route(db, "comment_reply")
     if not smart or not route or route[0] != "anthropic" or route[1] == smart:
         return None
+    # near the budget, stay on the cheap model so every comment still gets a reply instead of hitting the wall
+    try:
+        budget = ai.agent_daily_budget(db, "comment_understanding")
+        if budget > 0 and ai.spent_since(db, ai._day_start(), "comment_understanding") > 0.7 * budget:
+            return None
+    except Exception:  # noqa: BLE001 - budget lookup must never stop a reply
+        pass
     text = (c.text or "").strip()
     if is_emoji_only(text) or (u.get("intent") in SIMPLE_INTENTS and len(text.split()) <= 4):
         return None

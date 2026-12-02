@@ -61,6 +61,21 @@ def _month_start() -> datetime:
     return datetime(now.year, now.month, 1) - timedelta(hours=3)
 
 
+def agent_daily_budget(db: Session, agent: str, spec=None) -> float:
+    """An owner override wins. Otherwise the agent default - except the comment agent, which replies to every
+    comment and may use up to 60% of the owner's daily budget (a fixed $0.50 cut replies off mid-day)."""
+    if spec is None:
+        from ..agents import AGENTS
+        spec = AGENTS.get(agent)
+    overrides = settings.get(db, "ai.agent_budgets_usd") or {}
+    if agent in overrides:
+        return float(overrides[agent])
+    base = spec.daily_budget_usd if spec else 0.1
+    if agent == "comment_understanding":
+        return max(base, 0.6 * float(settings.get(db, "ai.daily_budget_usd") or 0))
+    return base
+
+
 def budget_status(db: Session) -> dict:
     daily = float(settings.get(db, "ai.daily_budget_usd") or 0)
     monthly = float(settings.get(db, "ai.monthly_budget_usd") or 0)
@@ -71,7 +86,7 @@ def budget_status(db: Session) -> dict:
         if not spec.uses_ai:
             continue
         per_agent[key] = {"spent_today": round(spent_since(db, _day_start(), key), 4),
-                          "budget": float(overrides.get(key, spec.daily_budget_usd))}
+                          "budget": agent_daily_budget(db, key, spec)}
     return {"daily_budget": daily, "monthly_budget": monthly, "spent_today": round(d, 4), "spent_month": round(m, 4),
             "daily_exhausted": daily <= 0 or d >= daily, "monthly_exhausted": monthly <= 0 or m >= monthly,
             "per_agent": per_agent}
@@ -132,7 +147,7 @@ def call(db: Session, *, agent: str, purpose: str, system: str, user: str, schem
     if b["monthly_exhausted"] or (b["monthly_budget"] > 0 and b["spent_month"] + projected > b["monthly_budget"]):
         raise BudgetExceeded("Monthly AI budget reached")
     spec = AGENTS.get(agent)
-    agent_budget = float((settings.get(db, "ai.agent_budgets_usd") or {}).get(agent, spec.daily_budget_usd if spec else 0.1))
+    agent_budget = agent_daily_budget(db, agent, spec)
     if spent_since(db, _day_start(), agent) + projected > agent_budget:
         raise BudgetExceeded(f"Agent '{agent}' daily AI budget reached")
 

@@ -342,6 +342,34 @@ def mark_media_gone(m: Media, why: str) -> None:
     m.next_metrics_at = utcnow() + timedelta(days=3650)
 
 
+def detect_comment_changes(db: Session, acct: IGAccount, client: GraphClient, pages: int = 1) -> dict[int, int]:
+    """One cheap call: comments_count of the latest posts. A post whose count went up has a new comment or a new
+    reply in a thread - check it now instead of waiting for its polling tier (owner: "likes and replies take
+    very long"; live: replies inside threads on older posts were seen 3-5 hours late)."""
+    changed: dict[int, int] = {}
+    n = 0
+    for items, cursor in client.paginate(f"{acct.ig_user_id}/media", fields="id,comments_count", limit=100):
+        n += 1
+        for d in items:
+            cc = d.get("comments_count")
+            if not isinstance(cc, int):
+                continue
+            m = db.query(Media).filter_by(ig_media_id=str(d.get("id"))).first()
+            if m is None or (m.features or {}).get("deleted_on_instagram"):
+                continue
+            # own baseline (not comments_count, which the 10-minute post sync also updates)
+            seen_cc = (m.features or {}).get("cc_seen")
+            if seen_cc is None:
+                m.features = {**(m.features or {}), "cc_seen": cc}
+            elif cc > seen_cc:
+                changed[m.id] = cc   # stored only after the post was synced, so a failure is retried next minute
+            elif cc < seen_cc:
+                m.features = {**(m.features or {}), "cc_seen": cc}  # comments deleted
+        if cursor is None or n >= pages:
+            break
+    return changed
+
+
 def comments_sweep(db: Session, media_id: int | None = None, limit: int = 15) -> dict:
     acct = active_account(db)
     if not acct:
@@ -349,16 +377,30 @@ def comments_sweep(db: Session, media_id: int | None = None, limit: int = 15) ->
     client = client_for(db, acct)
     now = utcnow()
     q = db.query(Media).filter(Media.account_id == acct.id, Media.is_story.is_(False))
+    changed: dict[int, int] = {}
     if media_id:
         targets = q.filter(Media.id == media_id).all()
     else:
-        targets = q.filter((Media.next_comments_at.is_(None)) | (Media.next_comments_at <= now)) \
+        try:
+            # every ~10 min look further back (300 posts), otherwise the latest 100
+            deep = now.minute % 10 == 0
+            changed = detect_comment_changes(db, acct, client, pages=3 if deep else 1)
+        except GraphError as e:
+            if e.kind == "token":
+                raise
+            changed = {}
+        due = q.filter((Media.next_comments_at.is_(None)) | (Media.next_comments_at <= now)) \
             .order_by(Media.next_comments_at.asc().nullsfirst()).limit(limit).all()
-    tot = {"media": 0, "new_live": 0, "deleted": 0, "posts_gone": 0}
+        first = q.filter(Media.id.in_(list(changed))).all() if changed else []
+        targets = first + [m for m in due if m.id not in changed]
+    tot = {"media": 0, "new_live": 0, "deleted": 0, "posts_gone": 0, "changed_posts": len(changed)}
     targets = [m for m in targets if not (m.features or {}).get("deleted_on_instagram")]
     for m in targets:
         try:
-            r = sync_comments_for(db, m, client)
+            # a post flagged by its comment count is read deeper, so a new reply in an old thread is found
+            r = sync_comments_for(db, m, client, max_pages=20 if m.id in changed else 4)
+            if m.id in changed:
+                m.features = {**(m.features or {}), "cc_seen": changed[m.id]}
         except GraphError as e:
             if media_gone(e):
                 # the post was deleted (or archived) on Instagram: stop polling it instead of failing the whole
