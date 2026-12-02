@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.12 — 2026-12-02
+Checked live in the built-in browser: no job failed in 36 h, the queue is empty, comments are checked every minute, and replies are posted in the commenter's language (Spanish, Portuguese and Arabic seen).
+- **Reels views were N/A everywhere, and Viral Radar and Content DNA stayed empty.** Before 2.0.9, probing the metrics of the deleted post marked every metric "unsupported" for all Reels, so views and reach were never asked again. Core metrics (views, reach, likes, comments, shares, saved, interactions) are now never remembered as unsupported. A failing probe on a deleted post marks only that post. At start-up the wrong list is cleaned and all posts are measured again.
+- **Refresh button.** It now spins at once, says "قاعد يحدّث", waits until Instagram has been checked, then reloads every open page and says "✓ تم التحديث" (or shows the error). The backend pulls the waiting scheduled run forward instead of queuing a duplicate.
+- **Sidebar.** Pages that need extra setup or are rarely used (Publish Next, Editor, DNA, Calendar, Trends, Competitors, Experiments, Planner, Sponsors, Reports, Agents, Security, Backup, Network) moved under a collapsible "More tools · أدوات ثانية".
+- **Cut AI answers.** A comment classification cut mid-JSON ("Unterminated string") gets a second call with more room, and the classifier limit went from 500 to 900 tokens. Both calls are counted in costs.
+- **Unrepliable threads.** When Instagram says "This API call does not support the requested response format" on a thread reply, the reply is cancelled quietly. There is no "needs you" alert, because the owner cannot fix it.
+- Tests: metrics repair, retry of a cut answer, and refresh pulling the scheduled run forward.
+
 ## 2.0.11 — 2026-11-30
 Live log on the owner's Mac (2.0.10) showed three red items:
 - **Replying to a reply in a thread failed with "(#100) Field is only available for top-level comments".** Instagram threads are one level deep, so the reply now goes into the parent thread and starts with "@username", the way the Instagram app does it. The owner-already-replied check also looks in the parent thread, counting only owner replies addressed to that person.

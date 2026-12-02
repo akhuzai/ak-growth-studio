@@ -119,12 +119,21 @@ class AnthropicProvider(Provider):
             raise AIError("anthropic connection error") from e
         if resp.stop_reason == "refusal":
             raise AIError("model declined the request")
+        if resp.stop_reason == "max_tokens" and kwargs["max_tokens"] < 4000:
+            # the answer was cut mid-JSON ("Unterminated string"): ask once more with room to finish
+            kwargs["max_tokens"] = min(4000, kwargs["max_tokens"] * 2)
+            cut_in, cut_out = resp.usage.input_tokens, resp.usage.output_tokens  # the cut call is paid too
+            try:
+                resp = client.messages.create(**kwargs)
+            except anthropic.APIError as e:
+                raise AIError(f"anthropic API error: {e}") from e
         text = next((b.text for b in resp.content if getattr(b, "type", "") == "text"), "")
         u = resp.usage
         # count cache writes (1.25x) and cache reads (0.1x) as their price-equivalent input tokens so costs stay true
         eff_in = (u.input_tokens + round(1.25 * (getattr(u, "cache_creation_input_tokens", 0) or 0))
                   + round(0.1 * (getattr(u, "cache_read_input_tokens", 0) or 0)))
-        return AIResult(_parse_json(text), eff_in, u.output_tokens,
+        extra_in, extra_out = (locals().get("cut_in", 0), locals().get("cut_out", 0))
+        return AIResult(_parse_json(text), eff_in + extra_in, u.output_tokens + extra_out,
                         getattr(resp, "model", model), self.name, text)
 
 

@@ -648,6 +648,12 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
                 _sync_status(c, a)
                 stats["cancelled"] += 1
                 continue
+            if a.action == "reply" and re.search(r"does not support the requested response format|only available for top-level", str(e), re.I):
+                # Instagram will not take a reply on this thread (parent removed/restricted): nothing the owner can fix
+                a.status, a.cancel_reason = "cancelled", "Instagram does not allow a reply on this thread"
+                _sync_status(c, a)
+                stats["cancelled"] += 1
+                continue
             if a.action == "like" and e.kind == "permission":
                 igacct.set_cap(db, "comment_likes", "requires_app_review", f"probe: {e}")
             if e.kind in ("throttled", "network", "transient") and a.attempts < 5:

@@ -25,7 +25,7 @@ const pages = {
   notifications: P(() => import("./pages/Notifications")),
 };
 
-type NavItem = { to: string; label: string; icon: any; page: keyof typeof pages };
+type NavItem = { to: string; label: string; icon: any; page: keyof typeof pages; extra?: boolean };
 const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Overview", items: [
     { to: "/", label: "Daily Command Center", icon: Home, page: "today" },
@@ -34,11 +34,11 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Content", items: [
     { to: "/reels", label: "Reels Intelligence", icon: Film, page: "reels" },
     { to: "/library", label: "Media Library", icon: LayoutGrid, page: "library" },
-    { to: "/next", label: "Publish Next", icon: Rocket, page: "next" },
-    { to: "/editor", label: "Video Editor", icon: Wand2, page: "editor" },
+    { to: "/next", label: "Publish Next", icon: Rocket, page: "next", extra: true },
+    { to: "/editor", label: "Video Editor", icon: Wand2, page: "editor", extra: true },
     { to: "/captions", label: "Caption Studio", icon: Type, page: "captions" },
-    { to: "/dna", label: "Content DNA", icon: Dna, page: "dna" },
-    { to: "/calendar", label: "Content Calendar", icon: CalendarDays, page: "calendar" },
+    { to: "/dna", label: "Content DNA", icon: Dna, page: "dna", extra: true },
+    { to: "/calendar", label: "Content Calendar", icon: CalendarDays, page: "calendar", extra: true },
     { to: "/trial", label: "Trial Reels", icon: FlaskConical, page: "trial" }] },
   { group: "Community", items: [
     { to: "/comments", label: "Public Comment Center", icon: MessageCircle, page: "comments" },
@@ -47,22 +47,22 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { to: "/voice", label: "Brand Voice", icon: MessagesSquare, page: "voice" }] },
   { group: "Strategy", items: [
     { to: "/chat", label: "AI Chat", icon: Sparkles, page: "chat" },
-    { to: "/trends", label: "Trends", icon: TrendingUp, page: "trends" },
-    { to: "/competitors", label: "Competitor Intelligence", icon: Target, page: "competitors" },
-    { to: "/experiments", label: "Experiments", icon: Brain, page: "experiments" },
-    { to: "/planner", label: "Shooting Planner", icon: Camera, page: "planner" },
-    { to: "/sponsors", label: "Sponsorships", icon: DollarSign, page: "sponsors" },
-    { to: "/reports", label: "Reports", icon: ClipboardList, page: "reports" }] },
+    { to: "/trends", label: "Trends", icon: TrendingUp, page: "trends", extra: true },
+    { to: "/competitors", label: "Competitor Intelligence", icon: Target, page: "competitors", extra: true },
+    { to: "/experiments", label: "Experiments", icon: Brain, page: "experiments", extra: true },
+    { to: "/planner", label: "Shooting Planner", icon: Camera, page: "planner", extra: true },
+    { to: "/sponsors", label: "Sponsorships", icon: DollarSign, page: "sponsors", extra: true },
+    { to: "/reports", label: "Reports", icon: ClipboardList, page: "reports", extra: true }] },
   { group: "System", items: [
     { to: "/setup", label: "Setup · الإعداد", icon: Wand2, page: "setup" },
     { to: "/activity", label: "Autonomous Activity", icon: Activity, page: "activity" },
-    { to: "/agents", label: "Agent Management", icon: Bot, page: "agents" },
+    { to: "/agents", label: "Agent Management", icon: Bot, page: "agents", extra: true },
     { to: "/health", label: "Account Health", icon: Gauge, page: "health" },
     { to: "/automation", label: "Automation Settings", icon: Settings, page: "automation" },
     { to: "/costs", label: "AI Costs", icon: Cpu, page: "costs" },
-    { to: "/security", label: "Security", icon: Shield, page: "security" },
-    { to: "/backup", label: "Backup", icon: HardDrive, page: "backup" },
-    { to: "/network", label: "Network Access", icon: Network, page: "network" }] },
+    { to: "/security", label: "Security", icon: Shield, page: "security", extra: true },
+    { to: "/backup", label: "Backup", icon: HardDrive, page: "backup", extra: true },
+    { to: "/network", label: "Network Access", icon: Network, page: "network", extra: true }] },
 ];
 const MOBILE = [
   { to: "/", label: "Today", icon: Home }, { to: "/comments", label: "Comments", icon: MessageCircle },
@@ -73,6 +73,13 @@ function Shell({ mode, onLogout }: { mode: string; onLogout: () => void }) {
   const { t, lang, setLang, theme, setTheme } = useI18n();
   const loc = useLocation();
   const [more, setMore] = useState(false);
+  const [tools, setTools] = useState(() => { try { return localStorage.getItem("akgs.tools") === "1"; } catch { return false; } });
+  const link = (i: NavItem) => (
+    <NavLink key={i.to} to={i.to} end={i.to === "/"}
+      className={({ isActive }) => `flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-[13px] ${isActive ? "bg-accent/15 font-medium text-fg" : "text-muted hover:bg-surface2 hover:text-fg"}`}>
+      <i.icon size={15} className="shrink-0" />{t(i.label)}
+    </NavLink>
+  );
   const status = useApi<any>("/api/setup/status", [loc.pathname], 30000);
   const notes = useApi<any[]>("/api/notifications?unread=true", [], 30000);
   const autopilot = !!status.data?.autopilot;
@@ -86,17 +93,21 @@ function Shell({ mode, onLogout }: { mode: string; onLogout: () => void }) {
   const needsSetup = status.data && !status.data.completed && !loc.pathname.startsWith("/setup");
   const navList = (
     <nav className="space-y-5">
-      {NAV.map((g) => (
+      {NAV.map((g) => g.items.some((i) => !i.extra) && (
         <div key={g.group}>
           <div className="mb-1 px-3 text-[10px] font-semibold uppercase tracking-widest text-muted">{t(g.group)}</div>
-          {g.items.map((i) => (
-            <NavLink key={i.to} to={i.to} end={i.to === "/"}
-              className={({ isActive }) => `flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-[13px] ${isActive ? "bg-accent/15 font-medium text-fg" : "text-muted hover:bg-surface2 hover:text-fg"}`}>
-              <i.icon size={15} className="shrink-0" />{t(i.label)}
-            </NavLink>
-          ))}
+          {g.items.filter((i) => !i.extra).map(link)}
         </div>
       ))}
+      {/* owner: "many pages are useless or don't work" - pages that need extra setup or are rarely used live here */}
+      <div>
+        <button onClick={() => { setTools(!tools); try { localStorage.setItem("akgs.tools", tools ? "0" : "1"); } catch { /* storage may be off */ } }}
+          className="mb-1 flex w-full items-center justify-between px-3 text-[10px] font-semibold uppercase tracking-widest text-muted hover:text-fg">
+          <span>More tools · أدوات ثانية</span><span>{tools ? "−" : "+"}</span>
+        </button>
+        {(tools || NAV.some((g) => g.items.some((i) => i.extra && loc.pathname === i.to))) &&
+          NAV.flatMap((g) => g.items.filter((i) => i.extra)).map(link)}
+      </div>
     </nav>
   );
   return (
@@ -195,6 +206,8 @@ export default function App() {
 function RefreshAll() {
   const lu = useApi<any>("/api/last-update", [], 15000);
   const [open, setOpen] = useState(false);
+  const [state, setState] = useState<"" | "sending" | "working" | "done" | "error">("");
+  const [msg, setMsg] = useState("");
   const d = lu.data;
   const ago = (t?: string | null) => {
     if (!t) return "—";
@@ -207,20 +220,49 @@ function RefreshAll() {
     ["New posts checked · البوستات", d.posts?.at], ["Post numbers · أرقام البوستات", d.post_metrics?.at], ["Account numbers · أرقام الحساب", d.account?.at],
     ["Last like · آخر لايك", d.last_like_at], ["Last reply · آخر رد", d.last_reply_at], ["Last new comment · آخر كومنت", d.last_comment_at],
   ] : [];
+  // owner: "the refresh button doesn't react and doesn't really refresh" - show each step, wait for the
+  // Instagram checks to finish, then reload every open page
+  const refresh = async () => {
+    if (state === "sending" || state === "working") return;
+    setOpen(true); setState("sending"); setMsg("Asking Instagram… · قاعد يطلب من إنستقرام");
+    try {
+      await post("/api/refresh-all");
+      setState("working"); setMsg("Checking posts, comments and numbers… · قاعد يحدّث");
+      const started = Date.now();
+      let last: any = null;
+      while (Date.now() - started < 90000) {
+        await new Promise((r) => setTimeout(r, 2000));
+        last = await api<any>("/api/last-update");
+        lu.setData(last);
+        if (!["posts", "comments", "likes_replies", "post_metrics", "account"].some((k) => last[k]?.busy)) break;
+      }
+      window.dispatchEvent(new Event("akgs:refresh"));
+      const still = last && ["posts", "comments", "likes_replies", "post_metrics", "account"].some((k) => last[k]?.busy);
+      setState("done");
+      setMsg(still ? "Still working in the background - pages will update by themselves · لا زال يشتغل" : "✓ Updated · تم التحديث");
+    } catch (e: any) {
+      setState("error"); setMsg(`✗ ${e?.message || e}`);
+    }
+  };
+  const spinning = busy || state === "sending" || state === "working";
   return (
-    <div className="relative">
-      <button className="flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-muted hover:bg-surface2" title="Refresh everything now · حدّث كل شي"
-        onClick={async () => { await post("/api/refresh-all"); lu.reload(); setOpen(true); setTimeout(lu.reload, 4000); }}
+    <div className="relative flex items-center">
+      <button className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs hover:bg-surface2 ${state === "error" ? "text-bad" : state === "done" ? "text-ok" : "text-muted"}`}
+        title="Refresh everything now · حدّث كل شي" onClick={refresh} disabled={state === "sending"}
         onContextMenu={(e) => { e.preventDefault(); setOpen(!open); }}>
-        <RefreshCw size={16} className={busy ? "animate-spin" : ""} /><span className="hidden sm:inline">{ago(d?.comments?.at)}</span>
+        <RefreshCw size={18} className={spinning ? "animate-spin" : ""} />
+        <span className="hidden sm:inline">{state === "working" || state === "sending" ? "…" : ago(d?.comments?.at)}</span>
       </button>
-      <button className="text-[10px] text-muted underline-offset-2 hover:underline" onClick={() => setOpen(!open)}>{open ? "▲" : "▼"}</button>
-      {open && d && (
-        <div className="absolute end-0 top-9 z-50 w-72 rounded-xl border border-line bg-surface p-3 text-xs shadow-xl" dir="auto">
+      <button className="px-1 text-[10px] text-muted hover:text-fg" onClick={() => setOpen(!open)}>{open ? "▲" : "▼"}</button>
+      {open && (
+        <div className="absolute end-0 top-10 z-50 w-72 rounded-xl border border-line bg-surface p-3 text-xs shadow-xl" dir="auto">
           <div className="mb-2 font-semibold">Last update from Instagram · آخر تحديث</div>
+          {msg && <div className={`mb-2 rounded-md px-2 py-1 ${state === "error" ? "bg-bad/15 text-bad" : state === "done" ? "bg-ok/15 text-ok" : "bg-surface2"}`}>{msg}</div>}
           {rows.map(([k, t]) => <div key={k} className="flex justify-between gap-2 py-0.5"><span className="text-muted">{k}</span><span className="num">{t ? `${ago(t)} ago` : "—"}</span></div>)}
-          <div className="mt-1 text-muted">Waiting to send: <span className="num">{d.pending_actions}</span>{busy ? " · updating now…" : ""}</div>
-          <button className="mt-2 w-full rounded-lg bg-accent px-2 py-1.5 text-white" onClick={async () => { await post("/api/refresh-all"); lu.reload(); setTimeout(lu.reload, 4000); }}>Refresh everything now · حدّث الحين</button>
+          {d && <div className="mt-1 text-muted">Waiting to send: <span className="num">{d.pending_actions}</span>{busy ? " · updating now…" : ""}</div>}
+          <button className="mt-2 w-full rounded-lg bg-accent px-2 py-1.5 text-white disabled:opacity-50" disabled={spinning} onClick={refresh}>
+            {spinning ? "Updating… · قاعد يحدّث" : "Refresh everything now · حدّث الحين"}
+          </button>
         </div>
       )}
     </div>

@@ -159,7 +159,7 @@ def understand(db: Session, c: Comment, scr: Screen, agent: str = "comment_under
             f"{ai.untrusted(str(ctx), 3000)}\n\nComment to classify:\n{ai.untrusted(c.text, 1500)}")
     try:
         res = ai.call(db, agent=agent, purpose="comment_classification", system=SYSTEM, user=user,
-                      schema=SCHEMA, max_tokens=500)
+                      schema=SCHEMA, max_tokens=900)  # 500 cut long multilingual answers mid-JSON
     except ai.AIUnavailable:
         return base, 0.0
     data = dict(res.data)

@@ -140,4 +140,17 @@ def repair(db: Session) -> list[str]:
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
             row.value = copy.deepcopy(DEFAULTS.get(key))
             fixed.append(f"{key}: {v!r} -> {row.value!r}")
+    # 2.0.12: before 2.0.9 a deleted post made every metric look "unsupported" for its whole media type,
+    # so views/reach of all Reels were never asked again (Viral Radar, DNA and Reels showed N/A).
+    # Core metrics are never remembered as unsupported now; drop what was learned wrongly.
+    from .ig.metrics import CORE_METRICS
+    for row in db.query(Setting).filter(Setting.key.like("metrics.unsupported.%")).all():
+        keep = [m for m in (row.value or []) if m not in CORE_METRICS]
+        if keep != (row.value or []):
+            fixed.append(f"{row.key}: re-enabled {sorted(set(row.value or []) - set(keep))}")
+            row.value = keep
+            from .models import Media  # measure those posts again soon (deleted ones stay parked)
+            for m in db.query(Media).filter(Media.is_story.is_(False)).all():
+                if not (m.features or {}).get("deleted_on_instagram"):
+                    m.next_metrics_at = None
     return fixed

@@ -575,8 +575,16 @@ LAST_UPDATE = {"posts": "ig_incremental_sync", "comments": "comment_sync", "like
 @router.post("/refresh-all")
 def refresh_all(db: Session = Depends(get_db)):
     """Owner button: check Instagram now - new posts, comments, pending likes/replies, metrics, account."""
-    queued = [k for k in REFRESH_ALL if enqueue(db, k, {}, priority=8, dedupe_key=f"sched:{k}", trigger="owner")]
-    return {"queued": queued}
+    # owner: "the refresh button doesn't really refresh" - a job already waiting is pulled forward to now
+    # (enqueue does that on a dedupe hit) and reported, so the button can say what is happening
+    queued, already = [], []
+    for k in REFRESH_ALL:
+        # same dedupe key as the scheduler (sched:<schedule name>), so a waiting scheduled run is pulled to now
+        # instead of a second copy being queued
+        from ..jobs.core import DEFAULT_SCHEDULES
+        name = next((n for n, kind, *_ in DEFAULT_SCHEDULES if kind == k), k)
+        (queued if enqueue(db, k, {}, priority=9, dedupe_key=f"sched:{name}", trigger="owner") else already).append(k)
+    return {"queued": queued, "already_running": already}
 
 
 @router.get("/last-update")

@@ -28,6 +28,8 @@ MEDIA_METRICS: dict[str, dict] = {
 REEL_METRICS = ["views", "reach", "likes", "comments", "shares", "saved", "total_interactions",
                 "ig_reels_avg_watch_time", "ig_reels_video_view_total_time", "reels_skip_rate", "reposts"]
 REEL_OPTIONAL = ["crossposted_views", "facebook_views"]
+# never remembered as "unsupported" for a whole media type: one failing post must not switch them off for all
+CORE_METRICS = {"views", "reach", "likes", "comments", "shares", "saved", "total_interactions"}
 FEED_METRICS = ["views", "reach", "likes", "comments", "shares", "saved", "total_interactions", "follows", "profile_visits"]
 STORY_METRICS = ["views", "reach", "shares", "total_interactions", "follows", "profile_visits"]
 

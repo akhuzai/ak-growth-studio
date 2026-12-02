@@ -425,8 +425,11 @@ def capture_media_metrics(db: Session, m: Media, client: GraphClient) -> dict:
             except GraphError as e2:
                 if e2.kind == "token":
                     raise
+                if media_gone(e2):  # the post itself is gone/inaccessible - says nothing about the metric
+                    mark_media_gone(m, str(e2))
+                    return {"gone": True}
                 errors[metric] = str(e2)[:200]
-                if e2.kind == "unsupported" and m.media_product_type:
+                if e2.kind == "unsupported" and m.media_product_type and metric not in M.CORE_METRICS:
                     unsupported.add(metric)
         settings.set_(db, key, sorted(unsupported))
     if m.media_product_type == "REELS":

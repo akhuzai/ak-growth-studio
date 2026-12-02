@@ -132,3 +132,58 @@ def test_two_syncs_saving_the_same_comment_do_not_fail(db, monkeypatch):
     monkeypatch.setattr(db, "query", stale_query)
     c, is_new = engine.ingest(db, {"id": "dup1", "text": "first"}, media=None, via="poll", historical=False)
     assert c.ig_comment_id == "dup1" and is_new is False
+
+
+def test_core_metrics_are_never_switched_off_for_a_whole_media_type(db):
+    """2.0.12: a deleted post had made 'views' look unsupported for every Reel (Viral Radar/DNA showed nothing)."""
+    from akgs.models import Setting
+    db.add(Setting(key="metrics.unsupported.REELS", value=["views", "reach", "reels_skip_rate"]))
+    db.commit()
+    fixed = settings.repair(db)
+    assert db.get(Setting, "metrics.unsupported.REELS").value == ["reels_skip_rate"]
+    assert any("re-enabled" in f for f in fixed)
+
+
+def test_a_cut_ai_answer_is_asked_again_with_more_room(monkeypatch):
+    calls = []
+
+    class Usage:
+        def __init__(self, i, o):
+            self.input_tokens, self.output_tokens = i, o
+            self.cache_creation_input_tokens = self.cache_read_input_tokens = 0
+
+    class Block:
+        type = "text"
+
+        def __init__(self, t):
+            self.text = t
+
+    class Msgs:
+        def create(self, **kw):
+            calls.append(kw["max_tokens"])
+            if len(calls) == 1:
+                return type("R", (), {"stop_reason": "max_tokens", "content": [Block('{"a": "cut')], "usage": Usage(10, 500), "model": "m"})()
+            return type("R", (), {"stop_reason": "end_turn", "content": [Block('{"a": "ok"}')], "usage": Usage(10, 20), "model": "m"})()
+
+    class Client:
+        def __init__(self, **kw):
+            self.messages = Msgs()
+
+    import anthropic
+    monkeypatch.setattr(anthropic, "Anthropic", Client)
+    res = providers.AnthropicProvider("k", {}).complete("m", providers.AIRequest(system="s", user="u", schema={"type": "object"}, max_tokens=500))
+    assert calls == [500, 1000] and res.data == {"a": "ok"} and res.output_tokens == 520
+
+
+def test_refresh_all_pulls_the_waiting_scheduled_run_forward(db):
+    from datetime import timedelta
+    from akgs.jobs.core import enqueue
+    from akgs.models import Job, utcnow
+    from akgs.api.routes_system import refresh_all
+    j = enqueue(db, "ig_account_snapshot", {}, dedupe_key="sched:account_snapshot", run_after=utcnow() + timedelta(hours=5))
+    db.commit()
+    r = refresh_all(db)
+    db.commit()
+    assert "ig_account_snapshot" in r["already_running"]
+    assert db.get(Job, j.id).run_after <= utcnow()
+    assert db.query(Job).filter_by(kind="ig_account_snapshot").count() == 1

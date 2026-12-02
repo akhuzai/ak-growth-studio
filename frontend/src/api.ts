@@ -66,7 +66,10 @@ export function useApi<T = any>(path: string | null, deps: unknown[] = [], pollM
     load();
     let t: any;
     if (pollMs) t = setInterval(load, pollMs);
-    return () => { alive.current = false; if (t) clearInterval(t); };
+    // the top-bar Refresh button fires this when Instagram data has been fetched: every open page reloads
+    const onRefresh = () => { load(); };
+    window.addEventListener("akgs:refresh", onRefresh);
+    return () => { alive.current = false; if (t) clearInterval(t); window.removeEventListener("akgs:refresh", onRefresh); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, pollMs, ...deps]);
   return { data, error, loading, reload: load, setData };
