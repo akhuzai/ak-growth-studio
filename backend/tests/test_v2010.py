@@ -234,13 +234,16 @@ def test_comments_skipped_for_budget_are_retried_automatically(db):
     assert c.process_state == "new" and db.query(Job).filter_by(kind="comment_process").count() == 1
 
 
-def test_video_doctor_explains_a_weak_and_a_winning_reel(db):
+def test_video_doctor_explains_a_weak_and_a_winning_reel(db, connected):
     """Real-number funnel reading vs the owner's own Reels; nothing invented when numbers are missing."""
     from datetime import timedelta
     from akgs.intel import doctor
+    from akgs.ig.account import active_account
     from akgs.models import Idea, Media, MetricSnapshot, Notification, utcnow
+    acct = active_account(db).id
+
     def reel(i, views, skip, watch, shares, age_h=60):
-        m = Media(ig_media_id=f"r{i}", media_type="VIDEO", media_product_type="REELS", caption=f"car {i}",
+        m = Media(ig_media_id=f"r{i}", account_id=acct, media_type="VIDEO", media_product_type="REELS", caption=f"car {i}",
                   timestamp=utcnow() - timedelta(hours=age_h), is_story=False, features={})
         db.add(m)
         db.flush()

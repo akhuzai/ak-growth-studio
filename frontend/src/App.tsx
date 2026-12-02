@@ -1,8 +1,8 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import {
-  Activity, BarChart3, RefreshCw, Bell, Bot, Brain, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Film, FlaskConical, Gauge, HardDrive, Home, Languages, LayoutGrid, LineChart, Lock, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, Rocket, Settings, Shield, Smartphone, Sparkles, Sun, Target, TrendingUp, Type, Users, Video, Wand2,
-, Stethoscope } from "lucide-react";
+  Activity, BarChart3, RefreshCw, Bell, Bot, Brain, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Film, FlaskConical, Gauge, HardDrive, Home, Languages, LayoutGrid, LineChart, Lock, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, Rocket, Settings, Shield, Smartphone, Sparkles, Sun, Target, TrendingUp, Type, Users, Video, Wand2, Stethoscope,
+} from "lucide-react";
 import { api, post, setCsrf, useApi } from "./api";
 import { useI18n } from "./i18n";
 import { ErrorBoundary, Loading, Toggle } from "./components/ui";
