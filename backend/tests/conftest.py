@@ -146,7 +146,8 @@ class FakeMeta:
             page = self.media[start:start + limit]
             for d in page:  # like the real API: comments_count includes replies in threads
                 cs = self.comments.get(d["id"], [])
-                d["comments_count"] = len(cs) + sum(len(c.get("replies", [])) for c in cs)
+                if cs:  # a test that sets comments_count by hand (and adds no comments) keeps its value
+                    d["comments_count"] = len(cs) + sum(len(c.get("replies", [])) for c in cs)
             nxt = start + limit < len(self.media)
             paging = {"cursors": {"after": str(start + limit)}}
             if nxt:
