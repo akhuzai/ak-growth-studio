@@ -180,6 +180,7 @@ DEFAULT_SCHEDULES = [
     ("action_executor", "comment_action_execute", 30, 9),
     ("metrics_sweep", "metrics_sweep", 15 * 60, 5),
     ("viral_radar", "viral_radar", 30 * 60, 5),
+    ("video_doctor", "video_doctor", 2 * 3600, 4),
     ("folder_scan", "folder_scan", 5 * 60, 4),
     ("publish_next", "publish_next", 3 * 3600, 3),
     ("posting_times", "posting_times", 24 * 3600, 3),

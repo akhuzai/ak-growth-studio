@@ -127,6 +127,14 @@ def h_viral(ctx: JobContext):
     return growth.viral_radar(ctx.db)
 
 
+@handler("video_doctor")
+def h_video_doctor(ctx: JobContext):
+    """Why each Reel got its views + the follow-up the app may do by itself (ideas, notifications)."""
+    ctx.require("read_analytics")
+    from ..intel import doctor
+    return doctor.act(ctx.db)
+
+
 # --------------------------------------------------------------------------- comments
 @handler("comment_sync")
 def h_comment_sync(ctx: JobContext):

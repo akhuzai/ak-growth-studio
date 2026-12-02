@@ -173,6 +173,28 @@ def today(db: Session = Depends(get_db)):
             "autopilot": settings.get(db, "autopilot.enabled"), "autonomous_comments": settings.get(db, "comments.autonomous")}
 
 
+@router.get("/doctor")
+def video_doctor(db: Session = Depends(get_db)):
+    from ..intel import doctor
+    r = doctor.review_all(db)
+    for x in r["items"]:
+        x["timestamp"] = iso(x["timestamp"])
+    return r
+
+
+@router.post("/doctor/{media_id}/explain")
+def video_doctor_explain(media_id: int, db: Session = Depends(get_db)):
+    from ..ai.router import AIUnavailable
+    from ..intel import doctor
+    try:
+        r = doctor.explain_with_ai(db, media_id)
+    except AIUnavailable as e:
+        raise HTTPException(409, f"AI not available: {e}") from e
+    if r.get("timestamp"):
+        r["timestamp"] = iso(r["timestamp"])
+    return r
+
+
 @router.get("/viral")
 def viral(db: Session = Depends(get_db)):
     items = []
@@ -549,7 +571,7 @@ def cancel(job_id: int, db: Session = Depends(get_db)):
 
 
 OWNER_RUNNABLE = {"ig_incremental_sync", "ig_historical_sync", "ig_media_refresh", "ig_account_snapshot", "metrics_sweep", "comment_sync",
-                  "comment_reconcile", "viral_radar", "folder_scan", "publish_next", "posting_times", "content_dna",
+                  "comment_reconcile", "viral_radar", "video_doctor", "folder_scan", "publish_next", "posting_times", "content_dna",
                   "audience_requests", "fatigue_check", "conversion_analysis", "daily_brief", "strategy_review",
                   "ideas_generate", "trends_refresh", "competitors_refresh", "sponsor_scan", "health_check", "backup",
                   "experiments_review", "voice_learn", "audio_trends"}

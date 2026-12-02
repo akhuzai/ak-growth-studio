@@ -232,3 +232,37 @@ def test_comments_skipped_for_budget_are_retried_automatically(db):
     db.commit()
     assert engine.retry_ai_skips(db) == 1
     assert c.process_state == "new" and db.query(Job).filter_by(kind="comment_process").count() == 1
+
+
+def test_video_doctor_explains_a_weak_and_a_winning_reel(db):
+    """Real-number funnel reading vs the owner's own Reels; nothing invented when numbers are missing."""
+    from datetime import timedelta
+    from akgs.intel import doctor
+    from akgs.models import Idea, Media, MetricSnapshot, Notification, utcnow
+    def reel(i, views, skip, watch, shares, age_h=60):
+        m = Media(ig_media_id=f"r{i}", media_type="VIDEO", media_product_type="REELS", caption=f"car {i}",
+                  timestamp=utcnow() - timedelta(hours=age_h), is_story=False, features={})
+        db.add(m)
+        db.flush()
+        for metric, v in (("views", views), ("reels_skip_rate", skip), ("ig_reels_avg_watch_time", watch), ("shares", shares),
+                          ("saved", views * 0.01), ("likes", views * 0.05), ("comments", views * 0.002)):
+            for age in (24, 48, 72):
+                db.add(MetricSnapshot(media_id=m.id, metric=metric, value=v * (age / 72 if metric in ("views",) else 1),
+                                      available=True, age_hours=age, captured_at=m.timestamp + timedelta(hours=age)))
+        return m
+    for i in range(8):
+        reel(i, 10000, 50, 6000, 100, age_h=200)
+    weak = reel(90, 2000, 75, 3000, 5, age_h=80)
+    win = reel(91, 40000, 35, 9000, 900, age_h=80)
+    db.commit()
+    r = {x["id"]: x for x in doctor.review_all(db)["items"]}
+    assert r[weak.id]["verdict"] == "under"
+    assert {"weak_hook", "low_watch", "low_shares"} <= {x["code"] for x in r[weak.id]["reasons"]}
+    assert r[win.id]["verdict"] == "winner" and any(a["code"] == "part2" for a in r[win.id]["actions"])
+    out = doctor.act(db)
+    db.commit()
+    assert out["ideas_added"] == 1 and db.query(Idea).filter_by(related_media_id=win.id).count() == 1
+    assert db.query(Notification).filter_by(kind="video_doctor").count() == 2
+    doctor.act(db)  # second run: no duplicate idea
+    db.commit()
+    assert db.query(Idea).filter_by(related_media_id=win.id).count() == 1

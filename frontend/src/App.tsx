@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import {
   Activity, BarChart3, RefreshCw, Bell, Bot, Brain, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Film, FlaskConical, Gauge, HardDrive, Home, Languages, LayoutGrid, LineChart, Lock, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, Rocket, Settings, Shield, Smartphone, Sparkles, Sun, Target, TrendingUp, Type, Users, Video, Wand2,
-} from "lucide-react";
+, Stethoscope } from "lucide-react";
 import { api, post, setCsrf, useApi } from "./api";
 import { useI18n } from "./i18n";
 import { ErrorBoundary, Loading, Toggle } from "./components/ui";
@@ -11,7 +11,7 @@ import Pair from "./pages/Pair";
 
 const P = (f: () => Promise<any>) => lazy(f);
 const pages = {
-  today: P(() => import("./pages/Today")), analytics: P(() => import("./pages/Analytics")), viral: P(() => import("./pages/Viral")),
+  today: P(() => import("./pages/Today")), analytics: P(() => import("./pages/Analytics")), viral: P(() => import("./pages/Viral")), doctor: P(() => import("./pages/Doctor")),
   reels: P(() => import("./pages/Reels")), library: P(() => import("./pages/Library")), next: P(() => import("./pages/PublishNext")),
   editor: P(() => import("./pages/Editor")), captions: P(() => import("./pages/Captions")), dna: P(() => import("./pages/Dna")),
   calendar: P(() => import("./pages/Calendar")), trial: P(() => import("./pages/TrialReels")),
@@ -30,7 +30,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Overview", items: [
     { to: "/", label: "Daily Command Center", icon: Home, page: "today" },
     { to: "/analytics", label: "Account Analytics", icon: BarChart3, page: "analytics" },
-    { to: "/viral", label: "Viral Radar", icon: Radar, page: "viral" }] },
+    { to: "/viral", label: "Viral Radar", icon: Radar, page: "viral" },
+    { to: "/doctor", label: "Video Doctor · دكتور الفيديو", icon: Stethoscope, page: "doctor" }] },
   { group: "Content", items: [
     { to: "/reels", label: "Reels Intelligence", icon: Film, page: "reels" },
     { to: "/library", label: "Media Library", icon: LayoutGrid, page: "library" },

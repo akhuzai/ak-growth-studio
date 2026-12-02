@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.0.14 — 2026-12-03
+- **Video Doctor · دكتور الفيديو (new page, Overview).** For every Reel: the verdict (🔥 winner / below usual / normal / too early) and why, from its real funnel numbers against the owner's own other Reels:
+  - skipped in the first 3 s (weak opening);
+  - average watch time (too long or slow);
+  - shares and saves per 1k views (how far it spreads);
+  - comments and follows per view.
+  
+  Each reason shows its number next to the usual one, then concrete next steps:
+  - weak Reels: recut the opening and test it as a Trial Reel, shorten or loop it, or give people a reason to send it;
+  - winners: a part 2 within 2–3 days, a Story with a poll, reuse the opening.
+  
+  "Explain with AI" gives a short Bahraini-Arabic explanation from the same numbers. It runs on request only, because it uses AI credit.
+- **The app acts by itself every 2 hours.** A fresh winner (under 4 days old) gets a "Part 2" idea in Ideas and a notification while it is still moving. A fresh weak Reel gets a notification with its main reason. Posting, recutting and reposting stay with the owner (publishing mode).
+- Not possible through official APIs, so not built:
+  - liking a Story or another person's post;
+  - seeing who shared or reposted a video (Instagram gives only the count);
+  - story mentions, which Instagram delivers only through Direct Messages, which this app never uses.
+- Test: the doctor flags a weak and a winning Reel from mocked real-shape snapshots and does not duplicate the idea.
+
 ## 2.0.13 — 2026-12-02
 - **Windows: the app opened MediaVault under the AK Growth Studio name.** Both apps use port 8765 by default. The desktop shell took any open port as "our service is already running" and showed whatever answered there. The shell now asks `/api/ping` and accepts the answer only when it says "AK Growth Studio". If another program holds the port, AK Growth Studio moves to the first free port from 8766 to 8799, saves it in its own `config.json`, and starts there. MediaVault is not touched.
 - **Account Health problem list.** Problems from before the current version started (already fixed by the update) are hidden and counted, with a button to show them. When nothing new happened it says "No problems since this version started ✓".
