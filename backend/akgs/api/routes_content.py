@@ -540,7 +540,8 @@ def analytics(range: str = "30d", start: str | None = None, end: str | None = No
         official = None
         if win and metric in M.RANGE_TOTAL_METRICS:
             official = (db.query(MetricSnapshot).filter(MetricSnapshot.account_id == acct.id, MetricSnapshot.media_id.is_(None),
-                                                        MetricSnapshot.metric == metric, MetricSnapshot.period == f"range_{win}d")
+                                                        MetricSnapshot.metric == metric,
+                                                        MetricSnapshot.period == (f"range_{win}d" if isinstance(win, int) else f"range_{win}"))
                         .order_by(MetricSnapshot.captured_at.desc()).first())
         last = official.captured_at if official else (rows[-1].captured_at if rows else None)
         entry = {"label": meta["label"], "definition": meta["def"], "period": meta["period"], "series": series,
@@ -553,6 +554,10 @@ def analytics(range: str = "30d", start: str | None = None, end: str | None = No
             if win == 1:
                 entry["partial"] = True
                 entry["note"] = "Instagram total for the last 24 hours - still counting (Instagram can take up to 48 hours)"
+            elif win == "yesterday":
+                entry["note"] = "Instagram total for yesterday (Bahrain day; the newest day can take up to 48 hours to count)"
+            elif win == 90:
+                entry["note"] = "Sum of Instagram's own totals for three 30-day windows (exact for counts)"
             else:
                 entry["note"] = f"Instagram total for the last {win} days (the newest day can take up to 48 hours to count)"
             parts = {}
@@ -566,8 +571,18 @@ def analytics(range: str = "30d", start: str | None = None, end: str | None = No
                                                    for k, v in parts.items())
         elif metric in M.RANGE_TOTAL_METRICS:
             entry["total_in_range"] = None
-            entry["note"] = ("Instagram did not return this total" if win else
-                             "Instagram gives this total for today, 7, 14 or 30 days only")
+            last30 = (db.query(MetricSnapshot).filter(MetricSnapshot.account_id == acct.id, MetricSnapshot.media_id.is_(None),
+                                                      MetricSnapshot.metric == metric, MetricSnapshot.period == "range_30d",
+                                                      MetricSnapshot.available.is_(True))
+                      .order_by(MetricSnapshot.captured_at.desc()).first())
+            hint = f" · last 30 days: {last30.value:,.0f}" if last30 and isinstance(last30.value, (int, float)) else ""
+            if win == 90 and metric not in M.ADDITIVE_TOTALS:
+                entry["note"] = ("Unique people: Instagram counts them for up to 30 days only, and adding windows "
+                                 "would count the same person twice" + hint)
+            elif win:
+                entry["note"] = "Not counted yet - it appears after the next account check (every 6 h)" + hint
+            else:
+                entry["note"] = "Instagram gives account totals for today, yesterday, 7, 14, 30 or 90 days" + hint
         elif series and not meta.get("unique"):
             entry["total_in_range"] = sum(p["v"] or 0 for p in series)
             if pending:

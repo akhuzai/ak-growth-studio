@@ -48,7 +48,11 @@ ACCOUNT_METRICS: dict[str, dict] = {
 RANGE_TOTAL_DAYS = [1, 7, 14, 30]
 RANGE_TOTAL_METRICS = ["views", "reach", "accounts_engaged", "total_interactions", "profile_links_taps", "follows_and_unfollows"]
 # Which stored window answers each Analytics range button (None = Instagram gives no total for it).
-RANGE_FOR_BUTTON = {"today": 1, "7d": 7, "14d": 14, "30d": 30}
+RANGE_FOR_BUTTON = {"today": 1, "yesterday": "yesterday", "7d": 7, "14d": 14, "30d": 30, "90d": 90}
+# Instagram answers at most 30 days per request. Counts (not unique people) add up exactly across windows, so 60/90
+# days are the sum of 30-day windows; unique metrics (reach, accounts engaged) cannot be added - they stay N/A.
+ADDITIVE_TOTALS = ["views", "total_interactions", "profile_links_taps", "follows_and_unfollows"]
+LONG_TOTAL_DAYS = [90]
 
 CHECKPOINTS_H = [1, 3, 6, 12, 24, 48, 72, 168, 720]
 

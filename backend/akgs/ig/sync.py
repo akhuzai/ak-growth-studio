@@ -604,4 +604,52 @@ def account_snapshot(db: Session, client: GraphClient | None = None) -> dict:
                                       breakdown=tv.get("breakdowns"), available=value is not None,
                                       period=period, end_time=today))
             out.setdefault(metric, "ok")
+    # yesterday (Bahrain day, exact) and 90 days (sum of three exact 30-day windows, counts only)
+    def total(metric: str, since: int, until: int):
+        extra = {"breakdown": "follow_type"} if metric == "follows_and_unfollows" else {}
+        resp = client.user_insights(acct.ig_user_id, [metric], period="day", metric_type="total_value",
+                                    since=since, until=until, **extra)
+        for row in resp.get("data", []):
+            tv = row.get("total_value") or {}
+            v = tv.get("value")
+            if v is None and tv.get("breakdowns"):
+                parts = [r.get("value") for b in tv["breakdowns"] for r in (b.get("results") or [])]
+                v = sum(x for x in parts if isinstance(x, (int, float))) if parts else None
+            return v
+        return None
+
+    def store(metric: str, period: str, value):
+        db.query(MetricSnapshot).filter_by(account_id=acct.id, metric=metric, media_id=None, period=period,
+                                           end_time=today).delete(synchronize_session=False)
+        db.add(MetricSnapshot(account_id=acct.id, metric=metric, value=value, available=value is not None,
+                              period=period, end_time=today))
+
+    bh_midnight = int(((utcnow() + timedelta(hours=3)).replace(hour=0, minute=0, second=0, microsecond=0)
+                       - timedelta(hours=3)).replace(tzinfo=timezone.utc).timestamp())
+    db.commit()
+    for metric in M.RANGE_TOTAL_METRICS:
+        try:
+            store(metric, "range_yesterday", total(metric, bh_midnight - 86400, bh_midnight))
+        except GraphError as e:
+            if e.kind == "token":
+                raise
+            out[f"{metric}_yesterday"] = f"unavailable: {e.kind}"
+    for days in M.LONG_TOTAL_DAYS:
+        db.commit()
+        for metric in M.ADDITIVE_TOTALS:
+            parts, ok = [], True
+            for k in range(days // 30):
+                until = now_ts - k * 30 * 86400
+                try:
+                    v = total(metric, until - 30 * 86400 + 60, until)
+                except GraphError as e:
+                    if e.kind == "token":
+                        raise
+                    ok = False
+                    break
+                if v is None:
+                    ok = False
+                    break
+                parts.append(v)
+            store(metric, f"range_{days}d", sum(parts) if ok and parts else None)
     return out

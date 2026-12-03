@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.17 — 2026-12-03
+- **Account Analytics: yesterday and 90 days now have totals.** "yesterday" is Instagram's own total for the Bahrain day. Instagram answers at most 30 days per request, so for 90 days the counts (views, interactions, link taps, follows) are the sum of three exact 30-day totals from Instagram. Reach and accounts engaged count unique people, and adding windows would count the same person twice, so they stay N/A for 90 days. The note says why and shows the 30-day value instead. "All data" and custom ranges say which windows have totals.
+- Test: yesterday = one day's total, 90 d = 3 × 30 d for views, and reach at 90 d is never added up.
+
 ## 2.0.16 — 2026-12-03
 Live (built-in browser, 06:35 Bahrain): 759 actions waiting. In 24 h, 334 comments came in, 678 likes were sent and exactly **200 replies**: the daily reply cap. The account gets more comments than the cap allowed, so the queue grew every day. On top of that, every executor run took the 25 oldest replies first and could only defer them, so new comments and likes waited behind the backlog.
 - **New comments first.** Comments younger than 6 h are handled before old ones, newest first, replies and likes alike. The old backlog uses only what is left of the hourly limit, and 30% of every hour stays free for comments still to come. A run picks only as many actions as the limits allow, so deferred replies no longer block likes.

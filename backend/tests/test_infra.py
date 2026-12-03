@@ -343,7 +343,11 @@ def test_account_totals_use_exact_windows_not_metas_two_day_default(db, connecte
     for rng, want in (("7d", 7000), ("30d", 30000), ("today", 1000)):
         views = client.get(f"/api/analytics?range={rng}").json()["daily"]["views"]
         assert views["total_in_range"] == want, (rng, views)
-    assert client.get("/api/analytics?range=90d").json()["daily"]["views"]["total_in_range"] is None
+    for rng, want in (("yesterday", 1000), ("90d", 90000)):  # 2.0.17: exact Bahrain yesterday; 90 d = 3 x 30-day windows
+        assert client.get(f"/api/analytics?range={rng}").json()["daily"]["views"]["total_in_range"] == want, rng
+    r90 = client.get("/api/analytics?range=90d").json()["daily"]["reach"]
+    assert r90["total_in_range"] is None and "30 days" in r90["note"]  # unique people are never added up
+    assert client.get("/api/analytics?range=all").json()["daily"]["views"]["total_in_range"] is None
     reach = client.get("/api/analytics?range=7d").json()["daily"]["reach"]
     assert reach["total_in_range"] == 7000  # Instagram's unique total for the window, never a sum of days
     assert len(reach["series"]) == 2
