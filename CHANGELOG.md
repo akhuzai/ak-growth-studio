@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.16 — 2026-12-03
+Live (built-in browser, 06:35 Bahrain): 759 actions waiting. In 24 h, 334 comments came in, 678 likes were sent and exactly **200 replies**: the daily reply cap. The account gets more comments than the cap allowed, so the queue grew every day. On top of that, every executor run took the 25 oldest replies first and could only defer them, so new comments and likes waited behind the backlog.
+- **New comments first.** Comments younger than 6 h are handled before old ones, newest first, replies and likes alike. The old backlog uses only what is left of the hourly limit, and 30% of every hour stays free for comments still to come. A run picks only as many actions as the limits allow, so deferred replies no longer block likes.
+- **Caps match the account.** Replies went from 30/h to 40/h and from 200/day to 600/day. Stored values still at the old defaults are raised; a value the owner set himself is kept.
+- **Comments page shows the queue.** New vs old waiting replies and likes, the time to clear the old ones, and the limits.
+- **"Cancel old replies · ألغِ القديم".** Two presses cancel the waiting replies to comments older than 24 h, so the app works only on new ones. Likes stay, and Catch up can queue them again later.
+- Tests: new before old with likes not starved, cancel-old with the new/old summary, and the cap migration.
+
 ## 2.0.15 — 2026-12-03
 The owner picked ideas 1, 3, 4 and 5 (no phone alerts) and asked for more without asking.
 - **Posts that tag you · البوستات اللي تاقّتك (Audience page).** Public posts by other accounts that tag @akhuzai, from the official `/tags` edge (Facebook Login), with likes, comments and a link. Read-only: the app never likes or comments on other people's posts.

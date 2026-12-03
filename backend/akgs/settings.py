@@ -28,9 +28,9 @@ DEFAULTS: dict[str, Any] = {
     "comments.moderation": False,  # hiding obvious spam - separately authorized
     "comments.reply_grace_seconds": 30,  # was 90: owner wants replies fast  # wait for a manual owner reply before posting
     "comments.max_replies_per_thread": 2,
-    "comments.max_ai_replies_per_hour": 30,
+    "comments.max_ai_replies_per_hour": 40,
     "comments.max_likes_per_hour": 120,
-    "comments.max_ai_replies_per_day": 200,
+    "comments.max_ai_replies_per_day": 600,
     "comments.min_confidence_to_reply": 0.75,
     # "all": like every safe comment and reply to every comment that is not spam/abuse (owner request, 2.0.6);
     # "selective": the older behaviour (likes only for simple reactions, replies only when confident).
@@ -140,6 +140,13 @@ def repair(db: Session) -> list[str]:
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
             row.value = copy.deepcopy(DEFAULTS.get(key))
             fixed.append(f"{key}: {v!r} -> {row.value!r}")
+    # 2.0.16: 200 replies/day was below the account's ~330 comments/day, so the queue grew every day (759 waiting).
+    # Stored values still at the old defaults are raised; values the owner chose are left alone.
+    for key, old_v, new_v in (("comments.max_ai_replies_per_day", 200, 600), ("comments.max_ai_replies_per_hour", 30, 40)):
+        row = db.get(Setting, key)
+        if row is not None and row.value == old_v:
+            row.value = new_v
+            fixed.append(f"{key}: {old_v} -> {new_v}")
     # 2.0.12: before 2.0.9 a deleted post made every metric look "unsupported" for its whole media type,
     # so views/reach of all Reels were never asked again (Viral Radar, DNA and Reels showed N/A).
     # Core metrics are never remembered as unsupported now; drop what was learned wrongly.

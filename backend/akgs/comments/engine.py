@@ -515,13 +515,91 @@ def _trip_breaker_if_needed(db: Session, action: str) -> None:
         activity.log(db, "account_health", f"Circuit breaker opened for {action}", "warn")
 
 
+FRESH_HOURS = 6        # a comment younger than this is "new" and always goes first
+OLD_SHARE = 0.7        # old comments may use at most this share of the hourly reply limit
+
+
+def _left(db: Session, action: str, now) -> int:
+    """How many more of this action may run in the rolling hour (and, for replies, the rolling day)."""
+    done_hour = db.query(CommentAction).filter(CommentAction.action == action, CommentAction.status == "done",
+                                               CommentAction.executed_at >= now - timedelta(hours=1)).count()
+    left = int(settings.get(db, HOURLY_SETTING[action])) - done_hour
+    if action == "reply":
+        done_day = db.query(CommentAction).filter(CommentAction.action == "reply", CommentAction.status == "done",
+                                                  CommentAction.executed_at >= now - timedelta(days=1)).count()
+        left = min(left, int(settings.get(db, "comments.max_ai_replies_per_day")) - done_day)
+    return max(0, left)
+
+
+def pick_due(db: Session, now, limit: int = 25) -> list[CommentAction]:
+    """Which queued actions run now. Owner (2026-12-03): 759 replies were waiting and new comments sat behind
+    them, because replies were taken oldest-first and a run filled up with replies that could only be deferred.
+    Now: hides first; new comments (< 6 h) before old ones, newest first; and only as many likes/replies as the
+    hourly/daily limits still allow, with part of every hour kept free for new comments."""
+    fresh_since = now - timedelta(hours=FRESH_HOURS)
+    base = (db.query(CommentAction).join(Comment, Comment.id == CommentAction.comment_id)
+            .filter(CommentAction.status == "queued", CommentAction.not_before <= now))
+    newest = case((Comment.timestamp >= fresh_since, 0), else_=1)
+    out = base.filter(CommentAction.action.in_(("hide", "unhide", "unlike"))).order_by(CommentAction.id).limit(limit).all()
+    owner = base.filter(CommentAction.initiated_by == "owner", CommentAction.action.in_(("like", "reply"))) \
+        .order_by(CommentAction.id).limit(limit).all()
+    out += [a for a in owner if a not in out]
+    fresh_part, old_part = [], []
+    for action in ("reply", "like"):
+        room = min(_left(db, action, now), limit)
+        if room <= 0:
+            continue
+        q = base.filter(CommentAction.action == action, CommentAction.initiated_by != "owner")
+        fresh = q.filter(Comment.timestamp >= fresh_since).order_by(Comment.timestamp.desc()).limit(room).all()
+        fresh_part += fresh
+        room -= len(fresh)
+        if action == "reply":  # keep 30% of the hour for comments that are still to come
+            hourly = int(settings.get(db, HOURLY_SETTING["reply"]))
+            room = min(room, max(0, _left(db, "reply", now) - len(fresh) - int(hourly * (1 - OLD_SHARE))))
+        if room > 0:
+            old_part += q.filter((Comment.timestamp < fresh_since) | Comment.timestamp.is_(None)) \
+                .order_by(newest, Comment.timestamp.desc()).limit(room).all()
+    # new comments' replies and likes before anything old
+    return (out + fresh_part + old_part)[: limit * 3]
+
+
+def queue_summary(db: Session) -> dict:
+    """Waiting likes/replies split into new and old, with a rough time to clear the old ones."""
+    now = utcnow()
+    fresh_since = now - timedelta(hours=FRESH_HOURS)
+    base = db.query(CommentAction).join(Comment, Comment.id == CommentAction.comment_id).filter(CommentAction.status == "queued")
+    out = {}
+    for action in ("reply", "like"):
+        q = base.filter(CommentAction.action == action)
+        new = q.filter(Comment.timestamp >= fresh_since).count()
+        out[action] = {"new": new, "old": q.count() - new}
+    hourly = int(settings.get(db, HOURLY_SETTING["reply"])) * OLD_SHARE
+    out["old_replies_clear_hours"] = round(out["reply"]["old"] / hourly, 1) if hourly else None
+    return out
+
+
+def cancel_old(db: Session, older_than_hours: int = 24, keep_likes: bool = True) -> dict:
+    """Owner button: drop the waiting backlog older than N hours so the app works on new comments only.
+    Likes are kept by default (cheap and harmless); 'Catch up' can queue the old ones again later."""
+    cut = utcnow() - timedelta(hours=max(1, int(older_than_hours)))
+    acts = ("reply",) if keep_likes else ("reply", "like")
+    rows = (db.query(CommentAction).join(Comment, Comment.id == CommentAction.comment_id)
+            .filter(CommentAction.status == "queued", CommentAction.action.in_(acts),
+                    (Comment.timestamp < cut) | Comment.timestamp.is_(None)).all())
+    for a in rows:
+        a.status, a.cancel_reason = "cancelled", f"owner cleared the backlog older than {older_than_hours} h"
+        c = db.get(Comment, a.comment_id)
+        if c is not None:
+            _sync_status(c, a)
+    activity.log(db, "community_engagement", "Owner cleared the old backlog", "ok",
+                 result=f"{len(rows)} waiting action(s) older than {older_than_hours} h cancelled")
+    return {"cancelled": len(rows)}
+
+
 def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_factory=None) -> dict:
     """Execute queued actions whose grace period elapsed. Safe to call repeatedly."""
     now = utcnow()
-    due = (db.query(CommentAction).filter(CommentAction.status == "queued", CommentAction.not_before <= now)
-           .order_by(case((CommentAction.action == "hide", 0), (CommentAction.action == "reply", 1), else_=2),
-                     CommentAction.id).limit(limit).all())  # hide, then replies, then likes/unlikes
-    # replies first: a long like backlog (e.g. after a catch-up) must not hold replies back for many minutes
+    due = pick_due(db, now, limit)
     stats = {"done": 0, "failed": 0, "cancelled": 0, "deferred": 0}
     if not due:
         return stats

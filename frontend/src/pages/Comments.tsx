@@ -77,6 +77,7 @@ export default function Comments() {
   const [catchUp, setCatchUp] = useState("");
   const [cuHours, setCuHours] = useState(48);
   const [cuPreview, setCuPreview] = useState<any>(null);
+  const [sure, setSure] = useState(false);
   // "All" includes older comments the app only learns from (it never likes/replies to those automatically)
   const list = useApi<any>(`/api/comments?limit=100${f !== "all" ? `&filter=${f}` : "&live_only=false"}`, [f], 20000);
   const stats = useApi<any>("/api/comments/stats", [], 20000);
@@ -120,6 +121,26 @@ export default function Comments() {
         <Stat label="Received 24h" value={stats.data.last_24h.received} /><Stat label="Liked 24h" value={stats.data.last_24h.liked} />
         <Stat label="Replied 24h" value={stats.data.last_24h.replied} /><Stat label="Queued" value={stats.data.queued} /><Stat label="Needs you" value={stats.data.needs_attention} accent />
       </div>}
+      {stats.data?.queue && (
+        <Card>
+          <div className="flex flex-wrap items-center gap-3 text-sm" dir="auto">
+            <span className="font-semibold">Waiting · ينتظر:</span>
+            <Badge tone="accent">New (under 6 h) · جديد: {stats.data.queue.reply.new} replies · {stats.data.queue.like.new} likes</Badge>
+            <Badge>Old · قديم: {stats.data.queue.reply.old} replies · {stats.data.queue.like.old} likes</Badge>
+            {stats.data.queue.reply.old > 0 && stats.data.queue.old_replies_clear_hours != null &&
+              <span className="text-xs text-muted">old replies done in about {stats.data.queue.old_replies_clear_hours} h · new comments always go first</span>}
+            <span className="text-xs text-muted">limit {stats.data.limits?.replies_per_hour}/h · {stats.data.limits?.replies_per_day}/day</span>
+            {stats.data.queue.reply.old > 0 && (
+              // two presses instead of a confirm() box (desktop webviews may not show browser dialogs)
+              <Button small kind="danger" onClick={async () => {
+                if (!sure) { setSure(true); setTimeout(() => setSure(false), 6000); return; }
+                setSure(false);
+                await post("/api/comments/cancel-old", { older_than_hours: 24, keep_likes: true }); stats.reload(); list.reload();
+              }}>{sure ? `Press again: cancel ${stats.data.queue.reply.old} old replies (likes stay) · اضغط مرة ثانية` : "Cancel old replies · ألغِ القديم"}</Button>
+            )}
+          </div>
+        </Card>
+      )}
       <Tabs tabs={FILTERS.map(([k, l]) => ({ key: k, label: <>{l}{stats.data?.counts?.[k] ? <span className="ms-1 text-[10px] opacity-70">{stats.data.counts[k]}</span> : null}</> }))} value={f} onChange={setF} />
       {list.loading ? <Loading /> : !list.data?.items?.length ? <Empty>No comments in this view.</Empty> : (
         <div className="space-y-2">

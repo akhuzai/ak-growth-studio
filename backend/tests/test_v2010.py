@@ -276,3 +276,57 @@ def test_part_detection_for_series():
     assert _part("M5 F90 fly by part 2 🔥 #bmw") == ("m5 f90 fly by", 2)
     assert _part("درفت الجزء الثاني ما شاء الله")[1] == 2
     assert _part("too close") is None
+
+
+def _queued(db, n, age_h, action="reply", prefix="c"):
+    from datetime import timedelta
+    from akgs.models import CommentAction, utcnow
+    out = []
+    for i in range(n):
+        c = Comment(ig_comment_id=f"{prefix}{i}", text="nice", origin="live", timestamp=utcnow() - timedelta(hours=age_h))
+        db.add(c)
+        db.flush()
+        a = CommentAction(comment_id=c.id, action=action, idempotency_key=f"{prefix}{i}:{action}", payload={"text": "🔥"},
+                          not_before=utcnow() - timedelta(minutes=1))
+        db.add(a)
+        out.append(a)
+    db.flush()
+    return out
+
+
+def test_new_comments_go_before_a_big_old_backlog(db):
+    """Live 2026-12-03: 759 old replies waiting; new comments sat behind them and likes starved."""
+    from akgs.comments import engine
+    from akgs.models import utcnow
+    settings.set_(db, "comments.max_ai_replies_per_hour", 40)
+    old = _queued(db, 60, 30, prefix="old")
+    new = _queued(db, 3, 1, prefix="new")
+    likes = _queued(db, 5, 1, action="like", prefix="nl")
+    picked = engine.pick_due(db, utcnow(), limit=25)
+    ids = [a.id for a in picked]
+    assert set(ids[:3]) == {a.id for a in new}                             # new replies first
+    assert set(a.id for a in likes) <= set(ids)                            # likes are not starved by deferred replies
+    n_old = len([a for a in picked if a in old])
+    assert n_old <= 40 - 3 - int(40 * 0.3)                                 # 30% of the hour kept for new comments
+
+
+def test_owner_can_cancel_the_old_backlog_and_queue_shows_new_vs_old(db):
+    from akgs.comments import engine
+    _queued(db, 10, 30, prefix="o")
+    _queued(db, 2, 1, prefix="n")
+    _queued(db, 4, 30, action="like", prefix="ol")
+    q = engine.queue_summary(db)
+    assert q["reply"] == {"new": 2, "old": 10} and q["like"]["old"] == 4
+    assert engine.cancel_old(db, 24)["cancelled"] == 10
+    q = engine.queue_summary(db)
+    assert q["reply"] == {"new": 2, "old": 0} and q["like"]["old"] == 4   # likes kept
+
+
+def test_old_default_reply_caps_are_raised_but_owner_values_kept(db):
+    from akgs.models import Setting
+    db.add(Setting(key="comments.max_ai_replies_per_day", value=200))
+    db.add(Setting(key="comments.max_ai_replies_per_hour", value=25))
+    db.commit()
+    settings.repair(db)
+    assert db.get(Setting, "comments.max_ai_replies_per_day").value == 600
+    assert db.get(Setting, "comments.max_ai_replies_per_hour").value == 25

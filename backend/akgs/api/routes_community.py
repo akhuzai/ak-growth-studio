@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .. import activity, policy
+from .. import activity, policy, settings
 from ..comments import engine as cengine
 from ..comments import quality, voice
 from ..intel import content as icontent
@@ -84,6 +84,9 @@ def comment_stats(db: Session = Depends(get_db)):
            "queued": db.query(CommentAction).filter_by(status="queued").count(),
            "needs_attention": db.query(Comment).filter_by(needs_owner=True).count(),
            "failed_24h": db.query(CommentAction).filter(CommentAction.status == "failed", CommentAction.executed_at >= since).count()}
+    out["queue"] = cengine.queue_summary(db)
+    out["limits"] = {"replies_per_hour": settings.get(db, "comments.max_ai_replies_per_hour"),
+                     "replies_per_day": settings.get(db, "comments.max_ai_replies_per_day")}
     for k in FILTERS:
         out.setdefault("counts", {})[k] = FILTERS[k](db.query(Comment).filter(Comment.from_owner.is_(False),
                                                                               Comment.origin == ("historical" if k == "historical" else "live"))).count()
@@ -121,6 +124,16 @@ def _owner_action(db: Session, c: Comment, action: str, payload: dict) -> dict:
 class CatchUpIn(BaseModel):
     hours: int = Field(default=48, ge=0, le=cengine.CATCH_UP_MAX_HOURS)  # 0 = all old posts
     dry_run: bool = False
+
+
+class CancelOldIn(BaseModel):
+    older_than_hours: int = Field(default=24, ge=1, le=24 * 365)
+    keep_likes: bool = True
+
+
+@router.post("/comments/cancel-old")
+def comments_cancel_old(body: CancelOldIn, db: Session = Depends(get_db)):
+    return cengine.cancel_old(db, body.older_than_hours, body.keep_likes)
 
 
 @router.post("/comments/catch-up")
