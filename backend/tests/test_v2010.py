@@ -339,11 +339,12 @@ def test_replies_never_start_by_tagging_someone():
     assert strip_noise("Thanks @friend for the tag") == "Thanks @friend for the tag"
 
 
-def test_a_compliment_left_for_the_owner_is_redrafted(db, fake_ai):
+def test_a_compliment_left_for_the_owner_is_redrafted(db, connected, fake_ai):
     """Live: 'Camera got wider with every upshift' was left as 'needs an unverified fact' - it is a compliment."""
     from akgs.comments import reply
     from akgs.models import Media
-    m = Media(ig_media_id="m-brief", media_type="VIDEO", media_product_type="REELS", caption="Too close", is_story=False)
+    from akgs.ig.account import active_account
+    m = Media(ig_media_id="m-brief", account_id=active_account(db).id, media_type="VIDEO", media_product_type="REELS", caption="Too close", is_story=False)
     db.add(m)
     db.flush()
     c = Comment(ig_comment_id="cc1", media_id=m.id, text="Camera got wider with every upshift", origin="live")
@@ -355,10 +356,11 @@ def test_a_compliment_left_for_the_owner_is_redrafted(db, fake_ai):
     assert "video_brief" in drafts[0]["user"] and "other_comments_on_this_post" in drafts[0]["user"]
 
 
-def test_post_brief_is_built_once_and_reused(db, fake_ai):
+def test_post_brief_is_built_once_and_reused(db, connected, fake_ai):
     from akgs.comments import postbrief
     from akgs.models import Media
-    m = Media(ig_media_id="m-b2", media_type="VIDEO", media_product_type="REELS", caption="Holy abs", is_story=False)
+    from akgs.ig.account import active_account
+    m = Media(ig_media_id="m-b2", account_id=active_account(db).id, media_type="VIDEO", media_product_type="REELS", caption="Holy abs", is_story=False)
     db.add(m)
     db.commit()
     b1 = postbrief.get(db, m)
