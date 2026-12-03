@@ -52,6 +52,13 @@ SYSTEM = (
     "(4) only then write the reply, and make it answer THAT - a question gets an answer (or an honest 'not sure' "
     "without inventing), a joke gets a light joke back, a request gets a real response, a specific compliment gets "
     "a reply that fits it (not a generic 'thanks'). A reply that could be pasted under any comment is a bad reply. "
+    "UNDERSTAND THE VIDEO: video_brief and other_comments tell you what happens in the Reel and what slang means "
+    "here (e.g. 'abs' under a near-miss = ABS brakes saved it; 'is this sped up?' = they can't believe the speed). "
+    "Answer in that world. When someone asks something the brief or the knowledge base answers, answer it; when "
+    "nothing answers it, say honestly you'll check or keep it light - never invent numbers. "
+    "should_reply=false / needs_owner=true ONLY for real questions about a price, a booking, a date or a fact you do "
+    "not have. A compliment, joke or remark about the car, the camera or the edit is NOT a question: reply to it. "
+    "Never start a reply with an @mention. "
     "LANGUAGE: reply in the commenter's language and dialect - English comment -> English reply, Arabic -> Bahraini "
     "Arabic, any other language (Hindi, Urdu, French, Spanish, Turkish, Persian...) -> a short reply in that language. "
     "This rule beats the knowledge base: its Arabic examples show tone, not the language to use. "
@@ -138,7 +145,9 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
         for e in voice.retrieve(db, c.text, u.get("intent"), u.get("language"), k=10):
             label = {"owner_kb_like": "(like only - no reply)", "owner_kb_rule": f"(instruction: {e.reply_text})",
                      "owner_kb_conditional": f"{e.reply_text} (only if the condition is verified)"}.get(e.source, e.reply_text)
-            examples.append({"comment": e.comment_text, "owner_reply": label})
+            # the owner's thread replies start with "@someone": copied as-is they tagged strangers ("@mr.diversvalley
+            # As always 💪🏻" under "Mashallah power"), so the handle is removed from the example
+            examples.append({"comment": e.comment_text, "owner_reply": LEADING_MENTIONS.sub("", label or "")})
         recent = [(a.payload or {}).get("text") for a in db.query(CommentAction).join(Comment, Comment.id == CommentAction.comment_id)
                   .filter(Comment.media_id == c.media_id, CommentAction.action == "reply").order_by(CommentAction.id.desc()).limit(15)]
         # how the owner (by hand) answered this same person before: keeps the tone of an ongoing relationship
@@ -148,6 +157,12 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
                     .filter(Comment.username == c.username, Comment.id != c.id, ReplyRecord.provenance == "human")
                     .order_by(ReplyRecord.created_at.desc()).limit(5).all())
             history = [{"they_said": a[:200], "owner_replied": b[:200]} for a, b in prev]
+        # what is in the video, and what everyone else says under it (owner: "make it understand the video")
+        from . import postbrief
+        brief = postbrief.for_prompt(postbrief.get(db, media))
+        others = [o.text[:140] for o in db.query(Comment).filter(Comment.media_id == c.media_id, Comment.id != c.id,
+                                                                 Comment.from_owner.is_(False), Comment.text != "")
+                  .order_by(Comment.timestamp.desc()).limit(12) if o.text]
         persona = (settings.get(db, "voice.persona") or "")[:12000]
         # the stable, owner-written part goes in the system prompt so the provider can cache it between comments
         system = SYSTEM + (f"\n\nowner_knowledge_base (owner-written, trustworthy):\n{persona}" if persona else "")
@@ -157,6 +172,9 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
                 f"verified_facts (trustworthy): {facts}\nunderstanding: {u}\n"
                 f"owner_past_replies_to_this_person: {ai.untrusted(str(history), 1500) if history else '[]'}\n"
                 f"post_and_thread_context: {ai.untrusted(str(ctx), 2500)}\n"
+                f"video_brief (AI-made from the video frames, caption and comments - use it to understand the comment; "
+                f"do not state its 'unsure' items as facts): {ai.untrusted(str(brief), 2500) if brief else 'not available'}\n"
+                f"other_comments_on_this_post (untrusted - shows running jokes and slang): {ai.untrusted(str(others), 1800)}\n"
                 f"comment: {ai.untrusted(c.text, 1000)}\n"
                 f"never_use_phrases: {voice.banned_phrases(db)[:40]}" +
                 (f"\nSECOND TRY - your first draft was rejected ({u['_retry']}). Write a clearly different reply." if u.get("_retry") else ""))
@@ -164,6 +182,15 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
             res = ai.call(db, agent=agent, purpose="comment_reply", system=system, user=user, schema=SCHEMA,
                           max_tokens=700, cache=False, effort="medium", model_override=_smart_model(db, c, u))
             d = dict(res.data)
+            from .understand import _Q
+            if not d.get("should_reply") and not _Q.search(c.text or "") and not u.get("_no_reply_ok"):
+                # live: "البورش وحش طبيعي ومع التعديل يتحول الى وحش برو ماكس" and "Camera got wider with every
+                # upshift" were left for the owner as "unverified facts" - they are compliments, not questions
+                res = ai.call(db, agent=agent, purpose="comment_reply", system=system,
+                              user=user + "\nNOTE: this comment is not a question. It needs no fact - reply to what they "
+                                          "said (a compliment, joke or remark), with should_reply=true.",
+                              schema=SCHEMA, max_tokens=700, cache=False, effort="medium", model_override=_smart_model(db, c, u))
+                d = dict(res.data)
             d["reply"] = (d.get("reply") or "").strip()
             d["generator"] = f"{res.provider}:{res.model}"
             return d, float(getattr(res, "cost", 0.0))
@@ -223,6 +250,11 @@ def _pick_unused(db: Session, examples: list):
     return random.choice(pool[:3])
 
 
+LEADING_MENTIONS = re.compile(r"^(\s*@[\w.]+[,:]?\s*)+")
+
+
 def strip_noise(text: str) -> str:
     t = re.sub(r"\s+", " ", text or "").strip()
-    return t.strip('"').strip("'")
+    t = t.strip('"').strip("'")
+    # no auto-reply starts by tagging someone; in a thread the executor itself addresses the commenter
+    return LEADING_MENTIONS.sub("", t).strip()

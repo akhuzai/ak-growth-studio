@@ -296,11 +296,12 @@ class FakeAI:
                     "facts_needed": facts, "content_request_subject": "", "risk": "low", "reply_could_cause_harm": False,
                     "confidence": 0.92}
         elif "draft short public replies" in system:
-            if "horsepower" in user.lower():
+            said = (re.search(r"\ncomment: (.*)", user) or re.search(r"(.*)", "")).group(1).lower()
+            if "horsepower" in said:
                 data = {"should_reply": True, "reply": "About 1000 hp bro", "uses_facts": [], "needs_owner": False, "reason": "x"}
-            elif "camera" in user.lower() and "Insta360 X5" in user:
+            elif "camera" in said and "Insta360 X5" in user:
                 data = {"should_reply": True, "reply": "Insta360 X5", "uses_facts": ["camera"], "needs_owner": False, "reason": "fact"}
-            elif "camera" in user.lower():
+            elif "camera" in said:
                 data = {"should_reply": False, "reply": "", "uses_facts": [], "needs_owner": True, "reason": "camera unknown"}
             else:
                 cm = re.search(r"\ncomment: (.*)", user)

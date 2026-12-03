@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.0.18 — 2026-12-04
+Owner: "the comments are in one world and the AI replies in another - make it understand the video, read the comments, then reply". Reviewed 45 live replies. Most fit, but the failures had one cause: the model saw only a 2-word caption.
+- "Holy abs" under a near-miss (ABS brakes) got "Haha 😂🔥".
+- "Is this sped up?" got "Depends on the shot bro".
+- Compliments about the camera or edit ("Camera got wider with every upshift", "البورش… وحش برو ماكس") were left for the owner as "unverified facts".
+- Replies copied "@someone" from the owner's thread replies ("@mr.diversvalley As always 💪🏻").
+
+Changes:
+- **Video brief per post (new `comments/postbrief.py`).** One AI look at the cover frame (plus 3 video frames when ffmpeg is installed), the caption, the owner's own replies on that post and what commenters keep saying. It records what happens, which cars (only when clear), the setting, notable moments, camera/edit, and the running jokes and slang. It is built once per post and refreshed after 40 new comments. Frames are sent only when "Allow sending video frames to cloud AI" is on; otherwise the brief is text-only.
+- **Every reply prompt now has the video brief and the 12 latest other comments on the post** (both as untrusted context). The model is told to answer in the world of the video and to explain slang from it.
+- **Compliments are not questions.** "No reply / needs owner" is now only for real questions about a price, booking, date or a fact it doesn't have. If the model still holds back on a comment that isn't a question, it is asked once more to reply to what was said.
+- **No reply starts with an @mention.** The handle is removed from the examples and from replies. In a thread the executor itself addresses the commenter.
+- Tests: mention stripping, the compliment redraft with the brief and other comments in the prompt, and the brief built once and reused.
+
 ## 2.0.17 — 2026-12-03
 - **Account Analytics: yesterday and 90 days now have totals.** "yesterday" is Instagram's own total for the Bahrain day. Instagram answers at most 30 days per request, so for 90 days the counts (views, interactions, link taps, follows) are the sum of three exact 30-day totals from Instagram. Reach and accounts engaged count unique people, and adding windows would count the same person twice, so they stay N/A for 90 days. The note says why and shows the 30-day value instead. "All data" and custom ranges say which windows have totals.
 - Test: yesterday = one day's total, 90 d = 3 × 30 d for views, and reach at 90 d is never added up.

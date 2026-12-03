@@ -330,3 +330,39 @@ def test_old_default_reply_caps_are_raised_but_owner_values_kept(db):
     settings.repair(db)
     assert db.get(Setting, "comments.max_ai_replies_per_day").value == 600
     assert db.get(Setting, "comments.max_ai_replies_per_hour").value == 25
+
+
+def test_replies_never_start_by_tagging_someone():
+    from akgs.comments.reply import strip_noise
+    assert strip_noise("@mr.diversvalley As always 💪🏻") == "As always 💪🏻"
+    assert strip_noise("@a, @b ما شاء الله") == "ما شاء الله"
+    assert strip_noise("Thanks @friend for the tag") == "Thanks @friend for the tag"
+
+
+def test_a_compliment_left_for_the_owner_is_redrafted(db, fake_ai):
+    """Live: 'Camera got wider with every upshift' was left as 'needs an unverified fact' - it is a compliment."""
+    from akgs.comments import reply
+    from akgs.models import Media
+    m = Media(ig_media_id="m-brief", media_type="VIDEO", media_product_type="REELS", caption="Too close", is_story=False)
+    db.add(m)
+    db.flush()
+    c = Comment(ig_comment_id="cc1", media_id=m.id, text="Camera got wider with every upshift", origin="live")
+    db.add(c)
+    db.commit()
+    reply.draft(db, c, {"intent": "camera_question", "language": "en"})
+    drafts = [x for x in fake_ai.calls if "draft short public replies" in x["system"]]
+    assert len(drafts) == 2 and "not a question" in drafts[1]["user"]
+    assert "video_brief" in drafts[0]["user"] and "other_comments_on_this_post" in drafts[0]["user"]
+
+
+def test_post_brief_is_built_once_and_reused(db, fake_ai):
+    from akgs.comments import postbrief
+    from akgs.models import Media
+    m = Media(ig_media_id="m-b2", media_type="VIDEO", media_product_type="REELS", caption="Holy abs", is_story=False)
+    db.add(m)
+    db.commit()
+    b1 = postbrief.get(db, m)
+    n = len(fake_ai.calls)
+    b2 = postbrief.get(db, db.get(Media, m.id))
+    assert b1 is not None and b2 == b1 and len(fake_ai.calls) == n      # no second AI call
+    assert not any(k.startswith("_") for k in postbrief.for_prompt(b1))
