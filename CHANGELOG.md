@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.23 — 2026-12-04
+Owner: "Don't leave anything that needs me, finish them all."
+- **Self-sufficient comments (`comments.self_sufficient`, on by default).** A comment whose correct answer needs a fact the app doesn't have (car model, hp, exhaust, speed) no longer waits for the owner. It gets a like and no invented answer. Sensitive or hostile comments get no action. Business leads still appear on the Leads page by their intent. Existing "needs you" items are cleared once at start-up.
+- Owner's gear answers were added to the knowledge base: Insta360 X6, Ghost Mount with a telescopic pole, normal settings, editing in the Insta360 app, audio method kept secret.
+- Done on the owner's app: the 276 "needs you" comments were finished by hand. 172 were answered in his voice from his knowledge base, and the rest got a like or were dismissed (unverifiable car facts, side arguments, accusations).
+- Test: an unverifiable question in self-sufficient mode is not left for the owner and still gets no invented reply.
+
 ## 2.0.22 — 2026-12-04
 Owner: "1,133 comments need me - why doesn't the AI read and answer them?" Live:
 - 874 of the 1,133 were not for the owner at all. The comment agent had reached its daily AI budget ($1.20 of $2), and every comment after that was marked "AI unavailable or over budget - needs your reply".

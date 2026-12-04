@@ -40,6 +40,8 @@ def db(cfg):
     s = SessionLocal()
     # The suites written before 2.0.6 test the "selective" reply mode; tests of "reply to all" set it themselves.
     settings.set_(s, "comments.reply_mode", "selective")
+    # Suites before 2.0.23 test escalation to the owner; the self-sufficient default has its own test.
+    settings.set_(s, "comments.self_sufficient", False)
     s.commit()
     yield s
     s.rollback()

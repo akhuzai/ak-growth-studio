@@ -210,6 +210,26 @@ def test_13_escalates_sensitive_or_unverified(db, connected, meta, fake_ai, text
     assert db.query(CommentAction).filter_by(action="reply").count() == 0  # never invents hp / camera
 
 
+@pytest.mark.parametrize("text", ["what camera is this?", "how much horsepower?"])
+def test_13c_self_sufficient_never_waits_for_owner(db, connected, meta, fake_ai, text):
+    from akgs import settings
+    enable_autonomy(db)
+    settings.set_(db, "comments.self_sufficient", True)
+    meta.add_media(1, age_h=2)
+    sync.incremental_sync(db)
+    m = db.query(Media).one()
+    m.features = {"comments_baselined": True}
+    meta.add_comment(m.ig_media_id, text)
+    sync.comments_sweep(db, m.id)
+    c = db.query(Comment).one()
+    cengine.process(db, c)
+    _commit(db)
+    c = db.query(Comment).one()
+    assert not c.needs_owner, (c.decision, c.decision_reason)
+    assert "self-sufficient" in c.decision_reason
+    assert db.query(CommentAction).filter_by(action="reply").count() == 0  # still never invents hp / camera
+
+
 def test_13b_verified_fact_is_used(db, connected, meta, fake_ai):
     from akgs.models import Fact
     enable_autonomy(db)

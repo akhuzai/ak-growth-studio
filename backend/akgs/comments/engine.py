@@ -420,6 +420,14 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
                 d["escalate"] = True
         c.ai_reply_text = reply_text
 
+    if d["escalate"] and settings.get(db, "comments.self_sufficient"):
+        # owner 2026-12-04: "don't leave anything that needs me". Nothing waits for him: an unverified fact or a
+        # sensitive comment ends as a like (or no action for hostile/unsafe ones) instead of a "needs you" item.
+        # Business leads are still listed on the Leads page by their intent; no fact is ever invented.
+        d["escalate"] = False
+        if not d["reply"] and d["decision"] in ("escalate", "ask_owner"):
+            d["decision"] = "like_only" if d["like"] else "no_action"
+        d["reason"] += " - handled without the owner (self-sufficient mode)"
     if d["like"] and not d["reply"] and d["decision"] in ("like_and_reply", "reply_only"):
         d["decision"] = "like_only"
     if not d["like"] and not d["reply"] and d["decision"] in ("like_and_reply", "like_only"):
