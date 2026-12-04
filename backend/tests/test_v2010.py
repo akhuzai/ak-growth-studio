@@ -424,11 +424,13 @@ def test_budget_waits_are_not_listed_as_needing_the_owner(db):
     old = db.get(Setting, "migrations.budget_skips_2022")
     if old is not None:
         db.delete(old)
+        db.commit()
     c = Comment(ig_comment_id="bw1", text="nice", origin="live", process_state="done", needs_owner=True,
                 decision_reason="x; drafting chose like-only (AI unavailable or over budget - needs your reply)")
     db.add(c)
     db.commit()
     settings.repair(db)
     db.commit()
+    db.expire_all()
     assert db.get(Comment, c.id).needs_owner is False
     assert db.get(Setting, "migrations.budget_skips_2022").value is True
