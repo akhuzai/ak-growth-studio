@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.21 — 2026-12-04
+Live check after installing 2.0.20:
+- **Metrics now update (post "🔥🔥": 122K → 132K views at 80 h), but the newest Reels were still waiting.** The start-up "measure everything again" set the timer to "now", and the comment sweep then filled it in with the next checkpoint for busy posts. The comment sweep now never touches the metrics timer, and the start-up re-measure runs once more.
+- **Trends "probe: Missing required parameter ig_user_id".** The Instagram Audio API search did not send the account id. It does now.
+- Test: a post waiting to be measured stays due after a comment check.
+
 ## 2.0.20 — 2026-12-04
 - **Second edition: "Growth Studio 2".** The same app as a fully separate copy for another Instagram account. Both can be installed and run side by side.
   - Its own app identity (`com.akgrowth.studio2`) and its own data folder (`AKGrowthStudio2`), so it has its own database, keychain entry, knowledge base and settings.

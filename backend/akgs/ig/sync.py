@@ -58,8 +58,8 @@ def schedule_media(m: Media, comments_only: bool = False) -> None:
     now = utcnow()
     m.poll_tier = tier + ("+hot" if hot else "")
     m.next_comments_at = now + timedelta(minutes=c_int * stretch)
-    if comments_only and m.next_metrics_at is not None:
-        return
+    if comments_only:
+        return  # never touch the metrics timer here (None = "measure now" must stay None)
     if m_int is None:
         # next checkpoint (1h,3h,6h,12h,24h,48h...)
         nxt = next((cp for cp in M.CHECKPOINTS_H if cp > age + 0.05), None)

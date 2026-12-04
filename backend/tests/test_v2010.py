@@ -387,3 +387,20 @@ def test_the_comment_sweep_does_not_postpone_metrics(db, connected, meta):
     db.commit()
     assert db.get(Media, m.id).next_metrics_at == due          # comment sweep left the metrics timer alone
     assert sync.metrics_sweep(db)["media_measured"] == 1
+
+
+def test_a_post_waiting_to_be_measured_stays_due_after_a_comment_check(db, connected, meta):
+    """2.0.20 live: the start-up 're-measure everything' (next_metrics_at = None) was overwritten by the comment
+    sweep for busy posts, so the newest Reels were still not measured."""
+    from akgs.ig import sync
+    from akgs.models import Media
+    meta.add_media(1, age_h=20)
+    sync.incremental_sync(db)
+    db.commit()
+    m = db.query(Media).one()
+    m.next_metrics_at = None
+    m.next_comments_at = None
+    db.commit()
+    sync.comments_sweep(db)
+    db.commit()
+    assert db.get(Media, m.id).next_metrics_at is None

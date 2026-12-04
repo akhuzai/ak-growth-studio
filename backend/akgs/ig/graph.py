@@ -270,7 +270,8 @@ class GraphClient:
         return self.request("GET", "debug_token", params={"input_token": self.token, "access_token": app_token})
 
     def search_audio(self, ig_user_id: str, audio_type: str = "original_sound", q: str | None = None) -> dict:
-        params = {"audio_type": audio_type}
+        # Meta: "Missing required parameter ig_user_id" without it (live probe 2026-12-04)
+        params = {"audio_type": audio_type, "ig_user_id": ig_user_id}
         if q:
             params["q"] = q
         return self.get("ig_audio", **params)
