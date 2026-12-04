@@ -150,7 +150,8 @@ def repair(db: Session) -> list[str]:
                 m.next_metrics_at = None
                 n += 1
         db.add(Setting(key="migrations.metrics_unstuck_2019", value=True))
-        fixed.append(f"metrics: {n} posts queued to be measured again")
+        if n:
+            fixed.append(f"metrics: {n} posts queued to be measured again")
     # 2.0.16: 200 replies/day was below the account's ~330 comments/day, so the queue grew every day (759 waiting).
     # Stored values still at the old defaults are raised; values the owner chose are left alone.
     for key, old_v, new_v in (("comments.max_ai_replies_per_day", 200, 600), ("comments.max_ai_replies_per_hour", 30, 40)):
