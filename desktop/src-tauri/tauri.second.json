@@ -1,0 +1,9 @@
+{
+  "productName": "Growth Studio 2",
+  "identifier": "com.akgrowth.studio2",
+  "bundle": {
+    "windows": {
+      "nsis": { "installMode": "currentUser", "displayLanguageSelector": false, "installerHooks": "./windows/hooks.second.nsh" }
+    }
+  }
+}

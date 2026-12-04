@@ -1,6 +1,6 @@
 [package]
 name = "ak-growth-studio"
-version = "2.0.19"
+version = "2.0.20"
 description = "AK Growth Studio desktop shell (tray + background service manager)"
 edition = "2021"
 

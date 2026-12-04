@@ -53,27 +53,39 @@ fn bundled_runtime() -> Option<(PathBuf, PathBuf)> {
     if py.exists() { Some((py, rt)) } else { None }
 }
 
+/// Build edition: unset = the main app; "2" = a second, fully separate copy for another Instagram account
+/// (own data folder, own database and keys, own default port, own app identity - both can run side by side).
+const EDITION: Option<&str> = option_env!("AKGS_EDITION");
+
+fn dir_name() -> &'static str {
+    match EDITION { Some("2") => "AKGrowthStudio2", _ => "AKGrowthStudio" }
+}
+
+fn default_port() -> u16 {
+    match EDITION { Some("2") => 8780, _ => 8765 }
+}
+
 fn data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("AKGS_DATA_DIR") {
         return PathBuf::from(d);
     }
     #[cfg(target_os = "windows")]
     {
-        return dirs::data_local_dir().unwrap_or_default().join("AKGrowthStudio");
+        return dirs::data_local_dir().unwrap_or_default().join(dir_name());
     }
     #[cfg(target_os = "macos")]
     {
-        return dirs::home_dir().unwrap_or_default().join("Library/Application Support/AKGrowthStudio");
+        return dirs::home_dir().unwrap_or_default().join("Library/Application Support").join(dir_name());
     }
     #[allow(unreachable_code)]
-    dirs::data_dir().unwrap_or_default().join("ak-growth-studio")
+    dirs::data_dir().unwrap_or_default().join(dir_name().to_lowercase())
 }
 
 /// Port + scheme from the backend's bootstrap config (config.json), defaults 8765/http.
 fn endpoint() -> (u16, &'static str) {
     let cfg = std::fs::read_to_string(data_dir().join("config.json")).ok();
     let v: serde_json::Value = cfg.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(serde_json::Value::Null);
-    let port = v.get("port").and_then(|p| p.as_u64()).unwrap_or(8765) as u16;
+    let port = v.get("port").and_then(|p| p.as_u64()).unwrap_or(default_port() as u64) as u16;
     let https = v.get("https_enabled").and_then(|p| p.as_bool()).unwrap_or(false);
     (port, if https { "https" } else { "http" })
 }
@@ -106,7 +118,8 @@ fn port_owner(port: u16, scheme: &str) -> PortOwner {
         }
     }
     let txt = String::from_utf8_lossy(&body);
-    if txt.contains("AK Growth Studio") {
+    let marker = match EDITION { Some("2") => "Growth Studio 2", _ => "AK Growth Studio" };
+    if txt.contains(marker) {
         PortOwner::Akgs
     } else if body.is_empty() {
         PortOwner::Akgs // ours, busy starting up (accepts but has not answered yet)
@@ -177,6 +190,9 @@ fn start_backend(app: &AppHandle) -> Result<(), String> {
             .env("AKGS_FFMPEG", rt.join("ffmpeg").join(format!("ffmpeg{ext}")))
             .env("AKGS_FFPROBE", rt.join("ffmpeg").join(format!("ffprobe{ext}")))
             .env("PYTHONUTF8", "1")
+            .env("AKGS_DATA_DIR", data_dir())
+            .env("AKGS_EDITION", EDITION.unwrap_or("1"))
+            .env("AKGS_PORT", endpoint().0.to_string())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         #[cfg(windows)]
@@ -188,7 +204,10 @@ fn start_backend(app: &AppHandle) -> Result<(), String> {
         *app.state::<Backend>().0.lock().unwrap() = Some(Child::Runtime(child));
         return Ok(());
     }
-    let cmd = app.shell().sidecar("akgs-server").map_err(|e| e.to_string())?.args(["serve"]);
+    let cmd = app.shell().sidecar("akgs-server").map_err(|e| e.to_string())?.args(["serve"])
+        .env("AKGS_DATA_DIR", data_dir().to_string_lossy().to_string())
+        .env("AKGS_EDITION", EDITION.unwrap_or("1"))
+        .env("AKGS_PORT", endpoint().0.to_string());
     let (mut rx, child) = cmd.spawn().map_err(|e| e.to_string())?;
     *app.state::<Backend>().0.lock().unwrap() = Some(Child::Sidecar(child));
     // If the service process ends by itself (a crash), start it again - unless the owner stopped it.
@@ -320,7 +339,7 @@ fn show_dashboard(app: &AppHandle) {
     let target = if up { WebviewUrl::External(url.parse().unwrap()) } else { WebviewUrl::App("index.html".into()) };
     let nav_app = app.clone();
     let built = WebviewWindowBuilder::new(app, "main", target)
-        .title("AK Growth Studio")
+        .title(match EDITION { Some("2") => "Growth Studio 2", _ => "AK Growth Studio" })
         .inner_size(1360.0, 860.0)
         .min_inner_size(380.0, 600.0)
         .initialization_script(EXTERNAL_LINKS_JS)
@@ -380,7 +399,7 @@ fn main() {
             let login_item = login.clone();
             TrayIconBuilder::with_id("tray")
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("AK Growth Studio")
+                .tooltip(match EDITION { Some("2") => "Growth Studio 2", _ => "AK Growth Studio" })
                 .menu(&menu)
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "open" => show_dashboard(app),

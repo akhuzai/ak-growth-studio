@@ -82,7 +82,8 @@ def create_app(start_background: bool = True) -> FastAPI:
 
     @app.get("/api/ping")
     def ping():
-        return {"ok": True, "app": "AK Growth Studio", "version": __version__, "mode": get_config().boot.data_mode}
+        from ..config import app_name, edition
+        return {"ok": True, "app": app_name(), "edition": edition(), "version": __version__, "mode": get_config().boot.data_mode}
 
     sd = static_dir()
     if sd:

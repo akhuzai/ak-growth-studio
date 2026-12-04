@@ -23,14 +23,29 @@ def default_data_dir() -> Path:
     env = os.environ.get("AKGS_DATA_DIR")
     if env:
         return Path(env).expanduser().resolve()
+    # edition "2": a second, separate copy of the app for another Instagram account
+    suffix = "2" if os.environ.get("AKGS_EDITION") == "2" else ""
     system = platform.system()
     home = Path.home()
     if system == "Windows":
         base = Path(os.environ.get("LOCALAPPDATA", home / "AppData" / "Local"))
-        return base / "AKGrowthStudio"
+        return base / f"AKGrowthStudio{suffix}"
     if system == "Darwin":
-        return home / "Library" / "Application Support" / "AKGrowthStudio"
-    return Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share")) / "ak-growth-studio"
+        return home / "Library" / "Application Support" / f"AKGrowthStudio{suffix}"
+    return Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share")) / f"ak-growth-studio{suffix}"
+
+
+def edition() -> str:
+    """'2' for the second copy (from the desktop shell, or recognised by its data folder when the autostart service
+    starts it without the shell), else '1'."""
+    e = os.environ.get("AKGS_EDITION")
+    if e:
+        return e
+    return "2" if default_data_dir().name.lower().endswith("2") else "1"
+
+
+def app_name() -> str:
+    return "Growth Studio 2" if edition() == "2" else "AK Growth Studio"
 
 
 @dataclass

@@ -21,15 +21,20 @@ from pathlib import Path
 from . import __version__
 from .config import get_config
 
-LAUNCH_AGENT = Path.home() / "Library" / "LaunchAgents" / "com.akgrowth.studio.plist"
+EDITION = os.environ.get("AKGS_EDITION", "1")  # "2" = the second copy for another account (own autostart entry)
+_SUFFIX = "" if EDITION in ("", "1") else EDITION
+LAUNCH_AGENT = Path.home() / "Library" / "LaunchAgents" / f"com.akgrowth.studio{_SUFFIX}.plist"
 SYSTEMD_UNIT = Path.home() / ".config" / "systemd" / "user" / "ak-growth-studio.service"
-WIN_TASK = "AKGrowthStudio"
+WIN_TASK = f"AKGrowthStudio{_SUFFIX}"
 
 
 def _exe_cmd() -> list[str]:
+    # the autostart entry starts the service without the desktop shell: give it its own data folder explicitly,
+    # so a second copy of the app never opens the first copy's database
+    dd = ["--data-dir", str(get_config().data_dir)]
     if getattr(sys, "frozen", False):  # PyInstaller sidecar
-        return [sys.executable, "serve"]
-    return [sys.executable, "-m", "akgs.main", "serve"]
+        return [sys.executable, *dd, "serve"]
+    return [sys.executable, "-m", "akgs.main", *dd, "serve"]
 
 
 def _ensure_streams() -> None:
@@ -116,7 +121,7 @@ def service(args) -> None:
             LAUNCH_AGENT.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>Label</key><string>com.akgrowth.studio</string>
+<key>Label</key><string>com.akgrowth.studio{_SUFFIX}</string>
 <key>ProgramArguments</key><array>{prog}</array>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>StandardOutPath</key><string>{log}/service.log</string><key>StandardErrorPath</key><string>{log}/service.err</string>

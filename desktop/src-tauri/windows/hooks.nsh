@@ -6,7 +6,8 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  nsExec::Exec 'taskkill /F /IM akgs-server.exe'
+  ; stop only this copy's service, not a second copy installed elsewhere
+  nsExec::Exec `powershell -NoProfile -Command "Get-Process akgs-server -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR*' } | Stop-Process -Force"`
   nsExec::Exec 'schtasks /Delete /F /TN AKGrowthStudio'
   nsExec::Exec 'netsh advfirewall firewall delete rule name="AK Growth Studio"'
   Delete "$DESKTOP\AK Growth Studio.lnk"

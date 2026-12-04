@@ -70,8 +70,9 @@ const MOBILE = [
   { to: "/library", label: "Library", icon: Video }, { to: "/analytics", label: "Analytics", icon: LineChart },
 ];
 
-function Shell({ mode, onLogout }: { mode: string; onLogout: () => void }) {
+function Shell({ mode, onLogout, appName = "AK Growth Studio" }: { mode: string; onLogout: () => void; appName?: string }) {
   const { t, lang, setLang, theme, setTheme } = useI18n();
+  useEffect(() => { document.title = appName; }, [appName]);
   const loc = useLocation();
   const [more, setMore] = useState(false);
   const [tools, setTools] = useState(() => { try { return localStorage.getItem("akgs.tools") === "1"; } catch { return false; } });
@@ -116,7 +117,7 @@ function Shell({ mode, onLogout }: { mode: string; onLogout: () => void }) {
       <aside className="hidden w-60 shrink-0 flex-col border-e border-line bg-surface/60 lg:flex">
         <div className="flex items-center gap-2 px-4 py-4">
           <img src="/icon.svg" className="h-8 w-8" alt="" />
-          <div><div className="text-sm font-semibold">AK Growth Studio</div><div className="text-[10px] text-muted">@Akhuzai · Bahrain</div></div>
+          <div><div className="text-sm font-semibold">{appName}</div><div className="text-[10px] text-muted">{status.data?.instagram ? `@${status.data.instagram.username}` : "not connected"} · Bahrain</div></div>
         </div>
         <div className="flex-1 overflow-y-auto px-2 pb-4">{navList}</div>
       </aside>
@@ -198,7 +199,7 @@ export default function App() {
   if (!auth.logged_in) return <Login hasOwner={auth.has_owner} onDone={refresh} />;
   return (
     <HashRouter>
-      <Shell mode={auth.mode} onLogout={async () => { await post("/api/auth/logout"); refresh(); }} />
+      <Shell mode={auth.mode} appName={auth.app_name} onLogout={async () => { await post("/api/auth/logout"); refresh(); }} />
     </HashRouter>
   );
 }

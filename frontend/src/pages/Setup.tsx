@@ -71,7 +71,7 @@ export default function Setup() {
           <li>Go to <a className="text-accent2" href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer">developers.facebook.com/apps <ExternalLink size={11} className="inline" /></a> (log in to Facebook first) → Create app → “Other” → type <b>Business</b>.</li>
           <li>Add product <b>Instagram</b> → “API setup with Facebook login” (enables comment likes, Audio API, competitor Business Discovery), and add <b>Facebook Login for Business</b>.</li>
           <li>Redirect URI: nothing to add while the Meta app is in Development mode. Meta allows <code>http://localhost</code> automatically.</li>
-          <li>Make sure @Akhuzai is a Professional (Creator/Business) account linked to a Facebook Page (Instagram → Settings → Account type / Accounts Center).</li>
+          <li>Make sure the Instagram account is a Professional (Creator/Business) account linked to a Facebook Page (Instagram → Settings → Account type / Accounts Center).</li>
           <li>Copy the App ID and App Secret (App settings → Basic) here. Development mode works for your own account; App Review is only needed for Advanced Access (see docs/META_APP_REVIEW.md).</li>
         </ol>
         <div className="grid gap-2 md:grid-cols-2">
@@ -102,7 +102,7 @@ export default function Setup() {
             {oauthErr && <ErrorBox error={oauthErr} />}
             {s.oauth_error && !oauth && <div className="space-y-1"><ErrorBox error={`Last attempt failed: ${s.oauth_error.message}`} />
               {/Page|instagram_business_account/i.test(s.oauth_error.message) && <div className="text-xs text-muted" dir="rtl">حساب إنستقرام لازم يكون احترافي ومربوط بصفحة فيسبوك: Instagram ← Edit profile ← Page ← Connect.</div>}</div>}
-            {oauth && <div className="text-xs text-muted">A browser window opened. Log in to Facebook, choose your Page and @Akhuzai, and allow everything. This page updates by itself when it's done. · انفتحت صفحة في المتصفح: سجّل دخول فيسبوك، اختر صفحتك وحساب @Akhuzai، ووافق على الصلاحيات. هالصفحة تتحدّث بروحها لما يخلص.</div>}
+            {oauth && <div className="text-xs text-muted">A browser window opened. Log in to Facebook, choose your Page and Instagram account, and allow everything. This page updates by itself when it's done. · انفتحت صفحة في المتصفح: سجّل دخول فيسبوك، اختر صفحتك وحساب @Akhuzai، ووافق على الصلاحيات. هالصفحة تتحدّث بروحها لما يخلص.</div>}
             {oauth && <div className="space-y-1"><div className="text-xs text-muted">If the browser couldn't return here automatically (e.g. self-signed HTTPS), paste the full address you were redirected to:</div>
               <div className="flex gap-2"><input value={code} onChange={(e) => setCode(e.target.value)} placeholder="https://…/callback?code=…" /><Button onClick={() => go(() => post("/api/ig/oauth/manual", { code, state: oauth.state }))}>Finish</Button></div></div>}
           </div>

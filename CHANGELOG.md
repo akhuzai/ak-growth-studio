@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.20 — 2026-12-04
+- **Second edition: "Growth Studio 2".** The same app as a fully separate copy for another Instagram account. Both can be installed and run side by side.
+  - Its own app identity (`com.akgrowth.studio2`) and its own data folder (`AKGrowthStudio2`), so it has its own database, keychain entry, knowledge base and settings.
+  - Its own default port (8780), autostart entry and firewall rule.
+  - Uninstalling it stops only its own service.
+  - Built with `release.yml` → edition = second. Its files are named `Growth-Studio-2-…`.
+- **Nothing tied to @akhuzai.** The sidebar shows the connected account and the app name, and Setup speaks of "the Instagram account".
+- `/api/ping` and `/api/auth/state` report the app name and edition. The desktop shell accepts only its own edition's service on its port.
+- Uninstalling the main app no longer stops a second copy's service (it stops only the service in its own install folder).
+
 ## 2.0.19 — 2026-12-04
 Live check while reviewing the owner's latest videos: **every metrics sweep measured 0 posts.** The comment sweep (every minute for new posts) re-set each post's *metrics* timer to "now + 5 min" or "now + 6 h" on every pass, so it never came due. The Reels posted on 3 Dec still showed their 7-hour numbers a day later.
 - **Fix.** The comment sweep moves only the comment timer. Metrics are measured newest post first, 30 per sweep. At start-up every post (except parked deleted ones) is queued once to be measured again.

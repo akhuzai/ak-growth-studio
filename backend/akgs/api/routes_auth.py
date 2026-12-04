@@ -44,7 +44,9 @@ def _set_cookie(resp: Response, request: Request, token: str) -> None:
 def auth_state(request: Request, db: Session = Depends(get_db)):
     from ..security.core import resolve_session
     s = resolve_session(db, request.cookies.get(SESSION_COOKIE), client_ip(request))
+    from ..config import app_name, edition
     return {"has_owner": db.query(Owner).count() > 0, "logged_in": bool(s), "csrf": s.csrf_token if s else None,
+            "app_name": app_name(), "edition": edition(),
             "setup_completed": bool(settings.get(db, "setup.completed")), "mode": get_config().boot.data_mode}
 
 

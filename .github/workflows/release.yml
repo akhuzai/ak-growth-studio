@@ -12,6 +12,11 @@ on:
         type: choice
         options: [all, mac-apple-silicon, mac-intel, windows]
         default: all
+      edition:
+        description: "main = AK Growth Studio; second = 'Growth Studio 2', a separate copy for another Instagram account"
+        type: choice
+        options: [main, second]
+        default: main
   push: { tags: ["v*"] }
 jobs:
   plan:
@@ -35,6 +40,14 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    env:
+      # second edition: own name, identifier, data folder (AKGrowthStudio2) and default port (8780)
+      AKGS_EDITION: ${{ inputs.edition == 'second' && '2' || '' }}
+      APP_PORT: ${{ inputs.edition == 'second' && '8780' || '8765' }}
+      APP_DIR: ${{ inputs.edition == 'second' && 'AKGrowthStudio2' || 'AKGrowthStudio' }}
+      APP_NAME: ${{ inputs.edition == 'second' && 'Growth Studio 2' || 'AK Growth Studio' }}
+      TAURI_EXTRA: ${{ inputs.edition == 'second' && '--config src-tauri/tauri.second.json' || '' }}
+      ASSET_PREFIX: ${{ inputs.edition == 'second' && 'Growth-Studio-2-' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -102,7 +115,8 @@ jobs:
             s="S_$v"; unset "$v"; if [ -n "${!s}" ]; then export "$v=${!s}"; fi
           done
           if [ "$RUNNER_OS" = "macOS" ] && [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then export APPLE_SIGNING_IDENTITY="-"; fi
-          npm ci && npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          if [ -z "$AKGS_EDITION" ]; then unset AKGS_EDITION; fi
+          npm ci && npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} $TAURI_EXTRA
       - name: Install + smoke test the packaged app (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -111,16 +125,16 @@ jobs:
           if (-not $setup) { throw "NSIS installer not found" }
           Start-Process $setup.FullName -ArgumentList '/S' -Wait
           # Tauri's currentUser NSIS mode installs to %LOCALAPPDATA%\<productName>.
-          $roots = @("$env:LOCALAPPDATA\AK Growth Studio", "$env:LOCALAPPDATA\Programs", "$env:ProgramFiles") | Where-Object { Test-Path $_ }
+          $roots = @("$env:LOCALAPPDATA\$env:APP_NAME", "$env:LOCALAPPDATA\Programs", "$env:ProgramFiles") | Where-Object { Test-Path $_ }
           $app = Get-ChildItem $roots -Recurse -Filter "ak-growth-studio.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $app) { Get-ChildItem "$env:LOCALAPPDATA" -Depth 2 -Filter *.exe -ErrorAction SilentlyContinue | Select-Object FullName; throw "installed app not found" }
           Write-Host "Installed at $($app.FullName)"
           if (-not (Test-Path (Join-Path $app.DirectoryName "akgs-server.exe"))) { throw "sidecar akgs-server.exe missing next to the app" }
           Start-Process $app.FullName -ArgumentList '--background'
-          $ok = $false; for ($i=0; $i -lt 90; $i++) { try { $r = Invoke-RestMethod http://127.0.0.1:8765/api/ping; if ($r.ok) { $ok = $true; break } } catch {}; Start-Sleep 2 }
-          if (-not $ok) { Get-Content "$env:LOCALAPPDATA\AKGrowthStudio\logs\*" -Tail 100 -ErrorAction SilentlyContinue; throw "backend did not start" }
-          Invoke-RestMethod http://127.0.0.1:8765/api/auth/state
-          if (-not (Test-Path "$env:LOCALAPPDATA\AKGrowthStudio\akgs.db")) { throw "database not created in %LOCALAPPDATA%\AKGrowthStudio" }
+          $ok = $false; for ($i=0; $i -lt 90; $i++) { try { $r = Invoke-RestMethod "http://127.0.0.1:$env:APP_PORT/api/ping"; if ($r.ok) { $ok = $true; break } } catch {}; Start-Sleep 2 }
+          if (-not $ok) { Get-Content "$env:LOCALAPPDATA\$env:APP_DIR\logs\*" -Tail 100 -ErrorAction SilentlyContinue; throw "backend did not start" }
+          Invoke-RestMethod "http://127.0.0.1:$env:APP_PORT/api/auth/state"
+          if (-not (Test-Path "$env:LOCALAPPDATA\$env:APP_DIR\akgs.db")) { throw "database not created in %LOCALAPPDATA%\$env:APP_DIR" }
           Stop-Process -Name akgs-server,ak-growth-studio -Force -ErrorAction SilentlyContinue
       - name: Launch smoke test (macOS)
         if: runner.os == 'macOS'
@@ -130,9 +144,9 @@ jobs:
           echo "App: $APP  main binary: $BIN"
           test -x "$APP/Contents/MacOS/akgs-server"
           "$APP/Contents/MacOS/$BIN" --background &
-          ok=0; for i in $(seq 1 150); do if curl -sf http://127.0.0.1:8765/api/ping; then ok=1; break; fi; sleep 2; done
+          ok=0; for i in $(seq 1 150); do if curl -sf http://127.0.0.1:$APP_PORT/api/ping; then ok=1; break; fi; sleep 2; done
           if [ "$ok" != 1 ]; then
-            D="$HOME/Library/Application Support/AKGrowthStudio"
+            D="$HOME/Library/Application Support/$APP_DIR"
             echo "::group::diagnostics"; uname -a; sysctl -n machdep.cpu.brand_string machdep.cpu.features machdep.cpu.leaf7_features 2>/dev/null || true
             ps aux | grep -E "akgs-server|$BIN" | grep -v grep || true
             ls -la "$D" "$D/logs" 2>/dev/null || true; tail -n 100 "$D"/logs/* 2>/dev/null || true
@@ -142,8 +156,8 @@ jobs:
             sleep 60; curl -s http://127.0.0.1:8765/api/ping || true; kill $P 2>/dev/null || true; tail -n 120 sidecar.out
             echo "::endgroup::"; exit 1
           fi
-          curl -sf http://127.0.0.1:8765/api/auth/state
-          test -f "$HOME/Library/Application Support/AKGrowthStudio/akgs.db"
+          curl -sf http://127.0.0.1:$APP_PORT/api/auth/state
+          test -f "$HOME/Library/Application Support/$APP_DIR/akgs.db"
           pkill -f akgs-server || true; pkill -f "$BIN" || true
       - name: Collect installer with a friendly name
         shell: bash
@@ -152,12 +166,12 @@ jobs:
           B="desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
           if [ "${{ runner.os }}" = "Windows" ]; then SRC=$(ls "$B"/nsis/*.exe | head -1); else SRC=$(ls "$B"/dmg/*.dmg | head -1); fi
           test -n "$SRC"
-          cp "$SRC" "out/${{ matrix.asset }}"
+          cp "$SRC" "out/${ASSET_PREFIX}${{ matrix.asset }}"
           ls -l out
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: out/${{ matrix.asset }}
+          name: ${{ env.ASSET_PREFIX }}${{ matrix.asset }}
+          path: out/${{ env.ASSET_PREFIX }}${{ matrix.asset }}
           if-no-files-found: error
 
   release:
