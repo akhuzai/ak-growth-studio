@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.22 — 2026-12-04
+Owner: "1,133 comments need me - why doesn't the AI read and answer them?" Live:
+- 874 of the 1,133 were not for the owner at all. The comment agent had reached its daily AI budget ($1.20 of $2), and every comment after that was marked "AI unavailable or over budget - needs your reply".
+- 1,099 of the 1,133 were more than 30 days old (a catch-up over old posts).
+
+Changes:
+- **Comments waiting for AI budget are no longer "needs you".** They are retried by themselves (any age, 120 per half hour) once budget is available, and the existing ones were taken off the owner's list at start-up.
+- **Old comments (3+ days) are answered by Haiku.** A catch-up over thousands of old comments on Sonnet would cost more than the owner's whole credit (4,196 queued ≈ $12.6). New comments keep Sonnet for questions and jokes.
+- Done on the owner's app (with his request to finish them all): daily AI budget raised to $5 (monthly limit stays $30); catch-up over all old posts queued (4,196); Sonnet paused for replies during the catch-up (`comments.smart_reply_model` = "", to be set back after this update).
+- Tests: old comments use the cheap model, and budget waits leave the owner's list.
+
 ## 2.0.21 — 2026-12-04
 Live check after installing 2.0.20:
 - **Metrics now update (post "🔥🔥": 122K → 132K views at 80 h), but the newest Reels were still waiting.** The start-up "measure everything again" set the timer to "now", and the comment sweep then filled it in with the next checkpoint for busy posts. The comment sweep now never touches the metrics timer, and the start-up re-measure runs once more.

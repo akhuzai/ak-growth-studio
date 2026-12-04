@@ -152,6 +152,15 @@ def repair(db: Session) -> list[str]:
         db.add(Setting(key="migrations.metrics_unstuck_2021", value=True))
         if n:
             fixed.append(f"metrics: {n} posts queued to be measured again")
+    # 2.0.22: comments that only waited for AI budget were marked "needs you" (874 of 1,133 live) - they are
+    # retried by themselves now, so take them off the owner's list
+    if not db.get(Setting, "migrations.budget_skips_2022"):
+        from .models import Comment
+        n = (db.query(Comment).filter(Comment.needs_owner.is_(True), Comment.decision_reason.like("%AI unavailable or over budget%"))
+             .update({Comment.needs_owner: False}, synchronize_session=False))
+        db.add(Setting(key="migrations.budget_skips_2022", value=True))
+        if n:
+            fixed.append(f"comments: {n} waiting for AI budget are no longer listed as needing you")
     # 2.0.16: 200 replies/day was below the account's ~330 comments/day, so the queue grew every day (759 waiting).
     # Stored values still at the old defaults are raised; values the owner chose are left alone.
     for key, old_v, new_v in (("comments.max_ai_replies_per_day", 200, 600), ("comments.max_ai_replies_per_hour", 30, 40)):

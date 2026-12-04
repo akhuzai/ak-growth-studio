@@ -235,7 +235,8 @@ def catch_up(db: Session, hours: int = 48, limit: int = 3000, dry_run: bool = Fa
             .limit(limit).all())
     retry = (db.query(Comment).filter(Comment.origin == "live", Comment.process_state == "done",
                                       Comment.from_owner.is_(False), Comment.deleted.is_(False),
-                                      Comment.received_at >= since, Comment.needs_owner.is_(True),
+                                      Comment.received_at >= since,
+                                      Comment.needs_owner.is_(True) | Comment.decision_reason.like("%AI unavailable%"),
                                       Comment.reply_status.in_(("none", "cancelled")) | Comment.reply_status.is_(None))
              .limit(limit).all())
     retry = [c for c in retry if re.search(r"AI unavailable|over budget|QC blocked reply: (repetitive|too many emojis)|"
@@ -257,7 +258,7 @@ def catch_up(db: Session, hours: int = 48, limit: int = 3000, dry_run: bool = Fa
     return {"queued": len(rows), "hours": hours}
 
 
-def retry_ai_skips(db: Session, hours: int = 48, limit: int = 60) -> int:
+def retry_ai_skips(db: Session, hours: int = 24 * 365, limit: int = 120) -> int:
     """Comments left without a reply because the AI budget was reached / AI was down get their reply later by
     themselves once AI is available again (owner: "sometimes it just won't reply")."""
     from ..ai import router as ai_router
@@ -267,7 +268,8 @@ def retry_ai_skips(db: Session, hours: int = 48, limit: int = 60) -> int:
     since = utcnow() - timedelta(hours=hours)
     rows = (db.query(Comment).filter(Comment.origin == "live", Comment.process_state == "done",
                                      Comment.from_owner.is_(False), Comment.deleted.is_(False),
-                                     Comment.received_at >= since, Comment.needs_owner.is_(True),
+                                     Comment.received_at >= since,
+                                     Comment.decision_reason.like("%AI unavailable%"),
                                      Comment.reply_status.in_(("none", "cancelled")) | Comment.reply_status.is_(None))
             .order_by(Comment.received_at.desc()).limit(limit * 3).all())
     rows = [c for c in rows if re.search(r"AI unavailable|over budget", c.decision_reason or "")][:limit]
@@ -381,9 +383,10 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
                 d["reason"] += " (needs an unverified fact)"
             elif settings.get(db, "comments.reply_mode") == "all" and str(dr.get("generator", "")).startswith("deterministic") \
                     and dr.get("reason") == "no safe deterministic reply available":
-                # reply-to-all mode, but no AI answer was possible: don't leave it silently - ask the owner
-                d["escalate"] = True
-                d["reason"] += " (AI unavailable or over budget - needs your reply)"
+                # reply-to-all mode, but no AI answer was possible (budget used up / AI down). Not the owner's job:
+                # owner 2026-12-04 "1,133 need me - why doesn't the AI answer them?" - 874 were only waiting for
+                # budget. They are retried by themselves (retry_ai_skips) and no longer counted as "needs you".
+                d["reason"] += " (AI unavailable or over budget - will retry by itself)"
         else:
             qc = quality.check(db, c, reply_text, u)
             fixable = [b for b in qc.blocking if b.startswith(("repetitive", "too many emojis", "excessive punctuation", "reply language"))]

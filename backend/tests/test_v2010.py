@@ -404,3 +404,28 @@ def test_a_post_waiting_to_be_measured_stays_due_after_a_comment_check(db, conne
     sync.comments_sweep(db)
     db.commit()
     assert db.get(Media, m.id).next_metrics_at is None
+
+
+def test_old_comments_use_the_cheap_model(db, monkeypatch):
+    from datetime import timedelta
+    from akgs.ai import router
+    from akgs.comments import reply
+    from akgs.models import utcnow
+    _anthropic_route(db)
+    monkeypatch.setattr(router.secret_store, "has", lambda db, name: True)
+    q_new = Comment(text="what km/h was this?", media_id=None, timestamp=utcnow() - timedelta(hours=5))
+    q_old = Comment(text="what km/h was this?", media_id=None, timestamp=utcnow() - timedelta(days=40))
+    assert reply._smart_model(db, q_new, {"intent": "automotive_question"}) == "claude-sonnet-5-5"
+    assert reply._smart_model(db, q_old, {"intent": "automotive_question"}) is None
+
+
+def test_budget_waits_are_not_listed_as_needing_the_owner(db):
+    from akgs.models import Setting
+    c = Comment(ig_comment_id="bw1", text="nice", origin="live", process_state="done", needs_owner=True,
+                decision_reason="x; drafting chose like-only (AI unavailable or over budget - needs your reply)")
+    db.add(c)
+    db.commit()
+    settings.repair(db)
+    db.commit()
+    assert db.get(Comment, c.id).needs_owner is False
+    assert db.get(Setting, "migrations.budget_skips_2022").value is True

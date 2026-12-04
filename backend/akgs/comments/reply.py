@@ -7,7 +7,7 @@ import re
 from sqlalchemy.orm import Session
 
 from ..ai import router as ai
-from ..models import Comment, CommentAction, Media, ReplyRecord
+from ..models import Comment, CommentAction, Media, ReplyRecord, utcnow
 from . import voice
 from .facts import facts_for_media
 from .understand import FACT_FOR_INTENT, build_context
@@ -121,6 +121,10 @@ def _smart_model(db: Session, c: Comment, u: dict) -> str | None:
             return None
     except Exception:  # noqa: BLE001 - budget lookup must never stop a reply
         pass
+    # old comments (a catch-up over months of posts) are answered by the cheap model: thousands of them on Sonnet
+    # would cost more than the owner's whole credit (live 2026-12-04: 4,196 queued, ~$12.6 estimated)
+    if c.timestamp and (utcnow() - c.timestamp).days >= 3:
+        return None
     text = (c.text or "").strip()
     if is_emoji_only(text) or (u.get("intent") in SIMPLE_INTENTS and len(text.split()) <= 4):
         return None
