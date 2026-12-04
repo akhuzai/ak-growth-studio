@@ -386,7 +386,12 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
                 # reply-to-all mode, but no AI answer was possible (budget used up / AI down). Not the owner's job:
                 # owner 2026-12-04 "1,133 need me - why doesn't the AI answer them?" - 874 were only waiting for
                 # budget. They are retried by themselves (retry_ai_skips) and no longer counted as "needs you".
-                d["reason"] += " (AI unavailable or over budget - will retry by itself)"
+                from ..ai import router as _ai
+                if _ai.available(db, "comment_reply") and float(settings.get(db, "ai.daily_budget_usd") or 0) > 0:
+                    d["reason"] += " (AI unavailable or over budget - will retry by itself)"
+                else:  # AI is switched off / not set up: then it really is the owner's reply
+                    d["escalate"] = True
+                    d["reason"] += " (AI is off - needs your reply)"
         else:
             qc = quality.check(db, c, reply_text, u)
             fixable = [b for b in qc.blocking if b.startswith(("repetitive", "too many emojis", "excessive punctuation", "reply language"))]

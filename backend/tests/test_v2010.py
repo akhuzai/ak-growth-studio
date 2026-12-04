@@ -421,6 +421,9 @@ def test_old_comments_use_the_cheap_model(db, monkeypatch):
 
 def test_budget_waits_are_not_listed_as_needing_the_owner(db):
     from akgs.models import Setting
+    old = db.get(Setting, "migrations.budget_skips_2022")
+    if old is not None:
+        db.delete(old)
     c = Comment(ig_comment_id="bw1", text="nice", origin="live", process_state="done", needs_owner=True,
                 decision_reason="x; drafting chose like-only (AI unavailable or over budget - needs your reply)")
     db.add(c)
