@@ -49,6 +49,7 @@ export default function Automation() {
               {num("comments.reply_grace_seconds", "Reply grace (s)", "Waits for your manual reply first")}{num("comments.max_replies_per_thread", "Max AI replies / thread")}
               {num("comments.max_ai_replies_per_hour", "Max AI replies / hour")}{num("comments.max_ai_replies_per_day", "Max AI replies / day")}
               {num("comments.max_likes_per_hour", "Max likes / hour")}{num("comments.live_window_hours", "Live window (h)", "Older comments = learning only")}
+              {num("comments.old_share", "Old comments' share of the hour (0-1)", "1 = full speed on the old backlog")}
             </div>
           </div>
         </Card>

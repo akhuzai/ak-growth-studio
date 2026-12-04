@@ -78,6 +78,7 @@ DEFAULTS: dict[str, Any] = {
     },
     # stronger model (same provider) for comments that need real reading; "" = always use the routed model
     "comments.smart_reply_model": "claude-sonnet-5-5",
+    "comments.old_share": 0.7,  # share of the hourly reply limit old comments may use (1.0 = no room kept for new ones)
     "comments.self_sufficient": True,  # owner 2026-12-04: nothing waits for him - unknown facts end as a like
     "ai.allow_cloud_media": False,  # never send frames/thumbnails to cloud AI without consent
     "ai.allow_cloud_text": True,

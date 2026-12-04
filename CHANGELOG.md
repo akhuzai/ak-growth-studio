@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.24 — 2026-12-05
+Owner: "Can't you make the comments go faster? Do it and raise it. My account is verified and views are high."
+- **Higher owner limits.** The owner can now set up to 600 replies/hour, 10,000 replies/day and 1,500 likes/hour. Before this the limits were 200, 2,000 and 600. The owner accepts the Instagram action-block risk for his verified account. The circuit breaker still pauses replies or likes for an hour after 5 failures in a row.
+- **`comments.old_share`** (Automation page) replaces the fixed 30% of each hour kept free for new comments. 1.0 puts full speed on the old backlog. New comments still go first in every run.
+- Test: an old-share of 1 gives the old backlog the whole hour, and the new limits are accepted.
+
 ## 2.0.23 — 2026-12-04
 Owner: "Don't leave anything that needs me, finish them all."
 - **Self-sufficient comments (`comments.self_sufficient`, on by default).** A comment whose correct answer needs a fact the app doesn't have (car model, hp, exhaust, speed) no longer waits for the owner. It gets a like and no invented answer. Sensitive or hostile comments get no action. Business leads still appear on the Leads page by their intent. Existing "needs you" items are cleared once at start-up.

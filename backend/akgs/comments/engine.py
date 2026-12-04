@@ -532,7 +532,14 @@ def _trip_breaker_if_needed(db: Session, action: str) -> None:
 
 
 FRESH_HOURS = 6        # a comment younger than this is "new" and always goes first
-OLD_SHARE = 0.7        # old comments may use at most this share of the hourly reply limit
+OLD_SHARE = 0.7        # default share of the hourly reply limit old comments may use (setting comments.old_share)
+
+
+def _old_share(db: Session) -> float:
+    try:
+        return min(1.0, max(0.0, float(settings.get(db, "comments.old_share"))))
+    except (TypeError, ValueError):
+        return OLD_SHARE
 
 
 def _left(db: Session, action: str, now) -> int:
@@ -569,9 +576,9 @@ def pick_due(db: Session, now, limit: int = 25) -> list[CommentAction]:
         fresh = q.filter(Comment.timestamp >= fresh_since).order_by(Comment.timestamp.desc()).limit(room).all()
         fresh_part += fresh
         room -= len(fresh)
-        if action == "reply":  # keep 30% of the hour for comments that are still to come
+        if action == "reply":  # keep part of the hour (default 30%) for comments that are still to come
             hourly = int(settings.get(db, HOURLY_SETTING["reply"]))
-            room = min(room, max(0, _left(db, "reply", now) - len(fresh) - int(hourly * (1 - OLD_SHARE))))
+            room = min(room, max(0, _left(db, "reply", now) - len(fresh) - int(hourly * (1 - _old_share(db)))))
         if room > 0:
             old_part += q.filter((Comment.timestamp < fresh_since) | Comment.timestamp.is_(None)) \
                 .order_by(newest, Comment.timestamp.desc()).limit(room).all()
@@ -589,7 +596,7 @@ def queue_summary(db: Session) -> dict:
         q = base.filter(CommentAction.action == action)
         new = q.filter(Comment.timestamp >= fresh_since).count()
         out[action] = {"new": new, "old": q.count() - new}
-    hourly = int(settings.get(db, HOURLY_SETTING["reply"])) * OLD_SHARE
+    hourly = int(settings.get(db, HOURLY_SETTING["reply"])) * _old_share(db)
     out["old_replies_clear_hours"] = round(out["reply"]["old"] / hourly, 1) if hourly else None
     return out
 

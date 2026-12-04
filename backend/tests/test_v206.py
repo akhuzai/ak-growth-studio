@@ -278,3 +278,14 @@ def test_a_deleted_post_does_not_break_comment_checks(db, connected, meta):
     assert db.query(Comment).filter_by(text="Insane footage").count() == 1
     assert (db.query(Media).filter_by(ig_media_id=gone_id).one().features or {}).get("deleted_on_instagram")
     assert sync.comments_sweep(db)["posts_gone"] == 0   # not asked again
+
+
+def test_old_share_one_gives_old_comments_the_whole_hour(db):
+    from akgs.comments import engine as ce
+    from akgs import policy
+    settings.set_(db, "comments.old_share", 1.0)
+    assert ce._old_share(db) == 1.0
+    settings.set_(db, "comments.old_share", 7)  # out of range is clamped, never more than the hourly limit
+    assert ce._old_share(db) == 1.0
+    policy.validate_setting_write("comments.max_ai_replies_per_hour", 500)
+    policy.validate_setting_write("comments.max_ai_replies_per_day", 6000)
