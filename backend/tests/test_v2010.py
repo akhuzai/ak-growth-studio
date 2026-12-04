@@ -368,3 +368,22 @@ def test_post_brief_is_built_once_and_reused(db, connected, fake_ai):
     b2 = postbrief.get(db, db.get(Media, m.id))
     assert b1 is not None and b2 == b1 and len(fake_ai.calls) == n      # no second AI call
     assert not any(k.startswith("_") for k in postbrief.for_prompt(b1))
+
+
+def test_the_comment_sweep_does_not_postpone_metrics(db, connected, meta):
+    """Live 2026-12-04: every metrics sweep measured 0 posts, because the per-minute comment sweep kept moving
+    each post's metrics check into the future."""
+    from akgs.ig import sync
+    from akgs.models import Media, utcnow
+    meta.add_media(1, age_h=5)
+    sync.incremental_sync(db)
+    db.commit()
+    m = db.query(Media).one()
+    due = utcnow()
+    m.next_metrics_at = due
+    m.next_comments_at = None
+    db.commit()
+    sync.comments_sweep(db)
+    db.commit()
+    assert db.get(Media, m.id).next_metrics_at == due          # comment sweep left the metrics timer alone
+    assert sync.metrics_sweep(db)["media_measured"] == 1

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.19 — 2026-12-04
+Live check while reviewing the owner's latest videos: **every metrics sweep measured 0 posts.** The comment sweep (every minute for new posts) re-set each post's *metrics* timer to "now + 5 min" or "now + 6 h" on every pass, so it never came due. The Reels posted on 3 Dec still showed their 7-hour numbers a day later.
+- **Fix.** The comment sweep moves only the comment timer. Metrics are measured newest post first, 30 per sweep. At start-up every post (except parked deleted ones) is queued once to be measured again.
+- **Video Doctor reviews Trial Reels too.** The owner posts most Reels as trials. Trials are compared with trials and regular Reels with regular Reels, and each card shows a "Trial Reel" badge and the post's age.
+- **Recent posts get a verdict.** Posts older than 3 days with no equal-age numbers compare their views so far with the owner's settled (30-day-old) posts. The card says so.
+- Test: the comment sweep leaves the metrics timer alone, and the metrics sweep measures the post.
+
 ## 2.0.18 — 2026-12-04
 Owner: "the comments are in one world and the AI replies in another - make it understand the video, read the comments, then reply". Reviewed 45 live replies. Most fit, but the failures had one cause: the model saw only a 2-word caption.
 - "Holy abs" under a near-miss (ABS brakes) got "Haha 😂🔥".

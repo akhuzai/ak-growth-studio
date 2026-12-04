@@ -68,7 +68,9 @@ export default function Doctor() {
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={(VERDICT[r.verdict] || ["", "muted"])[1]}>{(VERDICT[r.verdict] || [r.verdict])[0]}</Badge>
                 <span className="num text-sm">{fmt(r.views)} views{r.views_vs_usual != null && <> · <b>{r.views_vs_usual}x</b> your usual</>}</span>
-                <span className="text-xs text-muted">{bh(r.timestamp)}</span>
+                {r.trial && <Badge tone="warn">Trial Reel · تجريبي</Badge>}
+                <span className="text-xs text-muted">{bh(r.timestamp)}{r.age_h != null && ` · ${r.age_h < 48 ? Math.round(r.age_h) + "h" : Math.round(r.age_h / 24) + "d"} old`}</span>
+                {r.basis === "so_far_vs_settled" && <span className="text-[11px] text-muted">(views so far vs your settled posts)</span>}
                 {r.permalink && <a className="text-xs text-accent2" href={r.permalink} target="_blank" rel="noreferrer">open</a>}
               </div>
               <div className="truncate text-sm text-muted" dir="auto">{r.caption || "—"}</div>

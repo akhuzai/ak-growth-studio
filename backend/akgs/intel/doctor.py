@@ -116,6 +116,12 @@ def diagnose(db: Session, m: Media, base: dict) -> dict:
         reasons.append({"code": "static_open", "ar": "أول ٣ ثواني فيها حركة قليلة (لقطة ثابتة)", "en": "little motion in the first 3 s",
                         "value": f"{motion:.2f}", "usual": "1.0"})
 
+    row_basis = base["_basis"]
+    if vrel is None and views is not None and age_h is not None and age_h >= 72 and base["views"].get("median"):
+        # no equal-age numbers for this post: a Reel gets most of its views in the first days, so after 3 days its
+        # views so far are compared with your settled (30-day-old) posts - said so on the card
+        vrel = views / base["views"]["median"]
+        row_basis = "so_far_vs_settled"
     if age_h is not None and age_h < 6:
         verdict = "too_early"
     elif vrel is None:
@@ -157,7 +163,8 @@ def diagnose(db: Session, m: Media, base: dict) -> dict:
     return {"id": m.id, "permalink": m.permalink, "caption": (m.caption or "")[:140], "timestamp": m.timestamp,
             "thumb": f"/api/files/media/{m.id}" if m.thumb_path else m.thumbnail_url,
             "age_h": round(age_h, 1) if age_h is not None else None, "views": views,
-            "views_vs_usual": round(vrel, 2) if vrel is not None else None, "basis": base["_basis"],
+            "views_vs_usual": round(vrel, 2) if vrel is not None else None, "basis": row_basis,
+            "trial": perf.looks_like_trial(m),
             "verdict": verdict, "reasons": reasons, "good": good, "actions": actions,
             "rates": {k: _fmt_rate(k, v) for k, v in rates.items()},
             "usual": {k: _fmt_rate(k, base[k].get("median")) if base[k].get("n") else "N/A" for k in RATES},
@@ -165,9 +172,18 @@ def diagnose(db: Session, m: Media, base: dict) -> dict:
 
 
 def review_all(db: Session, limit: int = 200) -> dict:
-    posts = [m for m in perf.reels(db) if m.media_product_type == "REELS"][:limit]
-    base = baselines(db, posts)
-    rows = [diagnose(db, m, base) for m in posts]
+    """Regular Reels are compared with regular Reels and Trial Reels with Trial Reels (trials go to non-followers
+    first, so mixing them would distort both). The owner posts many trials, so they are reviewed too."""
+    every = [m for m in perf.reels(db, include_trials=True) if m.media_product_type == "REELS"][:limit]
+    regular = [m for m in every if not perf.looks_like_trial(m)]
+    trials = [m for m in every if perf.looks_like_trial(m)]
+    rows = []
+    for group in (regular, trials):
+        if group:
+            base = baselines(db, group)
+            rows += [diagnose(db, m, base) for m in group]
+    rows.sort(key=lambda r: r["timestamp"] or utcnow(), reverse=True)
+    base = baselines(db, regular or trials)
     counts: dict[str, int] = {}
     for r in rows:
         counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1

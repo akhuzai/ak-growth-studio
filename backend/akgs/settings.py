@@ -140,6 +140,17 @@ def repair(db: Session) -> list[str]:
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
             row.value = copy.deepcopy(DEFAULTS.get(key))
             fixed.append(f"{key}: {v!r} -> {row.value!r}")
+    # 2.0.19: the comment sweep kept pushing every post's metrics check into the future (0 posts measured per
+    # sweep); measure everything that is not parked once, the normal schedule takes over after that
+    if not db.get(Setting, "migrations.metrics_unstuck_2019"):
+        from .models import Media
+        n = 0
+        for m in db.query(Media).filter(Media.is_story.is_(False)).all():
+            if not (m.features or {}).get("deleted_on_instagram"):
+                m.next_metrics_at = None
+                n += 1
+        db.add(Setting(key="migrations.metrics_unstuck_2019", value=True))
+        fixed.append(f"metrics: {n} posts queued to be measured again")
     # 2.0.16: 200 replies/day was below the account's ~330 comments/day, so the queue grew every day (759 waiting).
     # Stored values still at the old defaults are raised; values the owner chose are left alone.
     for key, old_v, new_v in (("comments.max_ai_replies_per_day", 200, 600), ("comments.max_ai_replies_per_hour", 30, 40)):

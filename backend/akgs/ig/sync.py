@@ -36,8 +36,12 @@ def age_hours(m: Media) -> float:
 
 
 # --------------------------------------------------------------------------- adaptive polling
-def schedule_media(m: Media) -> None:
-    """Set next poll times by age tier + momentum, stretched under API quota pressure."""
+def schedule_media(m: Media, comments_only: bool = False) -> None:
+    """Set next poll times by age tier + momentum, stretched under API quota pressure.
+
+    comments_only: the comment sweep (every minute for new posts) must only move the comment timer. Until 2.0.19
+    it also re-set the metrics timer to "now + 5 min" / "now + 6 h" on every pass, so it never came due: live
+    2026-12-04 every metrics sweep measured 0 posts, and new Reels kept their first 7-hour numbers for days."""
     age = age_hours(m)
     hot = bool((m.momentum or {}).get("hot"))
     if age < 48:
@@ -54,6 +58,8 @@ def schedule_media(m: Media) -> None:
     now = utcnow()
     m.poll_tier = tier + ("+hot" if hot else "")
     m.next_comments_at = now + timedelta(minutes=c_int * stretch)
+    if comments_only and m.next_metrics_at is not None:
+        return
     if m_int is None:
         # next checkpoint (1h,3h,6h,12h,24h,48h...)
         nxt = next((cp for cp in M.CHECKPOINTS_H if cp > age + 0.05), None)
@@ -418,7 +424,7 @@ def comments_sweep(db: Session, media_id: int | None = None, limit: int = 15) ->
             mom = dict(m.momentum or {})
             mom["last_comment_burst"] = utcnow().isoformat()
             m.momentum = mom
-        schedule_media(m)
+        schedule_media(m, comments_only=True)
         tot["media"] += 1
         db.commit()  # one post at a time: never hold the write lock across many API calls
         tot["new_live"] += r["new_live"]
@@ -500,15 +506,16 @@ def capture_media_metrics(db: Session, m: Media, client: GraphClient) -> dict:
     return {"captured": len(got), "unavailable": len(errors), "checkpoint": cp}
 
 
-def metrics_sweep(db: Session, limit: int = 20) -> dict:
+def metrics_sweep(db: Session, limit: int = 30) -> dict:
     acct = active_account(db)
     if not acct:
         return {"skipped": "not connected"}
     client = client_for(db, acct)
     now = utcnow()
+    # newest posts first: their early checkpoints matter most and must not wait behind a backlog of old posts
     targets = (db.query(Media).filter(Media.account_id == acct.id,
                                       (Media.next_metrics_at.is_(None)) | (Media.next_metrics_at <= now))
-               .order_by(Media.next_metrics_at.asc().nullsfirst()).limit(limit).all())
+               .order_by(Media.timestamp.desc().nullslast()).limit(limit).all())
     n = 0
     for m in targets:
         if m.is_story and age_hours(m) > 48:
