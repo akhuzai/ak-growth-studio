@@ -213,7 +213,7 @@ def retry_skipped_likes(db: Session, hours: int = 48, limit: int = 200) -> int:
 CATCH_UP_MAX_HOURS = 24 * 365 * 10
 
 
-def catch_up(db: Session, hours: int = 48, limit: int = 3000, dry_run: bool = False) -> dict:
+def catch_up(db: Session, hours: int = 48, limit: int = 3000, dry_run: bool = False, redo_cancelled: bool = False) -> dict:
     """Owner-requested: comments from the last `hours` that were stored as history (written before Instagram
     was connected) go through normal processing, so they get liked and, where appropriate, replied to. All the
     usual gates still apply: policy, safety screen, QC, hourly/daily limits, thread and loop guards, and the
@@ -240,6 +240,24 @@ def catch_up(db: Session, hours: int = 48, limit: int = 3000, dry_run: bool = Fa
             .limit(limit * 3).all())
     left = [c for c in left if not (c.understanding or {}).get("catchup_at")
             and not re.search(r"spam|unsafe|hostile|harass|accusation|legal|self-sufficient", c.decision_reason or "", re.I)]
+    # Owner 2026-12-05: "reply to the earlier ones that never got a reply" - comments that were meant to get a
+    # reply (like_and_reply / reply_only) whose reply never went out: blocked by QC, cancelled in a backlog
+    # clean-up, or a draft that failed. A fresh draft is made with today's knowledge base. Replies the owner
+    # cancelled himself stay cancelled unless he asks for them again (redo_cancelled).
+    meant = (db.query(Comment).filter(Comment.origin == "live", Comment.process_state == "done",
+                                      Comment.from_owner.is_(False), Comment.deleted.is_(False),
+                                      Comment.received_at >= since,
+                                      Comment.reply_status.in_(("none", "cancelled", "failed", "skipped")) |
+                                      Comment.reply_status.is_(None),
+                                      Comment.decision.in_(("like_and_reply", "reply_only")))
+             .limit(limit * 3).all())
+    owner_cancelled = set() if redo_cancelled else {a.comment_id for a in db.query(CommentAction.comment_id).filter(
+        CommentAction.action == "reply", CommentAction.status == "cancelled",
+        CommentAction.cancel_reason.in_(("cancelled by owner", "owner replaced the AI reply")))}
+    left += [c for c in meant if c.id not in owner_cancelled and not (c.understanding or {}).get("catchup_at")
+             and not re.search(r"spam|unsafe|hostile|harass|accusation|legal", c.decision_reason or "", re.I)
+             and not db.query(ReplyRecord).filter_by(parent_ig_id=c.ig_comment_id).first()
+             and not db.query(Comment).filter_by(parent_ig_id=c.ig_comment_id, from_owner=True).first()]
     retry = (db.query(Comment).filter(Comment.origin == "live", Comment.process_state == "done",
                                       Comment.from_owner.is_(False), Comment.deleted.is_(False),
                                       Comment.received_at >= since,

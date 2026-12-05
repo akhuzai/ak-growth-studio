@@ -124,6 +124,7 @@ def _owner_action(db: Session, c: Comment, action: str, payload: dict) -> dict:
 class CatchUpIn(BaseModel):
     hours: int = Field(default=48, ge=0, le=cengine.CATCH_UP_MAX_HOURS)  # 0 = all old posts
     dry_run: bool = False
+    redo_cancelled: bool = False  # also redo replies the owner cancelled himself
 
 
 class CancelOldIn(BaseModel):
@@ -139,7 +140,7 @@ def comments_cancel_old(body: CancelOldIn, db: Session = Depends(get_db)):
 @router.post("/comments/catch-up")
 def catch_up(body: CatchUpIn, db: Session = Depends(get_db)):
     """Owner action: like and (where appropriate) reply to recent comments written before Instagram was connected."""
-    return cengine.catch_up(db, body.hours, dry_run=body.dry_run)
+    return cengine.catch_up(db, body.hours, dry_run=body.dry_run, redo_cancelled=body.redo_cancelled)
 
 
 @router.post("/comments/{comment_id}/like")

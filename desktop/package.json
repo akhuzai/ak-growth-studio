@@ -1,7 +1,7 @@
 {
   "name": "ak-growth-studio-desktop",
   "private": true,
-  "version": "2.0.25",
+  "version": "2.0.26",
   "scripts": { "tauri": "tauri" },
   "devDependencies": { "@tauri-apps/cli": "2.12.6" }
 }

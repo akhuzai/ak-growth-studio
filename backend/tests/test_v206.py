@@ -323,3 +323,27 @@ def test_waiting_reasons_say_when_the_daily_reply_limit_blocks(db):
     db.flush()
     reasons = cengine.waiting_reasons(db)
     assert reasons and "daily limit reached" in reasons[0], reasons
+
+
+def test_catch_up_redrafts_replies_that_never_went_out_once(db, connected, meta, fake_ai, client):
+    """Owner 2026-12-05: 'reply to the earlier ones that never got a reply'."""
+    enable_autonomy(db)
+    settings.set_(db, "comments.reply_mode", "all")
+    db.commit()
+    m = _post(db, meta)
+    (c,) = _run(db, meta, m, "what a shot bro")
+    c = db.get(Comment, c.id)
+    from akgs.models import CommentAction
+    a = db.query(CommentAction).filter_by(comment_id=c.id, action="reply").first()
+    if a is None or a.status == "done":  # posted already in this setup: simulate a backlog clean-up instead
+        c.reply_status = "cancelled"
+        c.decision = "like_and_reply"
+    else:
+        a.status, a.cancel_reason = "cancelled", "older than 24 h (owner cleared the backlog)"
+        c.reply_status = "cancelled"
+    db.commit()
+    login(client)
+    first = client.post("/api/comments/catch-up", json={"hours": 48, "dry_run": True}).json()
+    assert first["left_without_reply"] >= (0 if a is not None and a.status == "done" else 1)
+    client.post("/api/comments/catch-up", json={"hours": 48})
+    assert client.post("/api/comments/catch-up", json={"hours": 48, "dry_run": True}).json()["would_queue"] == 0

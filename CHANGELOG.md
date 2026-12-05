@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.26 — 2026-12-05
+Owner: "Reply to the earlier ones that never got a reply."
+- **Catch-up now covers replies that were meant to go out but never did.** That means comments decided as like + reply whose reply was blocked by QC, cleared in a backlog clean-up, or failed. 967 were found on his app. Each gets a fresh draft with today's knowledge base, and only once (`catchup_at` marker). A comment is skipped if the owner already replied in the thread, or if it is spam, unsafe, hostile, an accusation or legal. Replies the owner cancelled himself stay cancelled unless `redo_cancelled` is sent.
+
 ## 2.0.25 — 2026-12-05
 Owner: "Why does it still say 'waiting to send: 13 · updating now…'? Why does catch-up on old comments still offer 3000, didn't we finish them? Even the last 2 days gives a few, finishes them, and they come back. What's finished must stay finished, and if there's a problem, show what it is."
 - **Waiting reasons.** The refresh panel says why queued likes and replies are waiting: daily limit reached (with the numbers and what to change), hourly limit, paused after failures, or a short wait before a reply goes out. Live cause on 05 Dec: after the night catch-up, 3,462 replies were sent in 24 h, so going back to the 2,000/day cap blocked every new reply. Fixed on his app by setting 6,000/day.
