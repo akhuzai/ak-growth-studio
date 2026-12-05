@@ -109,11 +109,12 @@ export default function Comments() {
           </select>
           {!cuPreview
             ? <Button small onClick={async () => { setCuPreview(await post("/api/comments/catch-up", { hours: cuHours, dry_run: true })); }}>Check how many · شوف كم كومنت</Button>
+              : cuPreview.would_queue === 0 ? <Button small onClick={() => setCuPreview(null)}>OK</Button>
             : <Button small kind="primary" onClick={async () => { const r = await post("/api/comments/catch-up", { hours: cuHours }); setCatchUp(`✓ ${r.queued} comments queued for like/reply · انضافوا للطابور`); setCuPreview(null); list.reload(); stats.reload(); }}>
                 Start: like & reply to {cuPreview.would_queue} · ابدا
               </Button>}
           <span dir="auto">{cuPreview
-            ? `${cuPreview.would_queue} comments without a like/reply (${cuPreview.historical} old + ${cuPreview.left_without_reply} left) · about $${cuPreview.estimated_cost_usd} of AI. Hourly and daily limits still apply, so a big batch is sent over hours or days.`
+            ? (cuPreview.would_queue === 0 ? "✓ Nothing left - every comment was already liked, replied to or decided on · ما باقي شي" : `${cuPreview.explain || `${cuPreview.would_queue} comments`} · about $${cuPreview.estimated_cost_usd} of AI. Hourly and daily limits still apply.`)
             : catchUp || "Likes and replies to comments that got none. Comments you already answered are skipped. Same limits and checks as new comments."}</span>
         </div>
       </Card>

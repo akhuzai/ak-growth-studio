@@ -229,6 +229,24 @@ def test_catch_up_also_covers_new_comments_left_without_a_reply(db, connected, m
     assert meta.likes.count(c.ig_comment_id) == 1          # liked once only, not twice
 
 
+def test_catch_up_never_brings_back_what_it_already_finished(db, connected, meta, fake_ai, client):
+    """Owner 2026-12-05: 'what we finished must stay finished, not come back from the start'."""
+    enable_autonomy(db)
+    m = _post(db, meta)
+    (c,) = _run(db, meta, m, "🔥🔥")
+    settings.set_(db, "comments.reply_mode", "all")
+    settings.set_(db, "comments.reply_to_emoji", False)  # stays like-only on re-check
+    db.commit()
+    login(client)
+    assert client.post("/api/comments/catch-up", json={"hours": 48}).json()["queued"] == 1
+    from akgs.jobs.core import drain
+    drain(50, min_priority=8)
+    _commit(db)
+    r = client.post("/api/comments/catch-up", json={"hours": 48, "dry_run": True}).json()
+    assert r["would_queue"] == 0, r
+    assert client.post("/api/comments/catch-up", json={"hours": 48}).json()["queued"] == 0
+
+
 def test_jobs_of_the_previous_process_are_requeued_at_start(db):
     """Live: after updating, the like/reply executor job of the old process stayed 'running' with a 20-minute
     lease, and the schedule's dedupe blocked new executor runs - no likes or replies for up to 20 minutes."""
@@ -289,3 +307,19 @@ def test_old_share_one_gives_old_comments_the_whole_hour(db):
     assert ce._old_share(db) == 1.0
     policy.validate_setting_write("comments.max_ai_replies_per_hour", 500)
     policy.validate_setting_write("comments.max_ai_replies_per_day", 6000)
+
+
+def test_waiting_reasons_say_when_the_daily_reply_limit_blocks(db):
+    """Owner 2026-12-05: 'waiting to send 13 - updating now' for hours with no reason shown."""
+    from datetime import timedelta
+    from akgs.models import CommentAction, utcnow
+    c = Comment(ig_comment_id="w1", text="hi", origin="live")
+    db.add(c)
+    db.flush()
+    settings.set_(db, "comments.max_ai_replies_per_day", 1)
+    db.add(CommentAction(comment_id=c.id, action="reply", status="done", idempotency_key="w-done",
+                         executed_at=utcnow() - timedelta(hours=2)))
+    db.add(CommentAction(comment_id=c.id, action="reply", status="queued", idempotency_key="w-q"))
+    db.flush()
+    reasons = cengine.waiting_reasons(db)
+    assert reasons and "daily limit reached" in reasons[0], reasons

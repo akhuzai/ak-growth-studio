@@ -261,7 +261,8 @@ function RefreshAll() {
           <div className="mb-2 font-semibold">Last update from Instagram · آخر تحديث</div>
           {msg && <div className={`mb-2 rounded-md px-2 py-1 ${state === "error" ? "bg-bad/15 text-bad" : state === "done" ? "bg-ok/15 text-ok" : "bg-surface2"}`}>{msg}</div>}
           {rows.map(([k, t]) => <div key={k} className="flex justify-between gap-2 py-0.5"><span className="text-muted">{k}</span><span className="num">{t ? `${ago(t)} ago` : "—"}</span></div>)}
-          {d && <div className="mt-1 text-muted">Waiting to send: <span className="num">{d.pending_actions}</span>{busy ? " · updating now…" : ""}</div>}
+          {d && <div className="mt-1 text-muted">Waiting to send · ينتظر: <span className="num">{d.pending_actions}</span></div>}
+          {d?.waiting_reasons?.map((r: string) => <div key={r} className={`mt-0.5 ${/limit reached|paused/.test(r) ? "text-bad" : "text-muted"}`}>• {r}</div>)}
           <button className="mt-2 w-full rounded-lg bg-accent px-2 py-1.5 text-white disabled:opacity-50" disabled={spinning} onClick={refresh}>
             {spinning ? "Updating… · قاعد يحدّث" : "Refresh everything now · حدّث الحين"}
           </button>

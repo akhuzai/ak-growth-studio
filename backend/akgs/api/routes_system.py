@@ -19,6 +19,7 @@ from ..ai.providers import PRICING, PROVIDERS
 from ..comments import engine as cengine
 from ..config import get_config
 from ..db import SessionLocal
+from ..models import utcnow
 from ..ig import account as igacct
 from ..ig import webhooks
 from ..ig.graph import usage_state
@@ -647,7 +648,10 @@ def last_update(db: Session = Depends(get_db)):
     out = {}
     for name, kind in LAST_UPDATE.items():
         j = db.query(Job).filter(Job.kind == kind, Job.status == "done").order_by(Job.finished_at.desc()).first()
-        busy = db.query(Job).filter(Job.kind == kind, Job.status.in_(("queued", "running"))).count()
+        # busy = running, or due and not picked up yet (a scheduled run waiting for its time is not "busy";
+        # that made the panel say "updating now…" forever)
+        busy = db.query(Job).filter(Job.kind == kind, (Job.status == "running") |
+                                    ((Job.status == "queued") & (Job.run_after <= utcnow()))).count()
         out[name] = {"at": iso(j.finished_at) if j else None, "busy": bool(busy)}
     last_like = db.query(CommentAction).filter_by(action="like", status="done").order_by(CommentAction.executed_at.desc()).first()
     last_reply = db.query(CommentAction).filter_by(action="reply", status="done").order_by(CommentAction.executed_at.desc()).first()
@@ -656,6 +660,8 @@ def last_update(db: Session = Depends(get_db)):
     out["last_reply_at"] = iso(last_reply.executed_at) if last_reply else None
     out["last_comment_at"] = iso(last_comment.received_at) if last_comment else None
     out["pending_actions"] = db.query(CommentAction).filter(CommentAction.status == "queued").count()
+    from ..comments import engine as cengine
+    out["waiting_reasons"] = cengine.waiting_reasons(db)
     return out
 
 

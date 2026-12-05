@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.25 — 2026-12-05
+Owner: "Why does it still say 'waiting to send: 13 · updating now…'? Why does catch-up on old comments still offer 3000, didn't we finish them? Even the last 2 days gives a few, finishes them, and they come back. What's finished must stay finished, and if there's a problem, show what it is."
+- **Waiting reasons.** The refresh panel says why queued likes and replies are waiting: daily limit reached (with the numbers and what to change), hourly limit, paused after failures, or a short wait before a reply goes out. Live cause on 05 Dec: after the night catch-up, 3,462 replies were sent in 24 h, so going back to the 2,000/day cap blocked every new reply. Fixed on his app by setting 6,000/day.
+- **"Updating now…" no longer sticks.** A scheduled job waiting for its time no longer counts as busy. Before, the panel said "updating now" all the time.
+- **Catch-up never repeats finished work.** A comment is re-checked by catch-up at most once (`catchup_at` marker, which survives processing). Spam, unsafe, hostile, accusation and self-sufficient decisions are never re-queued. The preview explains its numbers: old comments never checked (with the real total, not the 3,000-per-run cap) versus newer comments with no reply. When nothing is left it says so and shows no Start button.
+- Tests: a second catch-up queues 0, and the waiting reason names the daily limit.
+
 ## 2.0.24 — 2026-12-05
 Owner: "Can't you make the comments go faster? Do it and raise it. My account is verified and views are high."
 - **Higher owner limits.** The owner can now set up to 600 replies/hour, 10,000 replies/day and 1,500 likes/hour. Before this the limits were 200, 2,000 and 600. The owner accepts the Instagram action-block risk for his verified account. The circuit breaker still pauses replies or likes for an hour after 5 failures in a row.

@@ -222,34 +222,48 @@ def catch_up(db: Session, hours: int = 48, limit: int = 3000, dry_run: bool = Fa
     hours = int(hours)
     hours = 0 if hours <= 0 else min(hours, CATCH_UP_MAX_HOURS)
     since = utcnow() - timedelta(hours=hours) if hours else datetime(2000, 1, 1)
-    rows = (db.query(Comment).filter(Comment.origin == "historical", Comment.process_state == "learning_only",
-                                     Comment.from_owner.is_(False), Comment.deleted.is_(False),
-                                     Comment.timestamp.isnot(None), Comment.timestamp >= since)
-            .order_by(Comment.timestamp.desc()).limit(limit).all())
-    # also new comments that were handled before 'reply to every comment' existed and got neither a reply nor a like
+    hist_q = db.query(Comment).filter(Comment.origin == "historical", Comment.process_state == "learning_only",
+                                      Comment.from_owner.is_(False), Comment.deleted.is_(False),
+                                      Comment.timestamp.isnot(None), Comment.timestamp >= since)
+    hist_total = hist_q.count()
+    rows = hist_q.order_by(Comment.timestamp.desc()).limit(limit).all()
+    # Owner 2026-12-05: "what we finished must stay finished, not come back every time". A comment the app
+    # already decided on (like only, no reply on purpose, dismissed) is NOT pending work. Only these are:
+    #  - live comments decided before 'reply to every comment' was on that got no reply, and
+    #  - replies skipped because AI was unavailable / over budget,
+    # and each comment is re-checked by catch-up at most once (understanding["catchup_at"]).
     left = (db.query(Comment).filter(Comment.origin == "live", Comment.process_state == "done",
                                      Comment.from_owner.is_(False), Comment.deleted.is_(False),
                                      Comment.received_at >= since,
                                      Comment.reply_status.in_(("none", "cancelled")) | Comment.reply_status.is_(None),
                                      Comment.decision.in_(("no_action", "like_only", "ask_owner")))
-            .limit(limit).all())
+            .limit(limit * 3).all())
+    left = [c for c in left if not (c.understanding or {}).get("catchup_at")
+            and not re.search(r"spam|unsafe|hostile|harass|accusation|legal|self-sufficient", c.decision_reason or "", re.I)]
     retry = (db.query(Comment).filter(Comment.origin == "live", Comment.process_state == "done",
                                       Comment.from_owner.is_(False), Comment.deleted.is_(False),
                                       Comment.received_at >= since,
-                                      Comment.needs_owner.is_(True) | Comment.decision_reason.like("%AI unavailable%"),
+                                      Comment.decision_reason.like("%AI unavailable%"),
                                       Comment.reply_status.in_(("none", "cancelled")) | Comment.reply_status.is_(None))
              .limit(limit).all())
-    retry = [c for c in retry if re.search(r"AI unavailable|over budget|QC blocked reply: (repetitive|too many emojis)|"
-                                           r"ambiguous intent", c.decision_reason or "")]
-    left = left + [c for c in retry if c not in left]
+    retry = [c for c in retry if re.search(r"AI unavailable|over budget", c.decision_reason or "")
+             and not (c.understanding or {}).get("catchup_at")]
+    left = (left + [c for c in retry if c not in left])[:limit]
     if dry_run:
         n = len(rows) + len(left)
-        return {"would_queue": n, "hours": hours, "historical": len(rows), "left_without_reply": len(left),
+        return {"would_queue": n, "hours": hours, "historical": len(rows), "historical_total": hist_total,
+                "left_without_reply": len(left),
+                "explain": (f"{hist_total} old comments were never checked (imported from older posts)"
+                            + (f", {len(rows)} in this run" if hist_total > len(rows) else "")
+                            + f"; {len(left)} newer comments got no reply yet. Comments already replied to, "
+                            "or already re-checked once, are not counted again."),
                 # rough: classification + reply, knowledge base cached, Sonnet only for real questions
                 "estimated_cost_usd": round(n * 0.003, 2)}
     from ..jobs.core import enqueue
+    stamp = utcnow().isoformat()
     for c in rows + left:
         c.origin, c.process_state = "live", "new"
+        c.understanding = {**(c.understanding or {}), "catchup_at": stamp}
         enqueue(db, "comment_process", {"comment_id": c.id}, priority=8, dedupe_key=f"cproc:{c.id}")
     rows = rows + left
     activity.log(db, "community_engagement", "Owner asked to engage with comments " +
@@ -354,7 +368,8 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
     c.language, c.dialect = u.get("language"), u.get("dialect")
     c.sentiment, c.intent, c.risk = u.get("sentiment"), u.get("intent"), u.get("risk")
     c.confidence, c.classifier = u.get("confidence"), u.get("classifier")
-    c.understanding = {**u, "screen": scr.reasons}
+    keep = {k: v for k, v in (c.understanding or {}).items() if k == "catchup_at"}  # catch-up marker survives
+    c.understanding = {**u, **keep, "screen": scr.reasons}
     d = decide(db, c, u, scr)
 
     # thread & loop guards
@@ -552,6 +567,43 @@ def _left(db: Session, action: str, now) -> int:
                                                   CommentAction.executed_at >= now - timedelta(days=1)).count()
         left = min(left, int(settings.get(db, "comments.max_ai_replies_per_day")) - done_day)
     return max(0, left)
+
+
+def waiting_reasons(db: Session) -> list[str]:
+    """Why queued likes/replies are not going out right now, in plain words (owner 2026-12-05: "it says
+    'waiting to send 13 - updating now' and nothing happens; if there is a problem, show what it is")."""
+    now = utcnow()
+    out = []
+    queued = db.query(CommentAction).filter(CommentAction.status == "queued")
+    for action, word in (("reply", "replies"), ("like", "likes")):
+        n = queued.filter(CommentAction.action == action).count()
+        if not n:
+            continue
+        if breaker_open(db, action):
+            out.append(f"{n} {word}: paused after 5 failures in a row - resumes at {settings.get(db, f'breaker.{action}')[:16]} UTC")
+            continue
+        done_hour = db.query(CommentAction).filter(CommentAction.action == action, CommentAction.status == "done",
+                                                   CommentAction.executed_at >= now - timedelta(hours=1)).count()
+        hourly = int(settings.get(db, HOURLY_SETTING[action]))
+        if action == "reply":
+            done_day = db.query(CommentAction).filter(CommentAction.action == "reply", CommentAction.status == "done",
+                                                      CommentAction.executed_at >= now - timedelta(days=1)).count()
+            daily = int(settings.get(db, "comments.max_ai_replies_per_day"))
+            if done_day >= daily:
+                out.append(f"{n} replies: daily limit reached ({done_day} sent in the last 24 h, limit {daily}) - "
+                           "raise 'Max AI replies / day' on Automation or wait")
+                continue
+        if done_hour >= hourly:
+            out.append(f"{n} {word}: hourly limit reached ({done_hour}/{hourly}) - continues within the hour")
+            continue
+        later = queued.filter(CommentAction.action == action, CommentAction.not_before > now).count()
+        if later == n:
+            first = queued.filter(CommentAction.action == action).order_by(CommentAction.not_before).first()
+            mins = max(1, int((first.not_before - now).total_seconds() // 60) + 1)
+            out.append(f"{n} {word}: short wait so you can reply yourself first / spacing - next in ~{mins} min")
+        else:
+            out.append(f"{n} {word}: sending now")
+    return out
 
 
 def pick_due(db: Session, now, limit: int = 25) -> list[CommentAction]:
