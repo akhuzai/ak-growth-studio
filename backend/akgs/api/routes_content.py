@@ -141,6 +141,8 @@ def add_media_fact(media_id: int, body: FactIn, db: Session = Depends(get_db)):
 def asset_dict(a: LocalAsset, full: bool = False) -> dict:
     d = row(a, ASSET_FIELDS)
     d["thumb"] = f"/api/files/asset/{a.id}" if a.thumb_path else None
+    from ..media.service import PROGRESS
+    d["progress"] = PROGRESS.get(a.id) if a.status == "analyzing" else None
     d["tags"], d["scores"], d["recognition"] = a.tags, a.scores, a.recognition
     d["duration"] = (a.probe or {}).get("duration")
     d["resolution"] = f"{(a.probe or {}).get('width')}x{(a.probe or {}).get('height')}" if a.probe else None

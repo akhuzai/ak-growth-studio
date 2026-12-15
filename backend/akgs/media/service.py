@@ -157,6 +157,14 @@ def _paths(asset_id: int) -> dict[str, Path]:
             "covers": cfg.sub("covers") / f"asset_{asset_id}", "previews": cfg.sub("previews") / f"asset_{asset_id}"}
 
 
+# live progress of the analysis running now (asset id -> {pct, step}); shown on the library and studio cards
+PROGRESS: dict[int, dict] = {}
+
+
+def _prog(a, pct: int, step: str) -> None:
+    PROGRESS[a.id] = {"pct": pct, "step": step}
+
+
 def analyze_asset(db: Session, a: LocalAsset) -> tuple[dict, float]:
     src = Path(a.path)
     if not src.exists():
@@ -169,6 +177,7 @@ def analyze_asset(db: Session, a: LocalAsset) -> tuple[dict, float]:
     # lock the database for the API and every other job ("database is locked", app stuck on loading).
     db.commit()
     pth = _paths(a.id)
+    _prog(a, 5, "reading the file · يقرا الملف")
     a.content_hash = P.content_hash(src)
     dup = db.query(LocalAsset).filter(LocalAsset.content_hash == a.content_hash, LocalAsset.id != a.id,
                                       LocalAsset.duplicate_of.is_(None)).first()
@@ -178,6 +187,7 @@ def analyze_asset(db: Session, a: LocalAsset) -> tuple[dict, float]:
         a.thumb_path, a.proxy_path, a.recognition, a.tags = dup.thumb_path, dup.proxy_path, dup.recognition, dup.tags
         a.status, a.analysis_version, a.status_note = "analyzed", dup.analysis_version, f"duplicate of asset #{dup.id}"
         return {"duplicate_of": dup.id}, 0.0
+    _prog(a, 15, "checking quality · يفحص الجودة")
     pr = P.summarize_probe(P.ffprobe(src))
     a.probe = pr
     a.captured_at = P.parse_creation(pr.get("creation_time"))
@@ -187,9 +197,11 @@ def analyze_asset(db: Session, a: LocalAsset) -> tuple[dict, float]:
     if (pr.get("height") or 0) > height * 1.3 or (pr.get("size") or 0) > 150 * 1024 ** 2:
         a.proxy_path = str(P.make_proxy(src, pth["proxy"], height, settings.get(db, "media.hwaccel")))
         work = Path(a.proxy_path)
+    _prog(a, 30, "watching every frame · يشوف الفريمات")
     analysis = A.analyze_video(work, {**pr, **({"width": pr["width"], "height": pr["height"]})})
     analysis["analyzed_from"] = "proxy" if work != src else "original"
     a.analysis = analysis
+    _prog(a, 70, "finding covers · يدور الغلاف")
     a.phash = creative.mid_phash(work, pr)
     a.covers = creative.find_covers(work if work != src else src, pr, pth["covers"])
     # recognition on 3 strongest-moment frames
@@ -200,11 +212,13 @@ def analyze_asset(db: Session, a: LocalAsset) -> tuple[dict, float]:
             frames.append(Image.open(fp))
         except RuntimeError:
             pass
+    _prog(a, 85, "recognising the car · يتعرف على السيارة")
     rec, cost = recognition.recognize(db, frames, asset_id=a.id)
     a.recognition = rec
     a.tags = derive_tags(analysis, rec, pr, a.filename)
     a.scores = quality_scores(analysis, pr)
     a.analysis_version = A.ANALYSIS_VERSION
+    PROGRESS.pop(a.id, None)
     a.status = "analyzed"
     match_published(db, a)
     return {"duration": pr.get("duration"), "recommendations": len(analysis.get("recommendations", []))}, cost

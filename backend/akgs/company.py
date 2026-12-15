@@ -33,6 +33,25 @@ EMPLOYEES = [
     {"key": "partnerships", "title": "Partnerships", "title_ar": "مسؤول التعاون", "does": "Suggests Collab partners and people tags from facts you confirmed."},
     {"key": "publishing_strategist", "title": "Publishing Strategist", "title_ar": "مسؤول النشر", "does": "Picks the posting time from your measured results; uploads only after you approve."},
 ]
+PROGRESS: dict[int, dict] = {}  # production id -> {pct, step} while an employee is working on it
+STAGE_PCT = {"queued": 0, "analyzing": 5, "editing": 45, "writing": 80, "collabs": 88, "scheduling": 95,
+             "ready": 100, "approved": 100, "published": 100}
+
+
+def progress(p: Production) -> dict:
+    """Overall % for the whole studio job (analysis 0-45, cuts 45-80, writing ... ready 100)."""
+    live = PROGRESS.get(p.id)
+    if live and p.stage in ("editing",):
+        return live
+    if p.stage == "analyzing":
+        from .media.service import PROGRESS as AP
+        ap = AP.get(p.asset_id)
+        if ap:
+            return {"pct": 5 + int(ap["pct"] * 0.4), "step": ap["step"]}
+        return {"pct": 5, "step": "waiting in line for analysis · ينتظر دوره"}
+    return {"pct": STAGE_PCT.get(p.stage, 0), "step": p.stage}
+
+
 STAGES = ["queued", "analyzing", "editing", "writing", "collabs", "scheduling", "ready", "approved", "published"]
 HANDLE = re.compile(r"@([A-Za-z0-9._]{2,30})")
 
@@ -216,7 +235,10 @@ def advance(db: Session, p: Production) -> dict:
         plans = creative.plan_variants(a.analysis or {}, a.probe or {})
         out_dir = media._paths(a.id)["previews"]
         made = 0
-        for pl in plans[:4]:
+        todo = plans[:4]
+        for k, pl in enumerate(todo):
+            PROGRESS[p.id] = {"pct": 45 + int(35 * k / max(1, len(todo))),
+                              "step": f"cutting version {k + 1} of {len(todo)} (lossless) · يقص النسخة {k + 1} من {len(todo)}"}
             ep = db.query(EditPreview).filter_by(asset_id=a.id, variant=pl["variant"]).first()
             if ep and ep.status == "done":
                 continue
@@ -231,6 +253,7 @@ def advance(db: Session, p: Production) -> dict:
                 made += 1
             except Exception as e:  # noqa: BLE001
                 ep.status, ep.error = "failed", str(e)[:500]
+        PROGRESS.pop(p.id, None)
         previews = db.query(EditPreview).filter_by(asset_id=a.id).all()
         p.best_preview_id, p.options = pick_cut(a, previews)
         best = p.options[0]

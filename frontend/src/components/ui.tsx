@@ -190,3 +190,12 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: s
     return this.props.children;
   }
 }
+
+export function ProgressBar({ pct, step }: { pct: number; step?: string }) {
+  return (
+    <div className="mt-1">
+      <div className="h-1.5 w-full overflow-hidden rounded bg-surface2"><div className="h-full bg-accent transition-all" style={{ width: `${Math.max(2, Math.min(100, pct))}%` }} /></div>
+      <div className="mt-0.5 text-[10px] text-muted" dir="auto">{pct}%{step ? ` · ${step}` : ""}</div>
+    </div>
+  );
+}

@@ -5,6 +5,7 @@ Owner: "Work on the M1 Mac build. Make sure the video before and after the edit 
 - **Lossless cuts.** Studio cuts are now mathematically lossless: x264 `-qp 0`, or x265 `lossless=1` for 10-bit. Every frame keeps exactly the source pixels (test: PSNR = inf), at the same resolution, frame rate and colour. Only when a lossless file would be over Instagram's 1 GB limit does it fall back to CRF 10, and the card says so. The untouched original is still uploaded byte for byte.
 - **Caption ending** (`company.caption_footer`, editable on the Studio page). Every studio caption ends with the owner's exact block, and the AI's own credit lines are removed so the block appears once. Then come up to `company.extra_hashtags` (default 4) hashtags that fit the video, with no duplicates.
 - **Cover frame.** The card suggests the strongest moment as the Reel cover, recalculated inside the chosen cut, and the owner can change the second. It is sent as `thumb_offset`. Migration `b3d4f5a6c728`.
+- **Live progress (%).** Owner: "Why doesn't it show what % of the video it has finished and how much is left?" Media Library cards show the analysis step and % (reading, quality check, frames, covers, car recognition). Studio cards show the whole job's % (analysis 0-45, lossless cuts 45-80 with "version 2 of 4", then writing, collabs, timing, ready 100). Both refresh every 5 s.
 - **Release.** The Apple Silicon DMG moved to the `macos-26` runner. `macos-15` arm jobs sat unassigned and were cancelled on 15 Dec.
 
 ## 2.0.27 — 2026-12-15

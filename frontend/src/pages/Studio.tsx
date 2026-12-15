@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError, bh, patch, post, useApi } from "../api";
-import { Badge, Button, Card, Empty, Loading, Page, Thumb } from "../components/ui";
+import { Badge, Button, Card, Empty, Loading, Page, ProgressBar, Thumb } from "../components/ui";
 
 // owner 2026-12-15: "I just give it the videos. It analyses and understands them, finds the strongest cut, the best
 // caption, the tags and the collaborators, and uploads with my approval. The video keeps 100% of its quality."
@@ -14,7 +14,7 @@ const mb = (b?: number) => (b ? `${(b / 1e6).toFixed(0)} MB` : "");
 const mbps = (b?: number) => (b ? `${(b / 1e6).toFixed(0)} Mbps` : "");
 
 export default function Studio() {
-  const { data, loading, reload } = useApi<any>("/api/company", [], 15000);
+  const { data, loading, reload } = useApi<any>("/api/company", [], 5000);
   const [open, setOpen] = useState<number | null>(null);
   const [msg, setMsg] = useState("");
   if (loading) return <Loading />;
@@ -64,6 +64,7 @@ function Row({ p, onOpen }: { p: any; onOpen: () => void }) {
         <div className="truncate text-xs text-muted" dir="auto">{p.last_step?.step}{p.last_step?.note ? ` — ${p.last_step.note}` : ""}</div>
         <div className="text-xs text-muted">{p.probe?.width}×{p.probe?.height} · {p.probe?.fps} fps · {mbps(p.probe?.bit_rate)} · {mb(p.probe?.size)}</div>
         {p.error && <div className="text-xs text-bad" dir="auto">{p.error}</div>}
+        {p.progress && p.progress.pct < 100 && !["failed", "rejected"].includes(p.stage) && <ProgressBar pct={p.progress.pct} step={p.progress.step} />}
       </div>
       <Badge tone={tone}>{label}</Badge>
     </button>

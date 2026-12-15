@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FolderPlus, Search } from "lucide-react";
 import { bh, del, fmt, post, useApi } from "../api";
-import { Badge, Button, Card, Copy, Drawer, Empty, ErrorBox, Field, Loading, Page, statusTone, Tabs, Thumb, Toggle } from "../components/ui";
+import { Badge, Button, Card, Copy, Drawer, Empty, ErrorBox, Field, Loading, Page, ProgressBar, statusTone, Tabs, Thumb, Toggle } from "../components/ui";
 import { useI18n } from "../i18n";
 
 export function AssetDetail({ id, onClose }: { id: number; onClose: () => void }) {
@@ -113,7 +113,7 @@ export default function Library() {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [sel, setSel] = useState<number | null>(null);
-  const list = useApi<any>(`/api/assets?limit=200${tab === "unpublished" ? "&unpublished=true" : ""}${tab === "video" || tab === "photo" ? `&kind=${tab}` : ""}`, [tab], 15000);
+  const list = useApi<any>(`/api/assets?limit=200${tab === "unpublished" ? "&unpublished=true" : ""}${tab === "video" || tab === "photo" ? `&kind=${tab}` : ""}`, [tab], 5000);
   const search = useApi<any>(query ? `/api/search?q=${encodeURIComponent(query)}` : null, [query]);
   const items = query ? search.data?.results || [] : list.data?.items || [];
   return (
@@ -134,6 +134,7 @@ export default function Library() {
                 <div className="truncate text-xs">{a.filename || a.caption?.split("\n")[0]}</div>
                 <div className="flex flex-wrap gap-1">
                   {a.type === "published" ? <Badge tone="ok">published</Badge> : <Badge tone={statusTone(a.status)}>{a.status}</Badge>}
+                  {a.progress && <ProgressBar pct={a.progress.pct} step={a.progress.step} />}
                   {a.tags?.vehicle?.value && <Badge tone={a.tags.vehicle.verified ? "ok" : "muted"}>{a.tags.vehicle.value}</Badge>}
                   {a.tags?.night?.value && <Badge>night</Badge>}{a.tags?.engine_audio?.value && <Badge>engine audio</Badge>}
                 </div>

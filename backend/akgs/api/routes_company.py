@@ -28,6 +28,7 @@ def _prod(db: Session, p: Production, full: bool = False) -> dict:
     d["thumb"] = f"/api/files/asset/{a.id}" if a and a.thumb_path else None
     d["probe"] = {k: (a.probe or {}).get(k) for k in ("width", "height", "fps", "duration", "vcodec", "bit_rate", "size")} if a else {}
     d["last_step"] = (p.steps or [{}])[-1]
+    d["progress"] = company.progress(p)
     if full:
         d["steps"] = p.steps or []
         d["options"] = [{**o, "url": f"/api/files/preview/{o['preview_id']}" if o.get("preview_id") else
