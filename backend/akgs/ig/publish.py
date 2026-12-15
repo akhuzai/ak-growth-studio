@@ -116,6 +116,8 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
         data["is_ai_generated"] = "true"
     if item.collaborators:  # Collab invites (Instagram allows up to 3); each person accepts in their app
         data["collaborators"] = json.dumps([c.lstrip("@") for c in item.collaborators][:3])
+    if item.thumb_offset_ms is not None:  # cover frame chosen in the studio
+        data["thumb_offset"] = str(int(item.thumb_offset_ms))
     if item.user_tags:
         data["user_tags"] = json.dumps([{"username": u.lstrip("@")} for u in item.user_tags][:20])
     item.status = "uploading"

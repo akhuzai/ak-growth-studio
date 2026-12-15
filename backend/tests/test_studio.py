@@ -80,3 +80,17 @@ def test_nothing_uploads_without_approval_and_the_chosen_file_is_uploaded(db, cf
     assert any("rupload" in r[1] for r in meta.requests)
     company.sync_published(db)
     assert p.stage == "published"
+
+
+def test_cuts_are_lossless_and_caption_ends_with_the_owner_block(db, cfg, tmp_path, fake_ai):
+    a = _asset(db, tmp_path)
+    p = company.create(db, a)
+    for _ in range(6):
+        company.advance(db, p)
+    done = db.query(EditPreview).filter_by(asset_id=a.id, status="done").all()
+    assert done and all("-qp 0" in ep.ffmpeg_cmd for ep in done), "cuts keep exactly the source pixels"
+    footer = "Camera: @insta360 #insta360x6\n\nMount: @theghostmount\n\n#risingtalents #Bahrain"
+    for c in p.captions:
+        assert footer.split("\n")[0] in c["text"] and c["text"].count("@insta360") == 1
+    out = company.with_footer(db, "Sound on 🔥\n.\nCamera: @Insta360 #insta360\n#porsche #gt3rs #bahrain")
+    assert out.startswith("Sound on 🔥") and out.endswith("#risingtalents #Bahrain #porsche #gt3rs")

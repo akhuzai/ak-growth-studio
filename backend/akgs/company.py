@@ -67,7 +67,8 @@ def pick_cut(asset: LocalAsset, previews: list[EditPreview]) -> tuple[int | None
     dur = float((asset.probe or {}).get("duration") or a.get("duration") or 0)
     weak_open = bool(hook.get("black_start")) or (hook.get("relative_motion_0_3s") or 1) < 0.6 \
         or (hook.get("strongest_moment_s") or 0) >= 3
-    options = [{"preview_id": None, "label": "Original (untouched)", "duration": round(dur, 1),
+    best_s = float(hook.get("strongest_moment_s") or 0)
+    options = [{"preview_id": None, "label": "Original (untouched)", "duration": round(dur, 1), "cover_s": round(best_s, 1),
                 "why": "the file exactly as you filmed/edited it - not re-encoded",
                 "score": 1.0 if not weak_open else 0.6}]
     order = {"stronger_opening": 0.9, "short_cut": 0.75, "engine_sound": 0.72, "highlight_compilation": 0.7,
@@ -82,10 +83,51 @@ def pick_cut(asset: LocalAsset, previews: list[EditPreview]) -> tuple[int | None
             score = 1.1
         if dur > 90 and ep.variant in ("short_cut", "highlight_compilation"):
             score += 0.3  # long uploads: a tight cut usually holds viewers better
+        # cover: the strongest moment, measured inside this cut's timeline
+        cover, t = 0.0, 0.0
+        for a_, b in segs:
+            if a_ <= best_s <= b:
+                cover = t + (best_s - a_)
+                break
+            t += b - a_
         options.append({"preview_id": ep.id, "label": ep.variant.replace("_", " ").capitalize(), "duration": d,
+                        "cover_s": round(cover, 1),
                         "why": ep.rationale or "", "score": round(score, 2)})
     options.sort(key=lambda o: -o["score"])
     return options[0]["preview_id"], options
+
+
+# --------------------------------------------------------------------------- caption format
+TAG = re.compile(r"#[\w\u0600-\u06FF]+")
+
+
+def with_footer(db: Session, text: str) -> str:
+    """Owner's fixed caption ending (company.caption_footer) + a few hashtags that fit this video.
+    The AI's own credit lines are dropped so the camera/mount block appears exactly once, as he wrote it."""
+    footer = (settings.get(db, "company.caption_footer") or "").strip()
+    if not footer:
+        return text
+    fixed = {t.lower() for t in TAG.findall(footer)}
+    extra: list[str] = []
+    body_lines = []
+    for line in (text or "").splitlines():
+        low = line.strip().lower()
+        if low.startswith(("camera", "mount", "cam:", "📷")) or "@insta360" in low or "@theghostmount" in low:
+            continue
+        tags = TAG.findall(line)
+        for t in tags:
+            if t.lower() not in fixed and t.lower() not in {e.lower() for e in extra}:
+                extra.append(t)
+        rest = TAG.sub("", line).strip()
+        if rest or not tags:
+            body_lines.append(TAG.sub("", line).rstrip() if tags else line.rstrip())
+    body = "\n".join(l for l in body_lines if l.strip() not in (".", "·", "-")).strip()
+    body = re.sub(r"\n{3,}", "\n\n", body)
+    n = int(settings.get(db, "company.extra_hashtags") or 0)
+    lines = footer.splitlines()
+    if extra[:n]:
+        lines[-1] = (lines[-1] + " " + " ".join(extra[:n])).strip()
+    return (body + "\n\n" + "\n".join(lines)).strip()[:2200]
 
 
 # --------------------------------------------------------------------------- partnerships
@@ -185,6 +227,7 @@ def advance(db: Session, p: Production) -> dict:
             try:
                 res = creative.render_variant(Path(a.path), pl, out_dir, a.probe or {})
                 ep.output_path, ep.otio_path, ep.ffmpeg_cmd, ep.status = res["output"], res["otio"], res["ffmpeg_cmd"], "done"
+                ep.rationale = f"{pl['rationale']} · quality: {res.get('quality', '')}"
                 made += 1
             except Exception as e:  # noqa: BLE001
                 ep.status, ep.error = "failed", str(e)[:500]
@@ -201,7 +244,7 @@ def advance(db: Session, p: Production) -> dict:
             caps = []
             _step(p, "caption_specialist", "Caption writing failed", "failed", str(e)[:200])
         good = [c for c in caps if not c.flags] or caps
-        p.captions = [{"style": c.style, "text": c.text} for c in good[:4]]
+        p.captions = [{"style": c.style, "text": with_footer(db, c.text)} for c in good[:4]]
         _step(p, "caption_specialist", f"{len(p.captions)} caption option(s) written",
               note=(p.captions[0]["text"].split("\n")[0][:120] if p.captions else None))
         p.stage = "collabs"
@@ -224,7 +267,7 @@ def advance(db: Session, p: Production) -> dict:
 
 
 def approve(db: Session, p: Production, *, preview_id: int | None, caption: str, collaborators: list[str],
-            user_tags: list[str], scheduled_for, trial: bool = False) -> PublishItem:
+            user_tags: list[str], scheduled_for, trial: bool = False, cover_s: float | None = None) -> PublishItem:
     """The owner's approval: the only way a studio video gets uploaded."""
     if p.stage != "ready":
         raise ValueError(f"this video is '{p.stage}', not ready for approval")
@@ -241,7 +284,8 @@ def approve(db: Session, p: Production, *, preview_id: int | None, caption: str,
     collaborators = clean(collaborators)[:3]
     item = PublishItem(asset_id=p.asset_id, caption=caption, mode="approved_queue", approved_by_owner=True,
                        scheduled_for=scheduled_for, trial=trial, preview_id=preview_id,
-                       collaborators=collaborators, user_tags=clean(user_tags)[:20])
+                       collaborators=collaborators, user_tags=clean(user_tags)[:20],
+                       thumb_offset_ms=int(max(0.0, cover_s) * 1000) if cover_s is not None else None)
     db.add(item)
     db.flush()
     p.publish_item_id, p.stage = item.id, "approved"

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ApiError, bh, post, useApi } from "../api";
+import { ApiError, bh, patch, post, useApi } from "../api";
 import { Badge, Button, Card, Empty, Loading, Page, Thumb } from "../components/ui";
 
 // owner 2026-12-15: "I just give it the videos. It analyses and understands them, finds the strongest cut, the best
@@ -26,6 +26,7 @@ export default function Studio() {
       actions={data?.inbox ? <Badge tone="ok" title={data.inbox.path}>Inbox · المجلد: {data.inbox.path}</Badge>
         : <Button kind="primary" onClick={async () => { const r = await post("/api/company/inbox"); setMsg(`✓ Drop your videos in: ${r.path} · حط فيديوهاتك في هالمجلد`); reload(); }}>Create my studio folder · سوّ لي مجلد</Button>}>
       {msg && <Card><div className="text-sm text-ok" dir="auto">{msg}</div></Card>}
+      <Footer d={data} />
       <Card title="The team · الموظفين">
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {(data?.team || []).map((e: any) => (
@@ -90,11 +91,14 @@ function ApprovalCard({ id, mode, done }: { id: number; mode: string; done: () =
   const [tags, setTags] = useState("");
   const [when, setWhen] = useState("");
   const [trial, setTrial] = useState(false);
+  const [cover, setCover] = useState<string>("");
   const [err, setErr] = useState("");
   const [needEnable, setNeedEnable] = useState(mode === "prepare_only");
   useEffect(() => {
     if (!data) return;
     setCut(data.best_preview_id ?? null);
+    const best = (data.options || []).find((o: any) => o.preview_id === (data.best_preview_id ?? null));
+    if (best?.cover_s != null) setCover(String(best.cover_s));
     setCaption(data.captions?.[0]?.text || "");
     setCollabs((data.collaborators || []).map((c: any) => "@" + c.username).join(" "));
     setTags((data.user_tags || []).map((c: any) => "@" + c.username).join(" "));
@@ -105,7 +109,8 @@ function ApprovalCard({ id, mode, done }: { id: number; mode: string; done: () =
     setErr("");
     try {
       await post(`/api/company/productions/${id}/approve`, { preview_id: cut, caption, collaborators: collabs.split(/[\s,]+/).filter(Boolean),
-        user_tags: tags.split(/[\s,]+/).filter(Boolean), scheduled_for: when || null, trial, enable_publishing: enable });
+        user_tags: tags.split(/[\s,]+/).filter(Boolean), scheduled_for: when || null, trial, enable_publishing: enable,
+        cover_s: cover === "" ? null : Number(cover) });
       done();
     } catch (e: any) {
       if (e instanceof ApiError && e.status === 409) setNeedEnable(true); else setErr(e.message || String(e));
@@ -117,7 +122,7 @@ function ApprovalCard({ id, mode, done }: { id: number; mode: string; done: () =
       <div className="grid gap-2 sm:grid-cols-2">
         {(data.options || []).map((o: any) => (
           <label key={String(o.preview_id)} className={`block cursor-pointer rounded-lg p-2 ${cut === o.preview_id ? "bg-accent/20 ring-1 ring-accent" : "bg-surface2"}`}>
-            <input type="radio" className="mr-2" checked={cut === o.preview_id} onChange={() => setCut(o.preview_id)} />
+            <input type="radio" className="mr-2" checked={cut === o.preview_id} onChange={() => { setCut(o.preview_id); if (o.cover_s != null) setCover(String(o.cover_s)); }} />
             <b>{o.label}</b> {o.duration ? <span className="text-xs text-muted">{o.duration}s</span> : null}
             {o.preview_id === null && <Badge tone="ok">100% original</Badge>}
             <div className="text-xs text-muted" dir="auto">{o.why}</div>
@@ -125,6 +130,9 @@ function ApprovalCard({ id, mode, done }: { id: number; mode: string; done: () =
           </label>
         ))}
       </div>
+      <div className="flex items-center gap-2 text-sm"><b>Cover · الغلاف</b> at second
+        <input type="number" min={0} step={0.1} value={cover} onChange={(e) => setCover(e.target.value)} className="w-20 rounded-lg bg-surface2 p-1" />
+        <span className="text-xs text-muted">suggested: the strongest moment · أقوى لحظة</span></div>
       <div className="text-sm font-medium">2 · Caption · الكابشن</div>
       <div className="flex flex-wrap gap-1">{(data.captions || []).map((c: any, i: number) => <Button key={i} small onClick={() => setCaption(c.text)}>Option {i + 1}</Button>)}</div>
       <textarea dir="auto" value={caption} onChange={(e) => setCaption(e.target.value)} rows={6} className="w-full rounded-lg bg-surface2 p-2 text-sm" />
@@ -160,5 +168,21 @@ function ApprovalCard({ id, mode, done }: { id: number; mode: string; done: () =
         </div>
       )}
     </div>
+  );
+}
+
+function Footer({ d }: { d: any }) {
+  const [txt, setTxt] = useState<string>(d?.caption_footer || "");
+  const [n, setN] = useState<number>(d?.extra_hashtags ?? 4);
+  const [ok, setOk] = useState(false);
+  return (
+    <Card title="Caption ending · نهاية الكابشن">
+      <div className="text-xs text-muted">Every studio caption ends with exactly this, plus a few hashtags picked for each video. · كل كابشن ينتهي بهذا، وبعده هاشتاقات تناسب الفيديو</div>
+      <textarea dir="ltr" rows={5} value={txt} onChange={(e) => { setTxt(e.target.value); setOk(false); }} className="mt-2 w-full rounded-lg bg-surface2 p-2 text-sm" />
+      <div className="mt-1 flex items-center gap-2 text-sm">Extra hashtags per video
+        <input type="number" min={0} max={10} value={n} onChange={(e) => { setN(Number(e.target.value)); setOk(false); }} className="w-16 rounded-lg bg-surface2 p-1" />
+        <Button small kind="primary" onClick={async () => { await patch("/api/settings", { "company.caption_footer": txt, "company.extra_hashtags": n }); setOk(true); }}>Save · حفظ</Button>
+        {ok && <span className="text-ok">✓</span>}</div>
+    </Card>
   );
 }

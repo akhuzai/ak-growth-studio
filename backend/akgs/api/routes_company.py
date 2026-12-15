@@ -56,7 +56,9 @@ def board(db: Session = Depends(get_db)):
             "counts": {s: sum(1 for p in prods if p.stage == s) for s in company.STAGES + ["failed", "rejected"]},
             "auto": bool(settings.get(db, "company.auto_produce")),
             "inbox": {"path": inbox.path, "available": inbox.available} if inbox and inbox.enabled else None,
-            "publishing_mode": settings.get(db, "publishing.mode")}
+            "publishing_mode": settings.get(db, "publishing.mode"),
+            "caption_footer": settings.get(db, "company.caption_footer"),
+            "extra_hashtags": settings.get(db, "company.extra_hashtags")}
 
 
 @router.get("/productions/{pid}")
@@ -108,6 +110,7 @@ class ApproveIn(BaseModel):
     user_tags: list[str] = []
     scheduled_for: str | None = None  # Bahrain local "YYYY-MM-DDTHH:MM"; empty = now
     trial: bool = False
+    cover_s: float | None = None      # cover frame, seconds into the chosen version
     enable_publishing: bool = False   # the owner ticked "upload only with my approval" (approved_queue mode)
 
 
@@ -129,7 +132,7 @@ def approve(pid: int, body: ApproveIn, request: Request, db: Session = Depends(g
     try:
         item = company.approve(db, p, preview_id=body.preview_id, caption=body.caption,
                                collaborators=body.collaborators, user_tags=body.user_tags, scheduled_for=when,
-                               trial=body.trial)
+                               trial=body.trial, cover_s=body.cover_s)
     except ValueError as e:
         raise HTTPException(400, str(e))
     from ..security.core import audit

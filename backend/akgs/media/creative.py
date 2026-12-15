@@ -103,22 +103,24 @@ def plan_variants(analysis: dict, probe: dict) -> list[dict]:
     return plans
 
 
-def quality_args(probe: dict) -> list[str]:
-    """Encoder settings that keep the source quality (owner 2026-12-15: 'the video must stay 100% the original
-    sharpness'). Same resolution, same frame rate, same bit depth / colour, visually lossless quality. No
-    scaling ever happens here except a requested 9:16 crop (which only cuts the sides)."""
+def quality_args(probe: dict, lossless: bool = True) -> list[str]:
+    """Owner 2026-12-15/16: 'before and after the edit the video must be 100% as clear as the original, never
+    changed'. Default: mathematically LOSSLESS encode (every frame keeps exactly the source pixels), same
+    resolution, frame rate, bit depth and colour. lossless=False is only the fallback when a lossless file would
+    be too big for Instagram (then CRF 10: still visually identical)."""
     ten_bit = "10" in str(probe.get("pix_fmt") or "") or str(probe.get("bit_depth") or "") == "10" or probe.get("hdr")
     if ten_bit:
-        # HEVC Main10 keeps 10-bit / HDR footage as it is (Instagram accepts HEVC Reels)
-        args = ["-c:v", "libx265", "-preset", "slow", "-crf", "14", "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1",
-                "-x265-params", "log-level=error"]
+        x265 = "lossless=1:log-level=error" if lossless else "log-level=error"
+        args = ["-c:v", "libx265", "-preset", "medium", "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1", "-x265-params", x265]
+        if not lossless:
+            args += ["-crf", "10"]
     else:
-        args = ["-c:v", "libx264", "-preset", "slow", "-crf", "14", "-profile:v", "high", "-pix_fmt", "yuv420p"]
-    # never let the output bit rate fall far below the source (a high-bitrate camera file stays high-bitrate)
-    br = int(probe.get("bit_rate") or 0)
-    if br > 0:
-        args += ["-minrate", str(int(br * 0.8)), "-maxrate", str(int(br * 1.6)), "-bufsize", str(int(br * 2))]
+        args = ["-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p"]
+        args += ["-qp", "0"] if lossless else ["-crf", "10", "-profile:v", "high"]
     return args + ["-fps_mode", "passthrough", "-map_metadata", "0"]
+
+
+IG_MAX_BYTES = 950 * 1024 * 1024  # stay under Instagram's 1 GB Reel limit
 
 
 def render_variant(src: Path, plan: dict, out_dir: Path, probe: dict) -> dict:
@@ -150,11 +152,13 @@ def render_variant(src: Path, plan: dict, out_dir: Path, probe: dict) -> dict:
     else:
         filters.append("".join(inputs) + f"concat=n={n}:v=1:a=0[v]")
         maps = ["-map", "[v]"]
-    cmd = [ffmpeg_bin(), "-v", "error", "-y", "-i", str(src), "-filter_complex", ";".join(filters), *maps,
-           *quality_args(probe)]
-    if probe.get("has_audio"):
-        cmd += ["-c:a", "aac", "-b:a", "320k", "-ar", str(probe.get("sample_rate") or 48000)]
-    cmd += ["-movflags", "+faststart", str(out)]
+    def build(lossless: bool) -> list[str]:
+        c = [ffmpeg_bin(), "-v", "error", "-y", "-i", str(src), "-filter_complex", ";".join(filters), *maps,
+             *quality_args(probe, lossless)]
+        if probe.get("has_audio"):
+            c += ["-c:a", "aac", "-b:a", "320k", "-ar", str(probe.get("sample_rate") or 48000)]
+        return c + ["-movflags", "+faststart", str(out)]
+    cmd = build(True)
     r = run(cmd, 3600)
     if r.returncode != 0 and "fps_mode" in r.stderr.decode(errors="ignore"):  # ffmpeg < 5.1 (bundled on Windows)
         i = cmd.index("-fps_mode")
@@ -162,9 +166,20 @@ def render_variant(src: Path, plan: dict, out_dir: Path, probe: dict) -> dict:
         r = run(cmd, 3600)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.decode(errors="ignore")[:400])
+    quality = "lossless (identical pixels)"
+    if out.stat().st_size > IG_MAX_BYTES:  # too big for Instagram: visually identical instead
+        vs = "-vsync" in cmd
+        cmd = build(False)
+        if vs:
+            i = cmd.index("-fps_mode")
+            cmd[i:i + 2] = ["-vsync", "passthrough"]
+        r = run(cmd, 3600)
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr.decode(errors="ignore")[:400])
+        quality = "visually lossless (CRF 10; lossless was over Instagram's size limit)"
     otio = out.with_suffix(".otio")
     otio.write_text(json.dumps(to_otio(src, plan, probe), indent=2))
-    return {"output": str(out), "otio": str(otio),
+    return {"output": str(out), "otio": str(otio), "quality": quality,
             "ffmpeg_cmd": " ".join(c if " " not in c else repr(c) for c in cmd)}
 
 

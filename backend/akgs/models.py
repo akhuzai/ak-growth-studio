@@ -595,6 +595,7 @@ class PublishItem(Base):
     preview_id: Mapped[int | None] = mapped_column(Integer)          # publish this cut instead of the original file
     collaborators: Mapped[list | None] = mapped_column(JSON)         # up to 3 usernames invited as Collab
     user_tags: Mapped[list | None] = mapped_column(JSON)             # usernames tagged in the Reel
+    thumb_offset_ms: Mapped[int | None] = mapped_column(Integer)     # 2.0.28: cover frame (ms into the video)
 
 
 class Production(Base):

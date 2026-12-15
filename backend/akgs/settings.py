@@ -80,7 +80,10 @@ DEFAULTS: dict[str, Any] = {
     "comments.smart_reply_model": "claude-sonnet-5-5",
     "company.auto_produce": True,  # every new video found after auto_since goes through the studio by itself
     "company.auto_since": None,  # set at first start of 2.0.27 so old library videos are not all produced
-    "company.inbox_folder_id": None,  # the AK Studio inbox folder; when set, only videos dropped there are auto-produced
+    "company.inbox_folder_id": None,
+    # owner 2026-12-16: every studio caption ends with exactly this block, plus extra hashtags for the video
+    "company.caption_footer": "Camera: @insta360 #insta360x6\n\nMount: @theghostmount\n\n#risingtalents #Bahrain",
+    "company.extra_hashtags": 4,  # the AK Studio inbox folder; when set, only videos dropped there are auto-produced
     "comments.old_share": 0.7,  # share of the hourly reply limit old comments may use (1.0 = no room kept for new ones)
     "comments.self_sufficient": True,  # owner 2026-12-04: nothing waits for him - unknown facts end as a like
     "ai.allow_cloud_media": False,  # never send frames/thumbnails to cloud AI without consent

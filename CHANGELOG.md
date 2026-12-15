@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.28 — 2026-12-16
+Owner: "Work on the M1 Mac build. Make sure the video before and after the edit is 100% as clear as the original, never changed. Captions end with 'Camera: @insta360 #insta360x6 / Mount: @theghostmount / #risingtalents #Bahrain' plus extra hashtags for the video. Add any other features I can use."
+- **Lossless cuts.** Studio cuts are now mathematically lossless: x264 `-qp 0`, or x265 `lossless=1` for 10-bit. Every frame keeps exactly the source pixels (test: PSNR = inf), at the same resolution, frame rate and colour. Only when a lossless file would be over Instagram's 1 GB limit does it fall back to CRF 10, and the card says so. The untouched original is still uploaded byte for byte.
+- **Caption ending** (`company.caption_footer`, editable on the Studio page). Every studio caption ends with the owner's exact block, and the AI's own credit lines are removed so the block appears once. Then come up to `company.extra_hashtags` (default 4) hashtags that fit the video, with no duplicates.
+- **Cover frame.** The card suggests the strongest moment as the Reel cover, recalculated inside the chosen cut, and the owner can change the second. It is sent as `thumb_offset`. Migration `b3d4f5a6c728`.
+- **Release.** The Apple Silicon DMG moved to the `macos-26` runner. `macos-15` arm jobs sat unassigned and were cancelled on 15 Dec.
+
 ## 2.0.27 — 2026-12-15
 Owner: "Make it a company that runs my Instagram. I just give it the videos. It analyses and understands them, finds the strongest clip and the best caption, the tags and the collaborators, and uploads the video with my approval of course. Most important: the video keeps 100% of the original quality."
 - **Studio ("company").** A new page with an AI team: Producer, Video Director, Editor, Caption Writer, Partnerships and Publishing Strategist. Each video becomes a `Production` that moves through analysis, cut, caption, collabs, timing and then one approval card. Every step is logged with who did it and why.
