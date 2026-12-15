@@ -71,6 +71,7 @@ def test_nothing_uploads_without_approval_and_the_chosen_file_is_uploaded(db, cf
                            user_tags=["insta360"], scheduled_for=None)
     assert item.approved_by_owner and item.collaborators == ["a", "b", "c"]  # Instagram allows 3
     settings.set_(db, "publishing.mode", "approved_queue")
+    settings.set_(db, "autopilot.enabled", True)
     db.commit()
     res = publish.publish_item(db, item, agent_actions={"publish_approved"}, sleep=lambda s: None)
     assert res.get("published")
