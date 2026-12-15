@@ -59,6 +59,23 @@ jobs:
       - name: Build web UI
         working-directory: frontend
         run: npm ci && npm run build
+      - name: Bundle ffmpeg + ffprobe (video analysis, cuts, frames)
+        shell: bash
+        # 2026-12-16: the Mac app had no ffmpeg/ffprobe ("No such file or directory: 'ffprobe'") so no video could be
+        # analysed. Static builds from the npm @ffmpeg-installer / @ffprobe-installer packages go inside the sidecar.
+        run: |
+          case "${{ matrix.target }}" in
+            aarch64-apple-darwin) P=darwin-arm64 ;; x86_64-apple-darwin) P=darwin-x64 ;; *) P=win32-x64 ;;
+          esac
+          D=desktop/sidecar/ffbin; mkdir -p $D; T=$(mktemp -d)
+          for tool in ffmpeg ffprobe; do
+            (cd "$T" && npm pack "@${tool}-installer/$P" --silent && mkdir -p $tool && tar xzf ${tool}-installer-$P-*.tgz -C $tool)
+            cp "$T/$tool/package/${tool}${{ matrix.ext }}" "$D/"
+            chmod +x "$D/${tool}${{ matrix.ext }}"
+            if [ "$RUNNER_OS" = "macOS" ]; then codesign --force -s - "$D/$tool"; fi
+            "$D/${tool}${{ matrix.ext }}" -hide_banner -version | head -1
+          done
+          "$D/ffmpeg${{ matrix.ext }}" -hide_banner -encoders | grep -E "libx264|libx265" || true
       - name: Build backend sidecar (PyInstaller)
         shell: bash
         run: |

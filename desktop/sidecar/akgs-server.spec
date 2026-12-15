@@ -7,10 +7,12 @@ root = os.path.abspath(os.path.join(SPECPATH, "..", ".."))
 datas = [(os.path.join(root, "backend", "akgs", "migrations"), "akgs/migrations"),
          (os.path.join(root, "frontend", "dist"), "akgs/static")]
 datas += collect_data_files("reportlab") + collect_data_files("alembic")
+ffbin = os.path.join(SPECPATH, "ffbin")  # ffmpeg/ffprobe bundled by the release workflow
+binaries = [(os.path.join(ffbin, f), "ffbin") for f in os.listdir(ffbin)] if os.path.isdir(ffbin) else []
 hidden = (collect_submodules("akgs") + collect_submodules("uvicorn") + collect_submodules("zeroconf")
           + collect_submodules("keyring.backends") + ["sqlalchemy.dialects.sqlite", "anthropic"])
 
-a = Analysis([os.path.join(SPECPATH, "akgs_server.py")], pathex=[os.path.join(root, "backend")], datas=datas,
+a = Analysis([os.path.join(SPECPATH, "akgs_server.py")], pathex=[os.path.join(root, "backend")], datas=datas, binaries=binaries,
              hiddenimports=hidden, excludes=["tkinter", "matplotlib", "IPython", "pytest"], noarchive=False)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="akgs-server", console=False, upx=False,

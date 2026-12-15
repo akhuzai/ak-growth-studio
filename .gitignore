@@ -21,3 +21,4 @@ desktop/src-tauri/gen/
 desktop/src-tauri/icons/android/
 desktop/src-tauri/icons/ios/
 *.tsbuildinfo
+desktop/sidecar/ffbin/

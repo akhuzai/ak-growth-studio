@@ -23,12 +23,30 @@ PROPRIETARY = {".insv": "Insta360 video - export to MP4 (flat reframe or 360 equ
 MAX_FILE_BYTES = 200 * 1024 ** 3  # 200 GB sanity cap
 
 
+def _bundled(name: str) -> str | None:
+    """ffmpeg/ffprobe shipped inside the app (PyInstaller sidecar: <bundle>/ffbin)."""
+    import sys
+    base = getattr(sys, "_MEIPASS", None)
+    if not base:
+        return None
+    p = Path(base) / "ffbin" / (name + (".exe" if os.name == "nt" else ""))
+    return str(p) if p.exists() else None
+
+
+def _pick(env: str, name: str) -> str:
+    v = os.environ.get(env)
+    if v and Path(v).exists():
+        return v
+    return _bundled(name) or shutil.which(name) or next(
+        (c for c in (f"/opt/homebrew/bin/{name}", f"/usr/local/bin/{name}") if Path(c).exists()), name)
+
+
 def ffmpeg_bin() -> str:
-    return os.environ.get("AKGS_FFMPEG") or shutil.which("ffmpeg") or "ffmpeg"
+    return _pick("AKGS_FFMPEG", "ffmpeg")
 
 
 def ffprobe_bin() -> str:
-    return os.environ.get("AKGS_FFPROBE") or shutil.which("ffprobe") or "ffprobe"
+    return _pick("AKGS_FFPROBE", "ffprobe")
 
 
 def tools_available() -> dict:
