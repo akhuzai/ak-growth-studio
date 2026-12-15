@@ -268,8 +268,13 @@ def advance(db: Session, p: Production) -> dict:
             _step(p, "caption_specialist", "Caption writing failed", "failed", str(e)[:200])
         good = [c for c in caps if not c.flags] or caps
         p.captions = [{"style": c.style, "text": with_footer(db, c.text)} for c in good[:4]]
-        _step(p, "caption_specialist", f"{len(p.captions)} caption option(s) written",
-              note=(p.captions[0]["text"].split("\n")[0][:120] if p.captions else None))
+        seen = (a.analysis or {}).get("seen_by_ai")
+        if not p.captions:
+            _step(p, "caption_specialist", "No caption yet - the AI could not look at the video", "failed",
+                  "turn on AI (and 'allow sending frames to cloud AI' in Settings > AI) then press Make new options")
+        else:
+            _step(p, "caption_specialist", f"{len(p.captions)} caption option(s) written from what is in the video",
+                  note=(f"saw: {seen}" if seen else p.captions[0]["text"].split("\n")[0][:120]))
         p.stage = "collabs"
     if p.stage == "collabs":
         p.collaborators, p.user_tags = suggest_collabs(db, a)

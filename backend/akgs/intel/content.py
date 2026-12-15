@@ -78,11 +78,41 @@ def audience_requests(db: Session) -> dict:
 
 
 # --------------------------------------------------------------------------- captions
-CAPTION_SCHEMA = {"type": "object", "properties": {"options": {"type": "array", "items": {"type": "object", "properties": {
+CAPTION_SCHEMA = {"type": "object", "properties": {
+    "what_is_in_the_video": {"type": "string"},
+    "options": {"type": "array", "items": {"type": "object", "properties": {
     "style": {"type": "string"}, "opening_line": {"type": "string"}, "content_hashtag": {"type": "string"}},
     "required": ["style", "opening_line", "content_hashtag"], "additionalProperties": False}}},
-    "required": ["options"], "additionalProperties": False}
-STYLES = ["one_word", "two_word", "motorsport", "cinematic", "funny", "casual_en", "bahraini_ar", "bilingual", "sponsored"]
+    "required": ["what_is_in_the_video", "options"], "additionalProperties": False}
+STYLES = ["one_word", "two_word", "motorsport", "cinematic", "funny", "casual_en", "bahraini_ar", "bilingual"]
+
+
+def video_frames(asset: LocalAsset, n: int = 6) -> list[bytes]:
+    """JPEG frames that show what actually happens: the strongest moments first, then evenly spread."""
+    from pathlib import Path
+
+    from ..media import probe as P
+    if not asset or asset.kind != "video" or not Path(asset.path).exists():
+        return []
+    a = asset.analysis or {}
+    dur = float((asset.probe or {}).get("duration") or 0)
+    times = [float(m.get("t", 0)) for m in (a.get("strongest_moments") or [])][:3]
+    times += [dur * f for f in (0.08, 0.3, 0.55, 0.8)] if dur else []
+    out, seen = [], set()
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        for t in times:
+            k = round(t)
+            if k in seen or len(out) >= n:
+                continue
+            seen.add(k)
+            try:
+                fp = P.extract_frame(Path(asset.path), t, Path(td) / f"f{k}.jpg", width=768)
+                if fp and Path(fp).exists():
+                    out.append(Path(fp).read_bytes())
+            except Exception:  # noqa: BLE001
+                continue
+    return out
 CLICHES = ["beast mode", "pure perfection", "speechless", "unleash the beast", "built different", "sound on", "turn it up",
            "no words needed", "absolute unit", "what a machine", "the beast", "king of the road", "dream car"]
 CATEGORY_TAG = {"jdm": "#jdm", "supercar": "#supercars", "drag_racing": "#dragracing", "drifting": "#drift",
@@ -150,13 +180,28 @@ def generate_captions(db: Session, asset: LocalAsset | None = None, media: Media
     options: list[tuple[str, str, str]] = []
     cost = 0.0
     gen = "deterministic"
+    if asset is not None and asset.kind == "video" and asset.status != "analyzed":
+        return [], 0.0  # owner 2026-12-16: understand the video first, never caption it blind
     if ai.available(db, "caption"):
-        ctx = {"tags": (asset.tags if asset else media.tags) or {}, "analysis_summary": {
+        images = []
+        if asset is not None and settings.get(db, "ai.allow_cloud_media"):
+            from ..ai.router import ImageInput
+            images = [ImageInput(data=b) for b in video_frames(asset)]
+        rec = (asset.recognition or {}) if asset else {}
+        ctx = {"recognised_vehicle": {k: rec.get(k) for k in ("status", "vehicle", "confidence")},
+               "hook": ((asset.analysis or {}).get("hook") or {}).get("assessment") if asset else None,
+               "tags": (asset.tags if asset else media.tags) or {}, "analysis_summary": {
             k: (asset.analysis or {}).get(k) for k in ("motion", "editing_rhythm", "loop_potential", "exposure")} if asset else {},
                "verified_facts": facts}
         try:
-            res = ai.call(db, agent=agent, purpose="caption", schema=CAPTION_SCHEMA, max_tokens=900,
-                          system=("Write Instagram caption OPENING LINES for an automotive creator in Bahrain. One short "
+            res = ai.call(db, agent=agent, purpose="image_analysis" if images else "caption", schema=CAPTION_SCHEMA,
+                          max_tokens=1200, images=images or None,
+                          system=("FIRST look at the attached video frames and the analysis and write what_is_in_the_video: "
+                                  "the car(s) you can actually see (colour, type, model only if clearly identifiable or "
+                                  "verified), what happens (launch, flyby, drift, flames, night, track, pit lane...). "
+                                  "THEN every opening line must be about exactly that - nothing generic, nothing from "
+                                  "your head. If you cannot see it, do not write it. "
+                                  "Write Instagram caption OPENING LINES for an automotive creator in Bahrain. One short "
                                   "original line each, casual, not AI-sounding, no emojis, minimal punctuation, no hashtags in "
                                   "the line, no cliches (" + ", ".join(CLICHES) + "). Never invent car models, race results, "
                                   "specs or events not in the context. Styles: " + ", ".join(STYLES) +
@@ -167,9 +212,13 @@ def generate_captions(db: Session, asset: LocalAsset | None = None, media: Media
                 if o.get("opening_line"):
                     options.append((o.get("style", "casual_en"), o["opening_line"], o.get("content_hashtag") or content_tag))
             cost = float(getattr(res, "cost", 0.0))
-            gen = f"{res.provider}:{res.model}"
+            gen = f"{res.provider}:{res.model}" + (f" + {len(images)} frames" if images else " (no frames: cloud media off)")
+            if asset is not None and res.data.get("what_is_in_the_video"):
+                asset.analysis = {**(asset.analysis or {}), "seen_by_ai": res.data["what_is_in_the_video"][:600]}
         except ai.AIUnavailable:
             pass
+    if not options and asset is not None and asset.kind == "video":
+        return [], cost  # no generic filler captions for a video nobody looked at
     if not options:
         options = [(s, t, content_tag) for s, t in _fallback_openings(asset, overused)]
     out = []
