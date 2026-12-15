@@ -253,6 +253,29 @@ def h_analyze_asset(ctx: JobContext):
         enqueue(ctx.db, "captions_generate", {"asset_id": a.id}, priority=2, dedupe_key=f"cap:{a.id}")
         enqueue(ctx.db, "publish_next", {}, priority=3, dedupe_key="sched:publish_next",
                 run_after=utcnow() + timedelta(minutes=2))
+        # the studio picks up every NEW video (found after the studio was switched on) by itself
+        from .. import company
+        since = settings.get(ctx.db, "company.auto_since")
+        if a.kind == "video" and settings.get(ctx.db, "company.auto_produce") and since and a.duplicate_of is None \
+                and a.discovered_at and a.discovered_at.isoformat() >= since and a.published_media_id is None \
+                and (not settings.get(ctx.db, "company.inbox_folder_id") or a.folder_id == settings.get(ctx.db, "company.inbox_folder_id")):
+            company.create(ctx.db, a, by="folder")
+    return r
+
+
+@handler("company_produce")
+def h_company_produce(ctx: JobContext):
+    from .. import company
+    from ..models import Production
+    ctx.require("prepare_edits")
+    p = ctx.db.get(Production, ctx.payload["production_id"])
+    if not p or p.stage in ("ready", "approved", "published", "rejected", "failed"):
+        return {"skipped": True}
+    r = company.advance(ctx.db, p)
+    if r.get("wait"):
+        raise Blocked("waiting for the video analysis", until_s=int(r["wait"]))
+    if p.stage == "ready":
+        ctx.log("Video ready for approval", result=p.summary, evidence={"production": p.id})
     return r
 
 
@@ -489,6 +512,7 @@ def h_publish(ctx: JobContext):
     if mode == "prepare_only":
         return {"prepare_only": True}
     out = []
+    from .. import company
     for item in publish.due_items(ctx.db):
         try:
             out.append(publish.publish_item(ctx.db, item, agent_actions=set(ctx.agent.actions)))
@@ -499,6 +523,7 @@ def h_publish(ctx: JobContext):
             item.status, item.error = "failed", f"{e.kind}: {e}"
             ctx.log("Publishing failed", "failed", error=str(e), source="instagram_graph_api")
             activity.notify(ctx.db, "publish_failed", "Publishing failed", str(e)[:200], level="warning")
+    company.sync_published(ctx.db)
     return {"items": out}
 
 

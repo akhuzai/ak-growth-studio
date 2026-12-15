@@ -591,6 +591,32 @@ class PublishItem(Base):
     published_ig_media_id: Mapped[str | None] = mapped_column(String(64))
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # 2.0.27 - the studio ("company") pipeline
+    preview_id: Mapped[int | None] = mapped_column(Integer)          # publish this cut instead of the original file
+    collaborators: Mapped[list | None] = mapped_column(JSON)         # up to 3 usernames invited as Collab
+    user_tags: Mapped[list | None] = mapped_column(JSON)             # usernames tagged in the Reel
+
+
+class Production(Base):
+    """One video going through the studio: analysis -> best cut -> captions -> collabs -> owner approval."""
+    __tablename__ = "productions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("local_assets.id"), index=True)
+    stage: Mapped[str] = mapped_column(String(30), default="queued")
+    # queued|analyzing|editing|writing|ready|approved|published|rejected|failed
+    steps: Mapped[list] = mapped_column(JSON, default=list)          # [{at, employee, step, status, note}]
+    best_preview_id: Mapped[int | None] = mapped_column(Integer)     # None = the original file is best
+    options: Mapped[list] = mapped_column(JSON, default=list)        # [{preview_id|None, label, why, duration}]
+    captions: Mapped[list] = mapped_column(JSON, default=list)       # [{style, text}]
+    collaborators: Mapped[list] = mapped_column(JSON, default=list)  # [{username, why}]
+    user_tags: Mapped[list] = mapped_column(JSON, default=list)      # [{username, why}]
+    suggested_time: Mapped[datetime | None] = mapped_column(DateTime)
+    time_note: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text)
+    publish_item_id: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Sponsor(Base):

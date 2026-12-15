@@ -255,6 +255,9 @@ def files(kind: str, ident: int, name: str | None = None, db: Session = Depends(
         if not re.fullmatch(r"[\w.\-]+\.jpg", name):
             raise HTTPException(400)
         p = str(cfg.sub("covers") / f"asset_{ident}" / name)
+    elif kind == "proxy":
+        a = db.get(LocalAsset, ident)
+        p = a.proxy_path if a else None
     elif kind in ("preview", "otio"):
         ep = db.get(EditPreview, ident)
         p = (ep.output_path if kind == "preview" else ep.otio_path) if ep else None

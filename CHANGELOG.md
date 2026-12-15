@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.27 — 2026-12-15
+Owner: "Make it a company that runs my Instagram. I just give it the videos. It analyses and understands them, finds the strongest clip and the best caption, the tags and the collaborators, and uploads the video with my approval of course. Most important: the video keeps 100% of the original quality."
+- **Studio ("company").** A new page with an AI team: Producer, Video Director, Editor, Caption Writer, Partnerships and Publishing Strategist. Each video becomes a `Production` that moves through analysis, cut, caption, collabs, timing and then one approval card. Every step is logged with who did it and why.
+- **Inbox folder.** One button creates `Movies/AK Studio` (on Windows, `Videos/AK Studio`) and watches it. Every new video dropped there goes through the studio by itself. Media Library also gets a "Send to studio" button.
+- **Quality.** The untouched original is always an option and wins when the opening is already strong; it is uploaded byte for byte. Cuts keep the source resolution (no more downscaling), frame rate (passthrough), bit depth and colour. 8-bit sources use H.264 at CRF 14, and 10-bit/HDR sources use HEVC Main10. A bit-rate floor is set at 80% of the source, and audio is AAC 320k. The test cut measured SSIM 0.9993 against the source. There is a fallback for the ffmpeg 4.x bundled on Windows.
+- **Collabs and people tags.** Uploads now send `collaborators` (up to 3; each person accepts the invite) and `user_tags`. Suggestions come only from verified facts (car owner, driver), the owner's own past "Owner: @x" credits for the same car, and his gear handles. Nothing is guessed.
+- **Approval.** Nothing uploads until the owner approves the card. In "prepare only" mode the card asks once to allow uploads with approval.
+- Migration `a1c2e3f4b527` adds the `productions` table and `publish_queue.preview_id/collaborators/user_tags`.
+- Tests: `tests/test_studio.py` covers a raw video reaching a ready card, cuts keeping source resolution and fps, nothing queued before approval, and the approved cut and collaborators being sent to Instagram.
+
 ## 2.0.26 — 2026-12-05
 Owner: "Reply to the earlier ones that never got a reply."
 - **Catch-up now covers replies that were meant to go out but never did.** That means comments decided as like + reply whose reply was blocked by QC, cleared in a backlog clean-up, or failed. 967 were found on his app. Each gets a fresh draft with today's knowledge base, and only once (`catchup_at` marker). A comment is skipped if the owner already replied in the thread, or if it is spam, unsafe, hostile, an accusation or legal. Replies the owner cancelled himself stay cancelled unless `redo_cancelled` is sent.

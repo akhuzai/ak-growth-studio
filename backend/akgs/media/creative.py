@@ -103,6 +103,24 @@ def plan_variants(analysis: dict, probe: dict) -> list[dict]:
     return plans
 
 
+def quality_args(probe: dict) -> list[str]:
+    """Encoder settings that keep the source quality (owner 2026-12-15: 'the video must stay 100% the original
+    sharpness'). Same resolution, same frame rate, same bit depth / colour, visually lossless quality. No
+    scaling ever happens here except a requested 9:16 crop (which only cuts the sides)."""
+    ten_bit = "10" in str(probe.get("pix_fmt") or "") or str(probe.get("bit_depth") or "") == "10" or probe.get("hdr")
+    if ten_bit:
+        # HEVC Main10 keeps 10-bit / HDR footage as it is (Instagram accepts HEVC Reels)
+        args = ["-c:v", "libx265", "-preset", "slow", "-crf", "14", "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1",
+                "-x265-params", "log-level=error"]
+    else:
+        args = ["-c:v", "libx264", "-preset", "slow", "-crf", "14", "-profile:v", "high", "-pix_fmt", "yuv420p"]
+    # never let the output bit rate fall far below the source (a high-bitrate camera file stays high-bitrate)
+    br = int(probe.get("bit_rate") or 0)
+    if br > 0:
+        args += ["-minrate", str(int(br * 0.8)), "-maxrate", str(int(br * 1.6)), "-bufsize", str(int(br * 2))]
+    return args + ["-fps_mode", "passthrough", "-map_metadata", "0"]
+
+
 def render_variant(src: Path, plan: dict, out_dir: Path, probe: dict) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"{src.stem}__{plan['variant']}.mp4"
@@ -113,7 +131,7 @@ def render_variant(src: Path, plan: dict, out_dir: Path, probe: dict) -> dict:
     speed = plan.get("speed")
     filters, inputs = [], []
     for i, (a, b) in enumerate(segs):
-        v = f"[0:v]trim=start={a}:end={b},setpts=PTS-STARTPTS{vf_extra},scale=-2:'min(1920,ih)'"
+        v = f"[0:v]trim=start={a}:end={b},setpts=PTS-STARTPTS{vf_extra}"  # no scaling: full source resolution
         if speed:
             v += f",setpts=PTS/{speed}"
         filters.append(v + f"[v{i}]")
@@ -133,11 +151,15 @@ def render_variant(src: Path, plan: dict, out_dir: Path, probe: dict) -> dict:
         filters.append("".join(inputs) + f"concat=n={n}:v=1:a=0[v]")
         maps = ["-map", "[v]"]
     cmd = [ffmpeg_bin(), "-v", "error", "-y", "-i", str(src), "-filter_complex", ";".join(filters), *maps,
-           "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p"]
+           *quality_args(probe)]
     if probe.get("has_audio"):
-        cmd += ["-c:a", "aac", "-b:a", "192k"]
+        cmd += ["-c:a", "aac", "-b:a", "320k", "-ar", str(probe.get("sample_rate") or 48000)]
     cmd += ["-movflags", "+faststart", str(out)]
     r = run(cmd, 3600)
+    if r.returncode != 0 and "fps_mode" in r.stderr.decode(errors="ignore"):  # ffmpeg < 5.1 (bundled on Windows)
+        i = cmd.index("-fps_mode")
+        cmd[i:i + 2] = ["-vsync", "passthrough"]
+        r = run(cmd, 3600)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.decode(errors="ignore")[:400])
     otio = out.with_suffix(".otio")

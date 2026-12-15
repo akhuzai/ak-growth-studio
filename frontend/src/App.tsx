@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import {
-  Activity, BarChart3, RefreshCw, Bell, Bot, Brain, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Film, FlaskConical, Gauge, HardDrive, Home, Languages, LayoutGrid, LineChart, Lock, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, Rocket, Settings, Shield, Smartphone, Sparkles, Sun, Target, TrendingUp, Type, Users, Video, Wand2, Stethoscope,
+  Activity, BarChart3, RefreshCw, Bell, Bot, Brain, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Film, FlaskConical, Gauge, HardDrive, Home, Languages, LayoutGrid, LineChart, Lock, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, Rocket, Settings, Shield, Smartphone, Sparkles, Sun, Target, TrendingUp, Type, Users, Video, Wand2, Stethoscope, Building2,
 } from "lucide-react";
 import { api, post, setCsrf, useApi } from "./api";
 import { useI18n } from "./i18n";
@@ -22,7 +22,7 @@ const pages = {
   activity: P(() => import("./pages/ActivityPage")), agents: P(() => import("./pages/Agents")), health: P(() => import("./pages/Health")),
   automation: P(() => import("./pages/Automation")), costs: P(() => import("./pages/Costs")), security: P(() => import("./pages/Security")),
   backup: P(() => import("./pages/Backup")), network: P(() => import("./pages/NetworkPage")), setup: P(() => import("./pages/Setup")),
-  notifications: P(() => import("./pages/Notifications")),
+  notifications: P(() => import("./pages/Notifications")), studio: P(() => import("./pages/Studio")),
 };
 
 type NavItem = { to: string; label: string; icon: any; page: keyof typeof pages; extra?: boolean };
@@ -33,6 +33,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { to: "/viral", label: "Viral Radar", icon: Radar, page: "viral" },
     { to: "/doctor", label: "Video Doctor · دكتور الفيديو", icon: Stethoscope, page: "doctor" }] },
   { group: "Content", items: [
+    { to: "/studio", label: "Studio · الشركة", icon: Building2, page: "studio" },
     { to: "/reels", label: "Reels Intelligence", icon: Film, page: "reels" },
     { to: "/library", label: "Media Library", icon: LayoutGrid, page: "library" },
     { to: "/next", label: "Publish Next", icon: Rocket, page: "next", extra: true },

@@ -210,7 +210,7 @@ def matrix(db: Session) -> list[dict]:
 # Settings an owner may change from the UI. Anything not listed is read-only.
 OWNER_EDITABLE_PREFIXES = (
     "autopilot.", "comments.", "publishing.", "ig.", "ai.", "media.", "captions.", "trends.",
-    "events.", "backup.", "retention.", "notifications.", "owner.", "setup.",
+    "events.", "backup.", "retention.", "notifications.", "owner.", "setup.", "company.",
 )
 
 # Keys that can never be set to true by anyone (defence in depth).

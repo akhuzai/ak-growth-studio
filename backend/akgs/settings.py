@@ -78,6 +78,9 @@ DEFAULTS: dict[str, Any] = {
     },
     # stronger model (same provider) for comments that need real reading; "" = always use the routed model
     "comments.smart_reply_model": "claude-sonnet-5-5",
+    "company.auto_produce": True,  # every new video found after auto_since goes through the studio by itself
+    "company.auto_since": None,  # set at first start of 2.0.27 so old library videos are not all produced
+    "company.inbox_folder_id": None,  # the AK Studio inbox folder; when set, only videos dropped there are auto-produced
     "comments.old_share": 0.7,  # share of the hourly reply limit old comments may use (1.0 = no room kept for new ones)
     "comments.self_sufficient": True,  # owner 2026-12-04: nothing waits for him - unknown facts end as a like
     "ai.allow_cloud_media": False,  # never send frames/thumbnails to cloud AI without consent
@@ -163,6 +166,10 @@ def repair(db: Session) -> list[str]:
         db.add(Setting(key="migrations.budget_skips_2022", value=True))
         if n:
             fixed.append(f"comments: {n} waiting for AI budget are no longer listed as needing you")
+    # 2.0.27: studio starts with videos found from now on (not the whole old library)
+    if not db.get(Setting, "company.auto_since"):
+        from .models import utcnow
+        db.add(Setting(key="company.auto_since", value=utcnow().isoformat()))
     # 2.0.23: self-sufficient mode - clear what is still listed as needing the owner (each keeps its like)
     if not db.get(Setting, "migrations.self_sufficient_2023"):
         from .models import Comment

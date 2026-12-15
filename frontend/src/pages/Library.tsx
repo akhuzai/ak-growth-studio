@@ -76,7 +76,7 @@ export function AssetDetail({ id, onClose }: { id: number; onClose: () => void }
           {a.captions?.map((c: any) => <div key={c.id} className="mb-2 rounded-lg bg-surface2 p-2"><div className="mb-1 flex gap-1"><Badge>{c.style}</Badge>{c.flags?.map((f: string) => <Badge key={f} tone="warn">{f}</Badge>)}</div><pre className="whitespace-pre-wrap font-sans text-xs">{c.text}</pre><Copy text={c.text} /></div>)}
           <Button small onClick={async () => { await post("/api/captions/generate", { asset_id: id }); reload(); }}>Generate captions</Button>
         </Card>
-        <div className="flex gap-2"><Toggle on={a.approved_for_publish} label="Approved for publishing" onChange={async (v) => { await post(`/api/assets/${id}/approve`, { approved: v }); reload(); }} /><Button small onClick={() => post(`/api/assets/${id}/reanalyze`)}>Re-analyse</Button></div>
+        <div className="flex gap-2"><Toggle on={a.approved_for_publish} label="Approved for publishing" onChange={async (v) => { await post(`/api/assets/${id}/approve`, { approved: v }); reload(); }} /><Button small onClick={() => post(`/api/assets/${id}/reanalyze`)}>Re-analyse</Button>{a.kind === "video" && <Button small kind="primary" onClick={async () => { await post("/api/company/produce", { asset_id: id }); window.location.hash = "#/studio"; }}>Send to studio · ارسله للشركة</Button>}</div>
       </div>
     </Drawer>
   );

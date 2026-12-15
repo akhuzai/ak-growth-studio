@@ -9,6 +9,7 @@ Trial Reels (trial_params) require 'publishing.trial_reels_allowed'. Existing po
 """
 from __future__ import annotations
 
+import json
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -73,6 +74,14 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
     if not asset or not Path(asset.path).exists():
         item.status, item.error = "failed", "source file not available"
         return {"failed": item.error}
+    upload_path = Path(asset.path)  # the original file, byte for byte (no re-encode)
+    if item.preview_id:
+        from ..models import EditPreview
+        ep = db.get(EditPreview, item.preview_id)
+        if not ep or ep.asset_id != asset.id or not ep.output_path or not Path(ep.output_path).exists():
+            item.status, item.error = "failed", "the chosen cut is no longer available"
+            return {"failed": item.error}
+        upload_path = Path(ep.output_path)  # rendered at source quality (media.creative.quality_args)
     mode = settings.get(db, "publishing.mode")
     if item.mode == "restricted_autopilot":
         action = "publish_autopilot"
@@ -105,12 +114,16 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
         data["trial_params"] = {"graduation_strategy": item.trial_graduation or "MANUAL"}
     if item.is_ai_generated:
         data["is_ai_generated"] = "true"
+    if item.collaborators:  # Collab invites (Instagram allows up to 3); each person accepts in their app
+        data["collaborators"] = json.dumps([c.lstrip("@") for c in item.collaborators][:3])
+    if item.user_tags:
+        data["user_tags"] = json.dumps([{"username": u.lstrip("@")} for u in item.user_tags][:20])
     item.status = "uploading"
     db.flush()
     c = client.post(f"{acct.ig_user_id}/media", **data)
     item.container_id = str(c["id"])
-    size = Path(asset.path).stat().st_size
-    with open(asset.path, "rb") as f:
+    size = upload_path.stat().st_size
+    with open(upload_path, "rb") as f:
         client.request("POST", f"{RUPLOAD}/{client.version}/{item.container_id}",
                        headers={"Authorization": f"OAuth {client.token}", "offset": "0", "file_size": str(size)},
                        content=f.read())

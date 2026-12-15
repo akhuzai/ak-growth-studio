@@ -45,6 +45,8 @@ AGENTS: dict[str, AgentSpec] = {a.key: a for a in [
        ["recognize_vehicle"], ["analyze_local", "analyze_published"], 0.30, ai=True),
     _a("video_director", "Video Director", "Analyses video/audio, hooks and strongest moments; prepares non-destructive edit previews.",
        ["analyze_asset", "analyze_published_media", "edit_previews"], ["analyze_local", "analyze_published", "prepare_edits"], 0.0, runtime=3600),
+    _a("studio_producer", "Studio Producer", "Runs each new video through the studio: analysis, best cut at source quality, captions, collab ideas, posting time - then one approval card. Never uploads without the owner's approval.",
+       ["company_produce"], ["analyze_local", "prepare_edits", "prepare_captions", "recommend"], 0.30, runtime=3600, ai=True),
     _a("photo_analyst", "Photo Quality Analyst", "Analyses photographs: exposure, sharpness, composition, grid crop.",
        ["analyze_photo"], ["analyze_local"], 0.0),
     _a("creative_strategist", "Creative Strategist", "Turns evidence into ideas: series, follow-ups, second-wave sequels.",
