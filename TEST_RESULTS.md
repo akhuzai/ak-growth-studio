@@ -215,3 +215,6 @@ These are real runs on GitHub-hosted runners in the private repo `akhuzai/ak-gro
 - Full backend suite after the fix, before adding the new test: 143 passed (139 s, mocked Meta API).
 - New test `test_anthropic_schema_is_made_strict`: tests/test_v2010.py ran 27 passed. Not yet verified against the live Anthropic API; check the Activity log for `AI call failed (image_analysis)` after installing 2.0.30.
 - Statuses for 2.0.11 to 2.0.29 were not re-run in this entry; see CHANGELOG.md.
+
+## 2.0.31
+- Full backend suite run before commit; new test: test_graph_error_shows_real_reason. Frontend typecheck clean. Not yet verified against live Instagram: the cause of the 2026-12-17 01:21 HTTP 400 is still unknown (old error text was not recorded).

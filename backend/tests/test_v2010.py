@@ -442,3 +442,10 @@ def test_anthropic_schema_is_made_strict():
     out = _strict_schema({"type": "object", "properties": {"a": {"type": "array", "items": {"type": "object", "properties": {}}}}})
     assert out["additionalProperties"] is False and out["properties"]["a"]["items"]["additionalProperties"] is False
     assert SCHEMA["additionalProperties"] is False
+
+
+def test_graph_error_shows_real_reason():
+    from akgs.ig.graph import classify_error
+    assert "bad video" in str(classify_error(400, {"debug_info": {"type": "ProcessingFailedError", "message": "bad video"}}))
+    assert "HTTP 400" in str(classify_error(400, {"raw": "oops"}))
+    assert "Invalid" in str(classify_error(400, {"error": {"message": "Invalid parameter", "code": 100}}))

@@ -96,7 +96,13 @@ def classify_error(status: int, body: Any) -> GraphError:
     err = (body or {}).get("error", {}) if isinstance(body, dict) else {}
     code = err.get("code")
     sub = err.get("error_subcode")
-    msg = err.get("message") or f"HTTP {status}"
+    msg = err.get("message") or ""
+    if not msg and isinstance(body, dict):  # upload host (rupload) and some errors use other shapes
+        dbg = body.get("debug_info") if isinstance(body.get("debug_info"), dict) else {}
+        msg = (err.get("error_user_msg") or dbg.get("message") or dbg.get("type") or body.get("message")
+               or body.get("raw") or "")
+        msg = str(msg).strip()[:300]
+    msg = f"HTTP {status}: {msg}" if msg and "HTTP" not in msg[:5] and not err.get("message") else (msg or f"HTTP {status}")
     kind = "error"
     if code in TOKEN_CODES or status == 401:
         kind = "token"

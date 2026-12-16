@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, bh, patch, post, useApi } from "../api";
 import { Badge, Button, Card, Empty, Loading, Page, ProgressBar, Thumb } from "../components/ui";
 
@@ -95,8 +95,12 @@ function ApprovalCard({ id, mode, done }: { id: number; mode: string; done: () =
   const [cover, setCover] = useState<string>("");
   const [err, setErr] = useState("");
   const [needEnable, setNeedEnable] = useState(mode === "prepare_only");
+  const inited = useRef<number | null>(null);
   useEffect(() => {
-    if (!data) return;
+    // Fill the form once per video. The page auto-refreshes, and re-filling here used to wipe the owner's edits
+    // (time, "Now", caption, cut) back to the suggestions every refresh.
+    if (!data || inited.current === id) return;
+    inited.current = id;
     setCut(data.best_preview_id ?? null);
     const best = (data.options || []).find((o: any) => o.preview_id === (data.best_preview_id ?? null));
     if (best?.cover_s != null) setCover(String(best.cover_s));

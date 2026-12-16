@@ -86,3 +86,5 @@ Remaining:
 
 ## How to run
 See CLAUDE.md → Commands.
+
+- 2026-12-17: 2.0.31 fixes the Studio card form reset and bare "HTTP 400" publish errors. A publish attempt at 01:21 Bahrain failed with HTTP 400 and the reason was not recorded; retry it from Studio to see the real message.

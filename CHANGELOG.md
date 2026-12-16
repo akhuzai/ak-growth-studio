@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.31
+- Studio approval card: the form no longer resets itself on the page's auto-refresh, so the time, "Now", caption and cut you choose stay put (it used to snap back to the suggested Saturday slot).
+- Publishing errors now show Instagram's real reason (upload-host errors included) instead of a bare "HTTP 400".
+
 ## 2.0.30 — 2026-12-17
 - **Fix: "AI call failed (image_analysis)" (HTTP 400).** The post-brief schema (video frames + comments) had no `additionalProperties: false`, and Anthropic's structured output rejects that. Fixed in `comments/postbrief.py`, and the Anthropic provider now adds it to every object schema automatically, so a future schema cannot cause the same error.
 - **Stricter reply rules** (owner's Brand Voice rules, edited in the app, not in code): never claim actions or states for the owner, never mention the mic, never confirm unknown facts, like-only for criticism and anything unclear.
