@@ -103,7 +103,12 @@ function ApprovalCard({ id, mode, done }: { id: number; mode: string; done: () =
     setCaption(data.captions?.[0]?.text || "");
     setCollabs((data.collaborators || []).map((c: any) => "@" + c.username).join(" "));
     setTags((data.user_tags || []).map((c: any) => "@" + c.username).join(" "));
-    if (data.suggested_time) { const d = new Date(new Date(data.suggested_time + "Z").getTime() + 3 * 3600e3); setWhen(d.toISOString().slice(0, 16)); }
+    if (data.suggested_time) {
+      // iso() may already carry "Z" or an offset; only add "Z" to a naive timestamp, and never crash on a bad one
+      const raw = String(data.suggested_time);
+      const t = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(raw) ? raw : raw + "Z").getTime();
+      if (!Number.isNaN(t)) setWhen(new Date(t + 3 * 3600e3).toISOString().slice(0, 16));
+    }
   }, [data]);
   if (!data) return <Loading />;
   const send = async (enable: boolean) => {

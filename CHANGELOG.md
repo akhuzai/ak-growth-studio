@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.29 — 2026-12-16
+- **Fix: opening a ready video in Studio crashed with "Invalid Date".** The suggested posting time already carried a "Z", and the card added another one. Timestamps are now parsed safely, and a bad one is ignored instead of breaking the page.
+
 ## 2.0.28 — 2026-12-16
 Owner: "Work on the M1 Mac build. Make sure the video before and after the edit is 100% as clear as the original, never changed. Captions end with 'Camera: @insta360 #insta360x6 / Mount: @theghostmount / #risingtalents #Bahrain' plus extra hashtags for the video. Add any other features I can use."
 - **Lossless cuts.** Studio cuts are now mathematically lossless: x264 `-qp 0`, or x265 `lossless=1` for 10-bit. Every frame keeps exactly the source pixels (test: PSNR = inf), at the same resolution, frame rate and colour. Only when a lossless file would be over Instagram's 1 GB limit does it fall back to CRF 10, and the card says so. The untouched original is still uploaded byte for byte.
