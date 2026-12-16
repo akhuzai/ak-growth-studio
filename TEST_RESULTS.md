@@ -210,3 +210,8 @@ These are real runs on GitHub-hosted runners in the private repo `akhuzai/ak-gro
 
 ## 2.0.3 (2026-11-28): first real account
 - Real @akhuzai account (Facebook Login, Meta app in Development mode, owner's M1 Mac, 2.0.2): OAuth granted all 8 scopes plus public_profile, with none declined. Historical sync indexed 200 posts. `ig_media_metrics` jobs captured 11 metrics each, with 2 marked unavailable, and no errors. `ig_account_snapshot` and `ig_incremental_sync` failed on `account_type`, which is fixed in 2.0.3. This is real API behavior, not mocked.
+
+## 2.0.30 (2026-12-17): structured-output schema fix
+- Full backend suite after the fix, before adding the new test: 143 passed (139 s, mocked Meta API).
+- New test `test_anthropic_schema_is_made_strict`: tests/test_v2010.py ran 27 passed. Not yet verified against the live Anthropic API; check the Activity log for `AI call failed (image_analysis)` after installing 2.0.30.
+- Statuses for 2.0.11 to 2.0.29 were not re-run in this entry; see CHANGELOG.md.

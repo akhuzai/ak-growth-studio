@@ -15,6 +15,8 @@ See IMPLEMENTATION_PLAN.md (phases 1–7). Highlights:
 - Backups with verified restore and migration bundles. Webhook relay. LAN, QR, mDNS and HTTPS.
 
 ## Current task (handoff)
+2026-12-17: **2.0.30** — fixes the Anthropic 400 on `image_analysis` (post-brief schema lacked `additionalProperties:false`; the provider now makes every object schema strict). Versions 2.0.11 to 2.0.29 are described in CHANGELOG.md, which is current; this file is behind for those. Live state on 16-17 Dec: comments backlog done, limits 40 replies/h and 300/day, Anthropic credit balance was $0.37 (owner tops it up), views dropped after 11 Dec with no proof the app caused it, Studio has one video waiting for approval.
+
 2026-11-30: **2.0.10** released (2.0.8 job recovery at start, 2.0.9 deleted-post fix plus Setup in the sidebar, 2.0.10 replies that read the comment first plus a smart model). Before that, on 2026-11-28 16:40 (Bahrain), **2.0.7** was installed on the owner's Mac and running normally (see TEST_RESULTS 2.0.7). Windows 2.0.7 installer: run 46149317318, artifact 15265072855.
 
 Open items:
