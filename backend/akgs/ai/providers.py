@@ -13,6 +13,18 @@ from typing import Any
 
 import httpx
 
+
+def _strict_schema(node: Any) -> Any:
+    """Anthropic structured output requires additionalProperties:false on every object schema."""
+    if isinstance(node, dict):
+        out = {k: _strict_schema(v) for k, v in node.items()}
+        if out.get("type") == "object" and "additionalProperties" not in out:
+            out["additionalProperties"] = False
+        return out
+    if isinstance(node, list):
+        return [_strict_schema(v) for v in node]
+    return node
+
 # USD per 1M tokens (input, output). Anthropic first-party rates (cached 2026-11).
 # Other providers: owner-editable in Settings > AI Costs; unknown models use a conservative default.
 PRICING: dict[str, tuple[float, float]] = {
@@ -105,7 +117,7 @@ class AnthropicProvider(Provider):
             system=([{"type": "text", "text": req.system, "cache_control": {"type": "ephemeral"}}]
                     if len(req.system) > 6000 else req.system),
             messages=[{"role": "user", "content": content}],
-            output_config={"effort": req.effort, "format": {"type": "json_schema", "schema": req.schema}},
+            output_config={"effort": req.effort, "format": {"type": "json_schema", "schema": _strict_schema(req.schema)}},
         )
         try:
             resp = client.messages.create(**kwargs)

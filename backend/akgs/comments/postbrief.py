@@ -42,6 +42,7 @@ SCHEMA = {
         "unsure": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["what_happens", "cars", "setting", "moments", "people_talk_about"],
+    "additionalProperties": False,
 }
 
 SYSTEM = ("You prepare a short brief about ONE Instagram Reel of an automotive creator in Bahrain, so that an "

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.30 — 2026-12-17
+- **Fix: "AI call failed (image_analysis)" (HTTP 400).** The post-brief schema (video frames + comments) had no `additionalProperties: false`, and Anthropic's structured output rejects that. Fixed in `comments/postbrief.py`, and the Anthropic provider now adds it to every object schema automatically, so a future schema cannot cause the same error.
+- **Stricter reply rules** (owner's Brand Voice rules, edited in the app, not in code): never claim actions or states for the owner, never mention the mic, never confirm unknown facts, like-only for criticism and anything unclear.
+- Studio caption ending reset to the agreed block (a per-video line had leaked into the setting).
+
 ## 2.0.29 — 2026-12-16
 - **Fix: opening a ready video in Studio crashed with "Invalid Date".** The suggested posting time already carried a "Z", and the card added another one. Timestamps are now parsed safely, and a bad one is ignored instead of breaking the page.
 

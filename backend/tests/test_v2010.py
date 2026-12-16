@@ -434,3 +434,11 @@ def test_budget_waits_are_not_listed_as_needing_the_owner(db):
     db.expire_all()
     assert db.get(Comment, c.id).needs_owner is False
     assert db.get(Setting, "migrations.budget_skips_2022").value is True
+
+
+def test_anthropic_schema_is_made_strict():
+    from akgs.ai.providers import _strict_schema
+    from akgs.comments.postbrief import SCHEMA
+    out = _strict_schema({"type": "object", "properties": {"a": {"type": "array", "items": {"type": "object", "properties": {}}}}})
+    assert out["additionalProperties"] is False and out["properties"]["a"]["items"]["additionalProperties"] is False
+    assert SCHEMA["additionalProperties"] is False
