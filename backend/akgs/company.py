@@ -43,6 +43,11 @@ def progress(p: Production) -> dict:
     live = PROGRESS.get(p.id)
     if live and p.stage in ("editing",):
         return live
+    if p.stage == "approved" and p.publish_item_id:
+        from .ig.publish import PROGRESS as UP
+        up = UP.get(p.publish_item_id)
+        if up:
+            return up
     if p.stage == "analyzing":
         from .media.service import PROGRESS as AP
         ap = AP.get(p.asset_id)

@@ -137,7 +137,7 @@ class GraphClient:
 
     # ------------------------------------------------------------------ core
     def request(self, method: str, path: str, params: dict | None = None, data: dict | None = None,
-                *, base: str | None = None, headers: dict | None = None, content: bytes | None = None) -> Any:
+                *, base: str | None = None, headers: dict | None = None, content: Any = None) -> Any:
         params = dict(params or {})
         assert_graph_path_allowed(method, path, {**params, **(data or {})})
         url = path if path.startswith("http") else f"{base or self.base}/{path.lstrip('/')}"
@@ -147,7 +147,8 @@ class GraphClient:
         while True:
             attempt += 1
             try:
-                resp = self.http.request(method, url, params=params, data=data, headers=hdrs, content=content)
+                resp = self.http.request(method, url, params=params, data=data, headers=hdrs,
+                                         content=content() if callable(content) else content)
             except (httpx.TransportError, httpx.TimeoutException) as e:
                 if attempt > self.max_retries:
                     raise GraphError(f"Network error: {e}", kind="network") from e

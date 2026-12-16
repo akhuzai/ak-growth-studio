@@ -218,3 +218,6 @@ These are real runs on GitHub-hosted runners in the private repo `akhuzai/ak-gro
 
 ## 2.0.31
 - Full backend suite run before commit; new test: test_graph_error_shows_real_reason. Frontend typecheck clean. Not yet verified against live Instagram: the cause of the 2026-12-17 01:21 HTTP 400 is still unknown (old error text was not recorded).
+
+## 2.0.32
+- Full backend suite: 145 passed; frontend typecheck clean. The progress bar is not yet seen against a live Instagram upload.

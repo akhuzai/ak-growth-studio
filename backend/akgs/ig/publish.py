@@ -54,9 +54,30 @@ def autopilot_violations(db: Session, item: PublishItem, asset: LocalAsset) -> l
     return v
 
 
-def _wait_container(client: GraphClient, cid: str, timeout_s: int = 900, sleep=time.sleep) -> dict:
+PROGRESS: dict[int, dict] = {}  # publish item id -> {pct, step} while an upload is running (shown in the Studio)
+
+
+def _set_progress(item_id: int, pct: int, step: str) -> None:
+    PROGRESS[item_id] = {"pct": int(max(0, min(99, pct))), "step": step}
+
+
+def _file_chunks(path: Path, on_bytes, chunk: int = 4 * 1024 * 1024):
+    done = 0
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(chunk)
+            if not b:
+                return
+            done += len(b)
+            on_bytes(done)
+            yield b
+
+
+def _wait_container(client: GraphClient, cid: str, timeout_s: int = 900, sleep=time.sleep, on_tick=None) -> dict:
     t0 = time.time()
     while True:
+        if on_tick:
+            on_tick(time.time() - t0)
         st = client.get(cid, fields="status_code,status")
         code = st.get("status_code")
         if code in ("FINISHED", "PUBLISHED"):
@@ -122,17 +143,26 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
         data["user_tags"] = json.dumps([{"username": u.lstrip("@")} for u in item.user_tags][:20])
     item.status = "uploading"
     db.flush()
-    c = client.post(f"{acct.ig_user_id}/media", **data)
-    item.container_id = str(c["id"])
-    size = upload_path.stat().st_size
-    with open(upload_path, "rb") as f:
+    try:
+        _set_progress(item.id, 2, "preparing the upload · نجهز الرفع")
+        c = client.post(f"{acct.ig_user_id}/media", **data)
+        item.container_id = str(c["id"])
+        size = upload_path.stat().st_size
+        _set_progress(item.id, 5, "uploading the video · نرفع الفيديو")
         client.request("POST", f"{RUPLOAD}/{client.version}/{item.container_id}",
-                       headers={"Authorization": f"OAuth {client.token}", "offset": "0", "file_size": str(size)},
-                       content=f.read())
-    item.status = "processing"
-    db.flush()
-    _wait_container(client, item.container_id, sleep=sleep)
-    pub = client.post(f"{acct.ig_user_id}/media_publish", creation_id=item.container_id)
+                       headers={"Authorization": f"OAuth {client.token}", "offset": "0", "file_size": str(size),
+                                "Content-Length": str(size)},
+                       content=lambda: _file_chunks(upload_path, lambda n: _set_progress(
+                           item.id, 5 + int(65 * n / max(1, size)), f"uploading the video · نرفع الفيديو ({n // 1048576}/{max(1, size // 1048576)} MB)")))
+        item.status = "processing"
+        db.flush()
+        _set_progress(item.id, 70, "Instagram is processing the video · إنستقرام يعالج الفيديو")
+        _wait_container(client, item.container_id, sleep=sleep, on_tick=lambda t: _set_progress(
+            item.id, 70 + int(min(t, 300) / 300 * 24), "Instagram is processing the video · إنستقرام يعالج الفيديو"))
+        _set_progress(item.id, 95, "publishing · ننشر")
+        pub = client.post(f"{acct.ig_user_id}/media_publish", creation_id=item.container_id)
+    finally:
+        PROGRESS.pop(item.id, None)
     item.published_ig_media_id = str(pub.get("id"))
     item.status = "published"
     asset.published_media_id = None  # linked once the sync imports the new media

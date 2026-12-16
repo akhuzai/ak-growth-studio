@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.32
+- Studio shows a live upload progress bar with a percentage (upload, Instagram processing, publishing). The video is streamed in chunks instead of loaded whole into memory.
+
 ## 2.0.31
 - Studio approval card: the form no longer resets itself on the page's auto-refresh, so the time, "Now", caption and cut you choose stay put (it used to snap back to the suggested Saturday slot).
 - Publishing errors now show Instagram's real reason (upload-host errors included) instead of a bare "HTTP 400".
