@@ -44,6 +44,8 @@ def _prod(db: Session, p: Production, full: bool = False) -> dict:
 
 @router.get("")
 def board(db: Session = Depends(get_db)):
+    company.sync_published(db)  # a failed/finished upload shows up here at once, not only after the next publish job
+    db.commit()
     prods = db.query(Production).order_by(Production.id.desc()).limit(60).all()
     since = utcnow() - timedelta(days=1)
     busy = {STAGE_TO_EMPLOYEE[p.stage] for p in prods if p.stage in STAGE_TO_EMPLOYEE and p.stage not in ("ready", "approved")}

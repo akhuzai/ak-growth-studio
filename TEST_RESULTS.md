@@ -221,3 +221,6 @@ These are real runs on GitHub-hosted runners in the private repo `akhuzai/ak-gro
 
 ## 2.0.32
 - Full backend suite: 145 passed; frontend typecheck clean. The progress bar is not yet seen against a live Instagram upload.
+
+## 2.0.33
+- Full backend suite: 145 passed. Board-sync change not separately tested against the failed item on the owner machine yet.

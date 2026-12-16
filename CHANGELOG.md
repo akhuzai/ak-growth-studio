@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.33
+- Studio board syncs upload results when it loads: a failed upload returns the video to "Needs your OK" with the reason, instead of staying on "Approved".
+
 ## 2.0.32
 - Studio shows a live upload progress bar with a percentage (upload, Instagram processing, publishing). The video is streamed in chunks instead of loaded whole into memory.
 
