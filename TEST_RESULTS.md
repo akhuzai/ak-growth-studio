@@ -230,3 +230,6 @@ These are real runs on GitHub-hosted runners in the private repo `akhuzai/ak-gro
 
 ## 2.0.35
 - Full backend suite passed (see /tmp run); new test: test_delivery_makes_instagram_ready_copy. Not yet seen against live Instagram.
+
+## 2.0.36
+148 passed (full suite, 3m14s). New: test_quicktime_container_is_rewrapped_as_mp4.

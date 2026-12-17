@@ -61,6 +61,16 @@ def _set_progress(item_id: int, pct: int, step: str) -> None:
     PROGRESS[item_id] = {"pct": int(max(0, min(99, pct))), "step": step}
 
 
+def _container_diagnosis(client: GraphClient, container_id: str) -> str:
+    """Ask Instagram why it rejected the file (status of the media container). Read-only; best effort."""
+    try:
+        d = client.get(container_id, fields="status_code,status")
+    except Exception as e:  # never hide the original error
+        return f"status lookup failed: {str(e)[:80]}"
+    bits = [f"{k}={d[k]}" for k in ("status_code", "status") if d.get(k)]
+    return "Instagram says: " + "; ".join(bits) if bits else ""
+
+
 def _file_chunks(path: Path, on_bytes, chunk: int = 4 * 1024 * 1024):
     done = 0
     with open(path, "rb") as f:
@@ -161,11 +171,17 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
         item.container_id = str(c["id"])
         size = upload_path.stat().st_size
         _set_progress(item.id, 22, "uploading the video · نرفع الفيديو")
-        client.request("POST", f"{RUPLOAD}/{client.version}/{item.container_id}",
-                       headers={"Authorization": f"OAuth {client.token}", "offset": "0", "file_size": str(size),
-                                "Content-Length": str(size)},
-                       content=lambda: _file_chunks(upload_path, lambda n: _set_progress(
-                           item.id, 22 + int(53 * n / max(1, size)), f"uploading the video · نرفع الفيديو ({n // 1048576}/{max(1, size // 1048576)} MB)")))
+        try:
+            client.request("POST", f"{RUPLOAD}/{client.version}/{item.container_id}",
+                           headers={"Authorization": f"OAuth {client.token}", "offset": "0", "file_size": str(size),
+                                    "Content-Length": str(size)},
+                           content=lambda: _file_chunks(upload_path, lambda n: _set_progress(
+                               item.id, 22 + int(53 * n / max(1, size)), f"uploading the video · نرفع الفيديو ({n // 1048576}/{max(1, size // 1048576)} MB)")))
+        except GraphError as e:
+            extra = _container_diagnosis(client, item.container_id)
+            if extra:
+                e.args = (f"{e.args[0] if e.args else e} [{extra}]",)
+            raise
         item.status = "processing"
         db.flush()
         _set_progress(item.id, 75, "Instagram is processing the video · إنستقرام يعالج الفيديو")

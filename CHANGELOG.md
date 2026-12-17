@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.36 - Upload fixes for format
+- Instagram-ready copy is now a clean MP4 (brand mp42, no QuickTime metadata). A file that already fits but sits in a QuickTime container is re-wrapped as MP4 without re-encoding.
+- When Instagram rejects an upload, the app now asks Instagram for the container status and shows it in the error.
+
 ## 2.0.35
 - Uploads: Instagram's API accepts Reels up to 300 MB, 1920 px wide, 25 Mbps. A file over those limits now gets a separate Instagram-ready copy (1080x1920 H.264, under 300 MB) made just before upload, with progress shown; a file that already fits is still uploaded byte for byte. Originals and cuts are never changed. Owner approved the quality trade-off on 2026-12-17.
 

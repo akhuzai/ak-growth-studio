@@ -96,3 +96,5 @@ See CLAUDE.md → Commands.
 - 2026-12-17: 2.0.34. Studio video 818846885 was approved as a Trial Reel on 12-16 while publishing.trial_reels_allowed is off, so it never uploaded. The HTTP 400 was a separate Publish Next attempt (item 2); real cause still unknown.
 
 - 2026-12-17: 2.0.35 makes an Instagram-ready copy for files over the API limits (real HTTP 400 "Request processing failed" came from 2160px/323-509 MB files). Owner chose this over manual posting.
+
+- 2.0.36: upload copy is clean MP4 (QuickTime files re-wrapped); Instagram container status shown on rejection. Needs live confirmation.

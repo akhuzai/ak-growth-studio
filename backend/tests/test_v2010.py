@@ -482,3 +482,16 @@ def test_delivery_makes_instagram_ready_copy(tmp_path):
     out = summarize_probe(ffprobe(p))
     assert why and out["width"] == 1080 and out["height"] == 1920 and out["vcodec"] == "h264"
     assert not delivery.check(out)
+
+
+def test_quicktime_container_is_rewrapped_as_mp4(tmp_path):
+    import subprocess
+    from akgs.media import delivery
+    from akgs.media.probe import ffmpeg_bin, ffprobe
+    src = tmp_path / "clip.MP4"
+    subprocess.run([ffmpeg_bin(), "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x240:d=1:r=30",
+                    "-f", "lavfi", "-i", "sine=d=1", "-c:v", "libx264", "-c:a", "aac", "-f", "mov", str(src)], check=True)
+    assert delivery._is_quicktime(src)
+    out, note = delivery.ensure_api_ready(src, tmp_path / "o", "x")
+    assert out != src and "QuickTime" in (note or "")
+    assert ffprobe(out)["format"]["tags"]["major_brand"].strip() == "mp42"

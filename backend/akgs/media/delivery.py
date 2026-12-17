@@ -51,7 +51,16 @@ def _build(src: Path, dst: Path, probe: dict, crf: int, maxrate: int) -> list[st
         cmd += ["-r", "30"]
     elif fps and fps < 23:
         cmd += ["-r", "24"]
-    return cmd + ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", str(dst)]
+    return cmd + ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-map_metadata", "-1", "-map_chapters", "-1",
+                  "-movflags", "+faststart", "-f", "mp4", "-brand", "mp42", str(dst)]
+
+
+def _is_quicktime(path: Path) -> bool:
+    try:
+        tags = (ffprobe(path).get("format") or {}).get("tags") or {}
+    except Exception:
+        return False
+    return str(tags.get("major_brand", "")).strip().lower() == "qt"
 
 
 def ensure_api_ready(src: Path, out_dir: Path, name: str, on_progress: Callable[[int, str], None] | None = None) -> tuple[Path, str | None]:
@@ -59,10 +68,16 @@ def ensure_api_ready(src: Path, out_dir: Path, name: str, on_progress: Callable[
     probe = summarize_probe(ffprobe(src))
     probe["size"] = probe.get("size") or src.stat().st_size
     why = check(probe)
-    if not why:
-        return src, None
     out_dir.mkdir(parents=True, exist_ok=True)
     dst = out_dir / f"{name}.mp4"
+    if not why:
+        if _is_quicktime(src):  # a .MP4 name on a QuickTime container: re-wrap as real MP4, no re-encode
+            cmd = [ffmpeg_bin(), "-v", "error", "-y", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+                   "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", "-f", "mp4", "-brand", "mp42", str(dst)]
+            if subprocess.run(cmd, capture_output=True, text=True).returncode == 0:
+                return dst, "QuickTime container re-wrapped as MP4 (no re-encode)"
+            dst.unlink(missing_ok=True)
+        return src, None
     if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime and dst.stat().st_size <= MAX_BYTES:
         return dst, "; ".join(why)
     dur = probe.get("duration") or 0
