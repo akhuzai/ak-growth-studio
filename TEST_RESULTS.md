@@ -233,3 +233,6 @@ These are real runs on GitHub-hosted runners in the private repo `akhuzai/ak-gro
 
 ## 2.0.36
 148 passed (full suite, 3m14s). New: test_quicktime_container_is_rewrapped_as_mp4.
+
+## 2.0.37
+148 passed (full suite, 3m11s). Live-verified symptom: first upload reached 111/111 MB, then restarted after the 30 s reply timeout.

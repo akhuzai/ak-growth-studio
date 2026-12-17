@@ -17,6 +17,8 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from .. import activity, policy, settings
+import httpx
+
 from ..models import LocalAsset, PublishItem, WatchedFolder, utcnow
 from .account import active_account, client_for, set_cap
 from .graph import GraphClient, GraphError
@@ -59,6 +61,13 @@ PROGRESS: dict[int, dict] = {}  # publish item id -> {pct, step} while an upload
 
 def _set_progress(item_id: int, pct: int, step: str) -> None:
     PROGRESS[item_id] = {"pct": int(max(0, min(99, pct))), "step": step}
+
+
+def _container_accepted(client: GraphClient, container_id: str) -> bool:
+    try:
+        return (client.get(container_id, fields="status_code") or {}).get("status_code") in ("IN_PROGRESS", "FINISHED")
+    except Exception:
+        return False
 
 
 def _container_diagnosis(client: GraphClient, container_id: str) -> str:
@@ -175,13 +184,19 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
             client.request("POST", f"{RUPLOAD}/{client.version}/{item.container_id}",
                            headers={"Authorization": f"OAuth {client.token}", "offset": "0", "file_size": str(size),
                                     "Content-Length": str(size)},
+                           timeout=httpx.Timeout(30.0, read=900.0, write=900.0), max_retries=0,
                            content=lambda: _file_chunks(upload_path, lambda n: _set_progress(
                                item.id, 22 + int(53 * n / max(1, size)), f"uploading the video · نرفع الفيديو ({n // 1048576}/{max(1, size // 1048576)} MB)")))
         except GraphError as e:
-            extra = _container_diagnosis(client, item.container_id)
-            if extra:
-                e.args = (f"{e.args[0] if e.args else e} [{extra}]",)
-            raise
+            if e.kind in ("network", "transient") and _container_accepted(client, item.container_id):
+                e = None  # Instagram has the file even though its reply did not reach us: carry on
+            if e is None:
+                pass
+            else:
+                extra = _container_diagnosis(client, item.container_id)
+                if extra:
+                    e.args = (f"{e.args[0] if e.args else e} [{extra}]",)
+                raise
         item.status = "processing"
         db.flush()
         _set_progress(item.id, 75, "Instagram is processing the video · إنستقرام يعالج الفيديو")

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.37 - Long uploads no longer restart
+- Instagram upload waits up to 15 min for its reply (was 30 s) and is not re-sent blindly; if Instagram already holds the file the publish carries on.
+
 ## 2.0.36 - Upload fixes for format
 - Instagram-ready copy is now a clean MP4 (brand mp42, no QuickTime metadata). A file that already fits but sits in a QuickTime container is re-wrapped as MP4 without re-encoding.
 - When Instagram rejects an upload, the app now asks Instagram for the container status and shows it in the error.

@@ -137,20 +137,23 @@ class GraphClient:
 
     # ------------------------------------------------------------------ core
     def request(self, method: str, path: str, params: dict | None = None, data: dict | None = None,
-                *, base: str | None = None, headers: dict | None = None, content: Any = None) -> Any:
+                *, base: str | None = None, headers: dict | None = None, content: Any = None,
+                timeout: float | httpx.Timeout | None = None, max_retries: int | None = None) -> Any:
         params = dict(params or {})
         assert_graph_path_allowed(method, path, {**params, **(data or {})})
         url = path if path.startswith("http") else f"{base or self.base}/{path.lstrip('/')}"
         # Token sent as a bearer header, not in the URL, so it never lands in logs.
         hdrs = {"Authorization": f"Bearer {self.token}", **(headers or {})}
         attempt = 0
+        retries = self.max_retries if max_retries is None else max_retries
+        extra = {} if timeout is None else {"timeout": timeout}
         while True:
             attempt += 1
             try:
                 resp = self.http.request(method, url, params=params, data=data, headers=hdrs,
-                                         content=content() if callable(content) else content)
+                                         content=content() if callable(content) else content, **extra)
             except (httpx.TransportError, httpx.TimeoutException) as e:
-                if attempt > self.max_retries:
+                if attempt > retries:
                     raise GraphError(f"Network error: {e}", kind="network") from e
                 self._backoff(attempt)
                 continue
@@ -162,7 +165,7 @@ class GraphClient:
             if resp.status_code < 400 and not (isinstance(body, dict) and "error" in body):
                 return body
             err = classify_error(resp.status_code, body)
-            if err.kind in ("transient", "throttled") and attempt <= self.max_retries:
+            if err.kind in ("transient", "throttled") and attempt <= retries:
                 if err.kind == "throttled":
                     with _usage_lock:
                         _usage.throttled_until = max(_usage.throttled_until, time.time() + 60)
