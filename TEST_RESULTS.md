@@ -236,3 +236,6 @@ These are real runs on GitHub-hosted runners in the private repo `akhuzai/ak-gro
 
 ## 2.0.37
 148 passed (full suite, 3m11s). Live-verified symptom: first upload reached 111/111 MB, then restarted after the 30 s reply timeout.
+
+## 2.0.38
+New: test_trial_reel_is_refused_before_anything_is_sent. Full suite: 149 passed (3m14s); tsc clean.

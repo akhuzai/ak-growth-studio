@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.38 - Trial Reel safety
+- Live finding: a Reel sent as Trial through the resumable upload was published as a normal public Reel. The app now refuses Trial Reels before sending anything and says to post them from the Instagram app. The Studio shows a warning when Trial is ticked.
+- Includes 2.0.37: long upload wait, no blind re-upload.
+
 ## 2.0.37 - Long uploads no longer restart
 - Instagram upload waits up to 15 min for its reply (was 30 s) and is not re-sent blindly; if Instagram already holds the file the publish carries on.
 

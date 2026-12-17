@@ -161,6 +161,7 @@ function ApprovalCard({ id, mode, done }: { id: number; mode: string; done: () =
         <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} className="rounded-lg bg-surface2 p-2" />
         <Button small onClick={() => setWhen("")}>Now · الحين</Button>
         <label className="flex items-center gap-1"><input type="checkbox" checked={trial} onChange={(e) => setTrial(e.target.checked)} /> Trial Reel</label>
+        {trial && <div className="text-xs text-red-400">Not available through the API: Instagram would post it to everyone. Post Trial Reels from the Instagram app. · غير متاح من البرنامج، انشره كـ Trial من تطبيق إنستقرام</div>}
       </div>
       <div className="text-xs text-muted" dir="auto">{data.time_note} · Bahrain time</div>
       {err && <div className="text-sm text-bad" dir="auto">{err}</div>}

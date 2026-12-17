@@ -138,6 +138,14 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
     policy.require(db, action)
     if item.trial:
         policy.require(db, "publish_trial_reel")
+        # Live test (17 Dec 2026): a Reel sent as Trial through this app's resumable upload was published as a normal
+        # Reel to all followers. Meta documents trial_params for the video_url flow only, which needs a public URL.
+        # Refuse before anything is created, so a "Trial" can never go public by mistake.
+        item.status = "failed"
+        item.error = ("Trial Reel not sent: Instagram ignores the Trial setting for this upload method and would post it to "
+                      "all followers. Untick Trial Reel to post normally, or post it as a Trial from the Instagram app. · "
+                      "إنستقرام يتجاهل الريل التجريبي بهالطريقة وينشره للكل. شيل علامة Trial أو انشره من التطبيق")
+        return {"blocked": [item.error]}
     if mode == "prepare_only":
         return {"blocked": ["prepare only"]}
     acct = active_account(db)
