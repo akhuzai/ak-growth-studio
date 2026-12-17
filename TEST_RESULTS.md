@@ -227,3 +227,6 @@ These are real runs on GitHub-hosted runners in the private repo `akhuzai/ak-gro
 
 ## 2.0.34
 - Full backend suite: 146 passed (new: test_blocked_trial_item_returns_to_owner).
+
+## 2.0.35
+- Full backend suite passed (see /tmp run); new test: test_delivery_makes_instagram_ready_copy. Not yet seen against live Instagram.

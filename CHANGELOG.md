@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.35
+- Uploads: Instagram's API accepts Reels up to 300 MB, 1920 px wide, 25 Mbps. A file over those limits now gets a separate Instagram-ready copy (1080x1920 H.264, under 300 MB) made just before upload, with progress shown; a file that already fits is still uploaded byte for byte. Originals and cuts are never changed. Owner approved the quality trade-off on 2026-12-17.
+
 ## 2.0.34
 - A Studio approval blocked by an owner switch (for example Trial Reels off) no longer sits on "uploading now" forever: it returns to "Needs your OK" with the reason.
 

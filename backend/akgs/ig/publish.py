@@ -144,21 +144,33 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
     item.status = "uploading"
     db.flush()
     try:
-        _set_progress(item.id, 2, "preparing the upload · نجهز الرفع")
+        from ..config import get_config
+        from ..media import delivery
+        try:
+            upload_path, why = delivery.ensure_api_ready(
+                upload_path, get_config().sub("previews"), f"instagram_ready_{item.id}",
+                lambda pct, step: _set_progress(item.id, 1 + int(pct * 0.19), step))
+        except (RuntimeError, OSError) as e:
+            raise GraphError(str(e), kind="error") from e
+        if why:
+            activity.log(db, "publishing_strategist", "Made an Instagram-ready copy for upload", "ok",
+                         source="ffmpeg", evidence={"asset": asset.filename, "reason": why,
+                                                    "note": "the original file is untouched"})
+        _set_progress(item.id, 20, "preparing the upload · نجهز الرفع")
         c = client.post(f"{acct.ig_user_id}/media", **data)
         item.container_id = str(c["id"])
         size = upload_path.stat().st_size
-        _set_progress(item.id, 5, "uploading the video · نرفع الفيديو")
+        _set_progress(item.id, 22, "uploading the video · نرفع الفيديو")
         client.request("POST", f"{RUPLOAD}/{client.version}/{item.container_id}",
                        headers={"Authorization": f"OAuth {client.token}", "offset": "0", "file_size": str(size),
                                 "Content-Length": str(size)},
                        content=lambda: _file_chunks(upload_path, lambda n: _set_progress(
-                           item.id, 5 + int(65 * n / max(1, size)), f"uploading the video · نرفع الفيديو ({n // 1048576}/{max(1, size // 1048576)} MB)")))
+                           item.id, 22 + int(53 * n / max(1, size)), f"uploading the video · نرفع الفيديو ({n // 1048576}/{max(1, size // 1048576)} MB)")))
         item.status = "processing"
         db.flush()
-        _set_progress(item.id, 70, "Instagram is processing the video · إنستقرام يعالج الفيديو")
+        _set_progress(item.id, 75, "Instagram is processing the video · إنستقرام يعالج الفيديو")
         _wait_container(client, item.container_id, sleep=sleep, on_tick=lambda t: _set_progress(
-            item.id, 70 + int(min(t, 300) / 300 * 24), "Instagram is processing the video · إنستقرام يعالج الفيديو"))
+            item.id, 75 + int(min(t, 300) / 300 * 19), "Instagram is processing the video · إنستقرام يعالج الفيديو"))
         _set_progress(item.id, 95, "publishing · ننشر")
         pub = client.post(f"{acct.ig_user_id}/media_publish", creation_id=item.container_id)
     finally:

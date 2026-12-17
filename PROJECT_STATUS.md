@@ -94,3 +94,5 @@ See CLAUDE.md → Commands.
 - 2026-12-17: 2.0.33 syncs failed uploads on board load. Open: real cause of the original HTTP 400 still unknown until a retry shows the new error text.
 
 - 2026-12-17: 2.0.34. Studio video 818846885 was approved as a Trial Reel on 12-16 while publishing.trial_reels_allowed is off, so it never uploaded. The HTTP 400 was a separate Publish Next attempt (item 2); real cause still unknown.
+
+- 2026-12-17: 2.0.35 makes an Instagram-ready copy for files over the API limits (real HTTP 400 "Request processing failed" came from 2160px/323-509 MB files). Owner chose this over manual posting.

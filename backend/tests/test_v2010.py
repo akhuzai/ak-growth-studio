@@ -466,3 +466,19 @@ def test_blocked_trial_item_returns_to_owner(db):
     db.add(p); db.flush()
     company.sync_published(db)
     assert p.stage == "ready" and "Trial Reel" in p.error and it.status == "failed"
+
+
+def test_delivery_makes_instagram_ready_copy(tmp_path):
+    from akgs.media import delivery
+    from akgs.media.probe import ffprobe, summarize_probe
+    from .conftest import make_video
+    big = make_video(tmp_path / "wide.mp4", seconds=2, size="2160x3840")
+    ok = make_video(tmp_path / "ok.mp4", seconds=2, size="1080x1920")
+    assert delivery.check(summarize_probe(ffprobe(big)))
+    p, why = delivery.ensure_api_ready(ok, tmp_path / "out", "ok")
+    assert p == ok and why is None  # a file that fits is uploaded untouched
+    seen = []
+    p, why = delivery.ensure_api_ready(big, tmp_path / "out", "wide", lambda pct, s: seen.append(pct))
+    out = summarize_probe(ffprobe(p))
+    assert why and out["width"] == 1080 and out["height"] == 1920 and out["vcodec"] == "h264"
+    assert not delivery.check(out)
