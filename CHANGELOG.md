@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.34
+- A Studio approval blocked by an owner switch (for example Trial Reels off) no longer sits on "uploading now" forever: it returns to "Needs your OK" with the reason.
+
 ## 2.0.33
 - Studio board syncs upload results when it loads: a failed upload returns the video to "Needs your OK" with the reason, instead of staying on "Approved".
 

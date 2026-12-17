@@ -341,3 +341,12 @@ def sync_published(db: Session) -> None:
         elif item.status == "failed":
             p.stage, p.error = "ready", item.error
             _step(p, "publishing_strategist", "Upload failed - back to you", "failed", item.error)
+        elif item.status == "pending" and (item.error or "").startswith("Switch '") and (
+                item.scheduled_for is None or item.scheduled_for <= utcnow()):
+            # blocked by an owner switch (for example Trial Reels are off): it would sit on "uploading" forever
+            why = ("Trial Reels are switched off - untick Trial Reel and approve again · "
+                   "الريلز التجريبي مقفل، شيل علامة Trial Reel ووافق من جديد"
+                   if "trial_reels" in item.error else item.error)
+            item.status, item.error = "failed", why
+            p.stage, p.error = "ready", why
+            _step(p, "publishing_strategist", "Not uploaded - back to you", "failed", why)

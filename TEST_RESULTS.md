@@ -224,3 +224,6 @@ These are real runs on GitHub-hosted runners in the private repo `akhuzai/ak-gro
 
 ## 2.0.33
 - Full backend suite: 145 passed. Board-sync change not separately tested against the failed item on the owner machine yet.
+
+## 2.0.34
+- Full backend suite: 146 passed (new: test_blocked_trial_item_returns_to_owner).

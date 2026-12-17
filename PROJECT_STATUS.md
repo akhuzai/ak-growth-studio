@@ -92,3 +92,5 @@ See CLAUDE.md → Commands.
 - 2026-12-17: 2.0.32 adds the live upload progress bar (ig/publish.PROGRESS -> company.progress).
 
 - 2026-12-17: 2.0.33 syncs failed uploads on board load. Open: real cause of the original HTTP 400 still unknown until a retry shows the new error text.
+
+- 2026-12-17: 2.0.34. Studio video 818846885 was approved as a Trial Reel on 12-16 while publishing.trial_reels_allowed is off, so it never uploaded. The HTTP 400 was a separate Publish Next attempt (item 2); real cause still unknown.

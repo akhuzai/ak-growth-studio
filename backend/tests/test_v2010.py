@@ -449,3 +449,20 @@ def test_graph_error_shows_real_reason():
     assert "bad video" in str(classify_error(400, {"debug_info": {"type": "ProcessingFailedError", "message": "bad video"}}))
     assert "HTTP 400" in str(classify_error(400, {"raw": "oops"}))
     assert "Invalid" in str(classify_error(400, {"error": {"message": "Invalid parameter", "code": 100}}))
+
+
+def test_blocked_trial_item_returns_to_owner(db):
+    from akgs import company
+    from akgs.models import LocalAsset, Production, PublishItem, WatchedFolder
+    f = WatchedFolder(path="/tmp/studio_x", is_publish_folder=True)
+    db.add(f); db.flush()
+    a = LocalAsset(folder_id=f.id, path="/tmp/studio_x/x.mp4", filename="x.mp4", kind="video", ext=".mp4",
+                   size=1, mtime=0, status="stable")
+    db.add(a); db.flush()
+    it = PublishItem(asset_id=a.id, caption="c", mode="approved_queue", approved_by_owner=True, trial=True,
+                     status="pending", error="Switch 'publishing.trial_reels_allowed' is off")
+    db.add(it); db.flush()
+    p = Production(asset_id=a.id, stage="approved", publish_item_id=it.id)
+    db.add(p); db.flush()
+    company.sync_published(db)
+    assert p.stage == "ready" and "Trial Reel" in p.error and it.status == "failed"
