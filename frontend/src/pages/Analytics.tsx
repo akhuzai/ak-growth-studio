@@ -47,7 +47,9 @@ export default function Analytics() {
           <div className="grid gap-4 lg:grid-cols-2">
             {Object.entries(d.daily).map(([k, m]: any) => (
               <Card key={k} title={m.label} right={<Badge title={m.definition}>{m.period}</Badge>}>
-                {m.series.length ? <RedArea data={m.series} height={160} /> : <Empty>N/A — Instagram did not return this metric for the range.</Empty>}
+                {m.series.length ? <RedArea data={m.series} height={160} /> : m.total_in_range != null
+                  ? <div className="py-6 text-center text-sm"><div className="text-2xl font-semibold">{fmt(m.total_in_range)}</div><div className="mt-1 text-xs text-muted">Total for the range. Instagram gives this metric only as a period total, not as a daily chart.</div></div>
+                  : <Empty>N/A — Instagram did not return this metric for the range.</Empty>}
                 <div className="mt-2 text-[11px] text-muted">{m.definition} · {m.source}</div>
               </Card>
             ))}

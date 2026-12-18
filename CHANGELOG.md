@@ -6,6 +6,7 @@
 - Fix: Audience > "Posts that tag you" showed "No posts tag you yet" while loading, and called Instagram on every open (20+ s). Now shows Loading, and the list is cached for 10 minutes.
 - Fix: Trial marks can be undone (API: is_trial null). Test added.
 - Fix: /api/system uptime could be negative.
+- Analytics: metrics Instagram only gives as a period total (views, engaged, interactions...) show that total instead of an empty "N/A" chart tile.
 - Developer page is in the main System menu, and has "Approve all & restart once": one press approves every waiting proposal.
 - Found, not changed: a one-off "database is locked" error in the server log from 17 Dec (device last_seen update).
 
