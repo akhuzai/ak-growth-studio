@@ -216,6 +216,7 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
         PROGRESS.pop(item.id, None)
     item.published_ig_media_id = str(pub.get("id"))
     item.status = "published"
+    item.error = None  # an earlier failed attempt must not stay on a published item
     asset.published_media_id = None  # linked once the sync imports the new media
     set_cap(db, "publishing", "authorized", "published successfully")
     if item.trial:

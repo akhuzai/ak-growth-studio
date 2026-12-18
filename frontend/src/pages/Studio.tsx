@@ -63,7 +63,7 @@ function Row({ p, onOpen }: { p: any; onOpen: () => void }) {
         <div className="truncate font-medium">{p.filename}</div>
         <div className="truncate text-xs text-muted" dir="auto">{p.last_step?.step}{p.last_step?.note ? ` — ${p.last_step.note}` : ""}</div>
         <div className="text-xs text-muted">{p.probe?.width}×{p.probe?.height} · {p.probe?.fps} fps · {mbps(p.probe?.bit_rate)} · {mb(p.probe?.size)}</div>
-        {p.error && <div className="text-xs text-bad" dir="auto">{p.error}</div>}
+        {p.error && p.stage !== "published" && <div className="text-xs text-bad" dir="auto">{p.error}</div>}
         {p.progress && p.progress.pct < 100 && !["failed", "rejected", "published"].includes(p.stage) && <ProgressBar pct={p.progress.pct} step={p.progress.step} />}
       </div>
       <Badge tone={tone}>{label}</Badge>
