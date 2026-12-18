@@ -73,6 +73,28 @@ def comments(filter: str | None = None, limit: int = 50, offset: int = 0, media_
     return {"total": total, "items": [cdict(db, c) for c in q.order_by(Comment.received_at.desc()).offset(offset).limit(limit)]}
 
 
+@router.get("/comments/progress")
+def comment_progress(db: Session = Depends(get_db)):
+    """Live counters for the Comments page: what was done in the last minutes and a rough time to clear the queue."""
+    now = utcnow()
+    def done(action, minutes):
+        return db.query(CommentAction).filter(CommentAction.action == action, CommentAction.status == "done",
+                                              CommentAction.executed_at >= now - timedelta(minutes=minutes)).count()
+    out = {}
+    for action in ("like", "reply"):
+        queued = db.query(CommentAction).filter_by(status="queued", action=action).count()
+        total_done = db.query(CommentAction).filter_by(status="done", action=action).count()
+        failed = db.query(CommentAction).filter(CommentAction.status == "failed", CommentAction.action == action,
+                                                CommentAction.executed_at >= now - timedelta(hours=1)).count()
+        d10, d60 = done(action, 10), done(action, 60)
+        rate = d10 * 6 if d10 else d60          # per hour, from the last 10 min (else the last hour)
+        out[action] = {"queued": queued, "done_total": total_done, "done_10m": d10, "done_1h": d60, "failed_1h": failed,
+                       "rate_per_hour": rate, "eta_hours": round(queued / rate, 1) if rate and queued else None,
+                       "limit_per_hour": int(settings.get(db, "comments.max_likes_per_hour" if action == "like" else "comments.max_ai_replies_per_hour"))}
+    out["at"] = now.isoformat()
+    return out
+
+
 @router.get("/comments/stats")
 def comment_stats(db: Session = Depends(get_db)):
     since = utcnow() - timedelta(days=1)

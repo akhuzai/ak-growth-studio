@@ -107,3 +107,5 @@ See CLAUDE.md → Commands.
 - 2.0.42: emoji-first replies, like after every reply, like sweep, and the Like scan button on the comments page (installer; backend part already active as hot patches).
 - 2.0.43: UI bundles through the Developer page (no installer for interface changes after this one). Needs this installer once.
 - 2.0.40: Developer page / hot patches (backend only). Not yet exercised on the real packaged app: verify the akgs_src copy and the overlay import in the PyInstaller build after install.
+
+- Live Dashboard page + /api/comments/progress shipped as hot patch + UI bundle `live-dashboard`. Likes ceiling 3000 in policy.py waits for the next installer.

@@ -633,3 +633,23 @@ def test_comments_skipped_for_ai_get_an_emoji_without_ai(db):
     light.process_state = "done"
     db.commit()
     assert engine.retry_ai_skips(db) == 0  # tried once, never in a loop
+
+
+def test_comment_progress_counters(db):
+    """Live dashboard data: queued/done counts, speed and a time-left estimate, read from CommentAction rows."""
+    from datetime import timedelta
+    from akgs.api.routes_community import comment_progress
+    from akgs.models import CommentAction, utcnow
+    now = utcnow()
+    c = Comment(ig_comment_id="p1", text="x", timestamp=now)
+    db.add(c); db.flush()
+    for i in range(3):
+        db.add(CommentAction(comment_id=c.id, action="like", status="done", executed_at=now - timedelta(minutes=2 + i), idempotency_key=f"d{i}"))
+    for i in range(12):
+        db.add(CommentAction(comment_id=c.id, action="like", status="queued", idempotency_key=f"q{i}"))
+    db.commit()
+    out = comment_progress(db)
+    assert out["like"]["queued"] == 12 and out["like"]["done_total"] == 3
+    assert out["like"]["done_10m"] == 3 and out["like"]["rate_per_hour"] == 18
+    assert out["like"]["eta_hours"] == round(12 / 18, 1)
+    assert out["reply"]["queued"] == 0 and out["reply"]["eta_hours"] is None

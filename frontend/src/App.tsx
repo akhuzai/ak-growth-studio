@@ -11,7 +11,7 @@ import Pair from "./pages/Pair";
 
 const P = (f: () => Promise<any>) => lazy(f);
 const pages = {
-  today: P(() => import("./pages/Today")), analytics: P(() => import("./pages/Analytics")), viral: P(() => import("./pages/Viral")), doctor: P(() => import("./pages/Doctor")),
+  today: P(() => import("./pages/Today")), live: P(() => import("./pages/Live")), analytics: P(() => import("./pages/Analytics")), viral: P(() => import("./pages/Viral")), doctor: P(() => import("./pages/Doctor")),
   reels: P(() => import("./pages/Reels")), library: P(() => import("./pages/Library")), next: P(() => import("./pages/PublishNext")),
   editor: P(() => import("./pages/Editor")), captions: P(() => import("./pages/Captions")), dna: P(() => import("./pages/Dna")),
   calendar: P(() => import("./pages/Calendar")), trial: P(() => import("./pages/TrialReels")),
@@ -29,6 +29,7 @@ type NavItem = { to: string; label: string; icon: any; page: keyof typeof pages;
 const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Overview", items: [
     { to: "/", label: "Daily Command Center", icon: Home, page: "today" },
+    { to: "/live", label: "Live Dashboard · لوحة مباشرة", icon: Activity, page: "live" },
     { to: "/analytics", label: "Account Analytics", icon: BarChart3, page: "analytics" },
     { to: "/viral", label: "Viral Radar", icon: Radar, page: "viral" },
     { to: "/doctor", label: "Video Doctor · دكتور الفيديو", icon: Stethoscope, page: "doctor" }] },

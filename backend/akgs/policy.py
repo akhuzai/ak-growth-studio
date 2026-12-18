@@ -239,7 +239,7 @@ NUMERIC_RANGES = {
     "comments.reply_grace_seconds": (0, 3600),
     "comments.max_replies_per_thread": (0, 20),
     "comments.max_ai_replies_per_hour": (0, 600),  # 2.0.24: owner (verified account) wants faster catch-up
-    "comments.max_likes_per_hour": (0, 1500),
+    "comments.max_likes_per_hour": (0, 3000),
     "comments.max_ai_replies_per_day": (0, 10000),
     "comments.old_share": (0, 1),
     "comments.min_confidence_to_reply": (0, 1),

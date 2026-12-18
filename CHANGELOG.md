@@ -334,3 +334,7 @@ First complete build.
 - Frontend: 32 sections, setup wizard, English/Arabic RTL, dark/light themes, mobile bottom navigation, PWA.
 - Desktop: Tauri 2 tray shell + PyInstaller sidecar; CI and release workflows.
 - Fixes found during verification: NumPy values in JSON columns; the job-cancel check discarded handler changes (now a read-only check plus agent-sized leases); action ordering; delayed executor; plans skipped "needs editing" items; costs query; Chat effect cleanup (`scrollIntoView` returns a Promise); per-route error boundary.
+
+## 2.0.43 patch: live dashboard (hot patch + UI bundle `live-dashboard`)
+- New `GET /api/comments/progress` (queued/done/speed/time-left for likes and replies) and a new page **Live Dashboard · لوحة مباشرة** that refreshes every 5 s with animated counters, progress bars and a short explanation under every number.
+- `policy.py`: likes-per-hour ceiling raised 1500 -> 3000 (installer only; takes effect with the next installer).
