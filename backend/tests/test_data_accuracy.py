@@ -83,6 +83,10 @@ def test_trial_reels_are_told_apart_from_regular_reels(db, connected, meta, clie
     client.post(f"/api/media/{mid}/trial", json={"is_trial": False})
     _commit(db)
     assert client.get("/api/trial-reels").json()["candidates"] == []
+    # undo: null clears the owner's mark and the reel is a possible trial again
+    assert client.post(f"/api/media/{mid}/trial", json={"is_trial": None}).json()["is_trial"] is False
+    _commit(db)
+    assert [c["ig_media_id"] for c in client.get("/api/trial-reels").json()["candidates"]] == [trial_id]
 
 
 def test_views_at_equal_age_never_uses_a_younger_snapshot(db, connected, meta):

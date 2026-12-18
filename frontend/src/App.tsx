@@ -65,7 +65,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { to: "/security", label: "Security", icon: Shield, page: "security", extra: true },
     { to: "/backup", label: "Backup", icon: HardDrive, page: "backup", extra: true },
     { to: "/network", label: "Network Access", icon: Network, page: "network", extra: true },
-    { to: "/dev", label: "Developer · المطوّر", icon: Settings, page: "dev", extra: true }] },
+    { to: "/dev", label: "Developer · المطوّر", icon: Settings, page: "dev" }] },
 ];
 const MOBILE = [
   { to: "/", label: "Today", icon: Home }, { to: "/comments", label: "Comments", icon: MessageCircle },

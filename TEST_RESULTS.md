@@ -243,5 +243,9 @@ New: test_trial_reel_is_refused_before_anything_is_sent. Full suite: 149 passed 
 ## 2.0.39 (18 Dec 2026)
 - Full backend suite: 150 passed. No-AI fallback now writes no words in public.
 
+## 2.0.41 (18 Dec 2026)
+- Backend suite: 157 passed (new: old posts raise no momentum alert, AI retry back-off, trial undo). Frontend: tsc clean, build OK.
+- Live check on the owner's Mac (real app, real data): every page opened, inner buttons/tabs/filters clicked (Analytics ranges, Doctor filters, Reels tabs, Library, Captions copy, Calendar views, Backup verify, Agents tabs, Network re-detect). Faults found and fixed above. Not clicked on purpose: anything that publishes, deletes, sends, spends or changes settings.
+
 ## 2.0.40 (18 Dec 2026)
 - Full backend suite: 155 passed (5 new hot-patch tests). Frontend tsc + build clean.

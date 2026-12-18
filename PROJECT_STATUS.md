@@ -103,4 +103,5 @@ See CLAUDE.md → Commands.
 
 - 2.0.39: no-AI fallback never posts words (live incident: off-topic old reply posted while AI credit was out). Build pending.
 
+- 2.0.41: page-by-page fixes (see CHANGELOG). Hot patches for the backend part were proposed on the Developer page; the installer carries the same plus the UI changes.
 - 2.0.40: Developer page / hot patches (backend only). Not yet exercised on the real packaged app: verify the akgs_src copy and the overlay import in the PyInstaller build after install.

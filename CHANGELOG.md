@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.41 - page-by-page check
+- Fix: "Momentum" alerts (and extra polling) fired for old posts: 80 of 94 alerts were for posts older than 30 days (up to 3.8 years). Only posts under 30 days, or a genuine second wave, can alert now. Test added.
+- Fix: while the AI credit is empty the app retried every skipped comment each 30 min and filled the activity log with failures. It now waits an hour after a "credit balance" failure. Test added.
+- Fix: Audience > "Posts that tag you" showed "No posts tag you yet" while loading, and called Instagram on every open (20+ s). Now shows Loading, and the list is cached for 10 minutes.
+- Fix: Trial marks can be undone (API: is_trial null). Test added.
+- Fix: /api/system uptime could be negative.
+- Developer page is in the main System menu (not hidden under More tools).
+- Found, not changed: a one-off "database is locked" error in the server log from 17 Dec (device last_seen update).
+
 ## 2.0.40
 - New: Developer page (left menu, System). Claude proposes a backend (Python) change, you read the diff and press Approve; the service restarts itself and the version becomes e.g. 2.0.40.1. No new installer for backend fixes. Revert per file or all. Off by default, this computer only, protected files (policy, security, sign-in, config, the dev routes) and anything touching the messaging API are refused; compile check before activation; safe mode quarantines patches if the app does not stay up. A new installed version retires old patches. UI (React) changes still need a new build.
 

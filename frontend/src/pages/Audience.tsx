@@ -44,7 +44,8 @@ function Tagged() {
             </div>
           ))}
         </div>
-      ) : <Empty>{data?.note || "No posts tag you yet."}</Empty>}
+      ) : data === undefined || data === null ? <div className="p-3 text-sm text-muted">Loading… (Instagram can take a while)</div>
+        : <Empty>{data?.note || "No posts tag you yet."}</Empty>}
     </Card>
   );
 }

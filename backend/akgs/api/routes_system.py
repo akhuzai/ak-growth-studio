@@ -203,6 +203,10 @@ def video_doctor_explain(media_id: int, db: Session = Depends(get_db)):
     return r
 
 
+_TAGGED_CACHE: dict = {"at": 0.0, "data": None}
+_TAGGED_TTL_S = 600
+
+
 @router.get("/tagged")
 def tagged_posts(db: Session = Depends(get_db)):
     """Public posts by other accounts that tagged the owner (official /tags edge, Facebook Login only).
@@ -214,17 +218,25 @@ def tagged_posts(db: Session = Depends(get_db)):
         return {"items": [], "note": "Not connected"}
     if acct.login_type != "facebook":
         return {"items": [], "note": "Instagram only lists posts that tag you for Facebook Login connections."}
+    import time as _t
+    # Instagram's /tags edge can take 20+ s, and the page asked for it on every open. Cache for 10 minutes.
+    if _TAGGED_CACHE["data"] is not None and _t.time() - _TAGGED_CACHE["at"] < _TAGGED_TTL_S:
+        return _TAGGED_CACHE["data"]
     try:
         rows = []
         for page, _ in client_for(db, acct).paginate(f"{acct.ig_user_id}/tags", limit_pages=2,
                                                      fields="id,caption,media_type,media_product_type,permalink,timestamp,username,like_count,comments_count"):
             rows.extend(page)
     except GraphError as e:
+        if _TAGGED_CACHE["data"] is not None:
+            return _TAGGED_CACHE["data"]  # keep showing the last good list
         return {"items": [], "note": f"Instagram did not return tagged posts: {str(e)[:200]}"}
-    return {"items": [{"id": r.get("id"), "username": r.get("username"), "caption": (r.get("caption") or "")[:200],
+    result = {"items": [{"id": r.get("id"), "username": r.get("username"), "caption": (r.get("caption") or "")[:200],
                        "type": r.get("media_product_type") or r.get("media_type"), "permalink": r.get("permalink"),
                        "timestamp": r.get("timestamp"), "likes": r.get("like_count"), "comments": r.get("comments_count")}
                       for r in rows], "note": None}
+    _TAGGED_CACHE.update(at=_t.time(), data=result)
+    return result
 
 
 @router.get("/viral")
@@ -883,7 +895,7 @@ def system(db: Session = Depends(get_db)):
     cfg = get_config()
     return {"version": hotpatch.effective_version(), "mode": cfg.boot.data_mode, "data_dir": str(cfg.data_dir),
             "scheduler_running": state.scheduler.running if state.scheduler else False,
-            "uptime_s": int(utcnow().timestamp() - state.started_at) if state.started_at else None,
+            "uptime_s": max(0, int(__import__("time").time() - state.started_at)) if state.started_at else None,
             "tools": tools_available(), "disk": backup.disk_usage(), "secret_backend": secret_store.backend,
             "queue": dict(db.query(Job.status, func.count()).group_by(Job.status).all()),
             "keep_awake_note": "Background work only happens while this computer is on and awake."}

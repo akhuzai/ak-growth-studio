@@ -297,6 +297,15 @@ def retry_ai_skips(db: Session, hours: int = 24 * 365, limit: int = 120) -> int:
     b = ai_router.budget_status(db)
     if b.get("daily_exhausted") or b.get("monthly_exhausted") or b.get("daily_budget", 0) <= 0:
         return 0
+    # Anthropic credit is empty: every retry would fail again and flood the activity log. Wait an hour.
+    from ..models import ActivityLog
+    from sqlalchemy import or_
+    recent = (db.query(ActivityLog.id)
+              .filter(ActivityLog.ts >= utcnow() - timedelta(hours=1), ActivityLog.task.like("AI call failed%"),
+                      or_(ActivityLog.error.like("%credit balance%"), ActivityLog.result.like("%credit balance%")))
+              .first())
+    if recent:
+        return 0
     since = utcnow() - timedelta(hours=hours)
     rows = (db.query(Comment).filter(Comment.origin == "live", Comment.process_state == "done",
                                      Comment.from_owner.is_(False), Comment.deleted.is_(False),

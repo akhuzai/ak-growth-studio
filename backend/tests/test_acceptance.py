@@ -328,6 +328,30 @@ def test_19_viral_radar_detects_unusual_growth(db, connected):
     assert db.query(ActivityLog).filter(ActivityLog.task.like("%momentum anomaly%")).count() == 1
 
 
+def test_19b_viral_radar_ignores_old_posts_for_alerts(db, connected):
+    """Owner report 18 Dec 2026: ancient posts flipping stage must not raise alerts."""
+    from akgs.intel import growth
+    now = utcnow()
+    for i in range(8):
+        m = Media(ig_media_id=f"obase{i}", account_id=connected.id, media_type="VIDEO", media_product_type="REELS",
+                  timestamp=now - timedelta(days=400 + i))
+        db.add(m)
+        db.flush()
+        for age, v in ((6, 900 + i * 20), (12, 1500 + i * 30), (24, 2000 + i * 40)):
+            db.add(MetricSnapshot(account_id=connected.id, media_id=m.id, metric="views", value=v, age_hours=age))
+    old = Media(ig_media_id="oldhot", account_id=connected.id, media_type="VIDEO", media_product_type="REELS",
+                timestamp=now - timedelta(days=400))
+    db.add(old)
+    db.flush()
+    for age, v in ((6, 5000), (12, 14000)):
+        db.add(MetricSnapshot(account_id=connected.id, media_id=old.id, metric="views", value=v, age_hours=age))
+    _commit(db)
+    growth.viral_radar(db)
+    _commit(db)
+    assert db.query(Notification).filter_by(kind="viral").count() == 0
+    assert db.query(ActivityLog).filter(ActivityLog.task.like("%momentum anomaly%")).count() == 0
+
+
 # 20 21 -------------------------------------------------------------------------------
 def test_20_21_interrupted_jobs_resume_and_data_persists(cfg, db):
     from akgs.db import SessionLocal, dispose_all

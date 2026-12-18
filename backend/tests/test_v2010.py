@@ -234,6 +234,21 @@ def test_comments_skipped_for_budget_are_retried_automatically(db):
     assert c.process_state == "new" and db.query(Job).filter_by(kind="comment_process").count() == 1
 
 
+def test_ai_retries_back_off_while_the_credit_is_empty(db):
+    from akgs import activity
+    from akgs.comments import engine
+    from akgs.models import utcnow
+    settings.set_(db, "ai.daily_budget_usd", 2.0)
+    settings.set_(db, "ai.monthly_budget_usd", 30.0)
+    c = Comment(ig_comment_id="b2", text="More please", origin="live", process_state="done", needs_owner=True,
+                reply_status="none", received_at=utcnow(), decision_reason="drafting chose like-only (AI unavailable or over budget)")
+    db.add(c)
+    activity.log(db, "comment_understanding", "AI call failed (comment_reply)", "warn",
+                 error="anthropic API error 400: Your credit balance is too low to access the Anthropic API.")
+    db.commit()
+    assert engine.retry_ai_skips(db) == 0 and c.process_state == "done"
+
+
 def test_video_doctor_explains_a_weak_and_a_winning_reel(db, connected):
     """Real-number funnel reading vs the owner's own Reels; nothing invented when numbers are missing."""
     from datetime import timedelta

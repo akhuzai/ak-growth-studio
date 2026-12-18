@@ -17,6 +17,9 @@ from . import perf
 BAHRAIN_OFFSET = timedelta(hours=3)
 
 
+ALERT_MAX_AGE_H = 24 * 30
+
+
 def _age(m: Media) -> float:
     return (utcnow() - m.timestamp).total_seconds() / 3600 if m.timestamp else 1e9
 
@@ -65,7 +68,11 @@ def viral_radar(db: Session) -> dict:
                     "baseline_n": base.get("n", 0), "baseline_median": base.get("median"), "hot": hot,
                     "at_age_h": round(a1, 1), "updated": utcnow().isoformat()})
         m.momentum = mom
-        if hot and changed:
+        # Owner report 18 Dec 2026: 80 of 94 momentum alerts were for posts older than 30 days
+        # (up to 3.8 years). Old posts hover around the z threshold and flip stage, so only
+        # recent posts (or a genuine second wave) may raise an alert or extra polling.
+        alert_ok = age <= ALERT_MAX_AGE_H or stage == "second_wave"
+        if hot and changed and alert_ok:
             from ..ig.sync import schedule_media
             schedule_media(m)  # increases polling (within quota stretch)
             label = stage.replace("_", " ")

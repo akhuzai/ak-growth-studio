@@ -452,7 +452,7 @@ def dna(db: Session = Depends(get_db)):
 
 
 class TrialMarkIn(BaseModel):
-    is_trial: bool
+    is_trial: bool | None = None  # None = undo the owner's mark (back to "possible trial" if it qualifies)
 
 
 @router.post("/media/{media_id}/trial")
@@ -464,8 +464,12 @@ def mark_trial(media_id: int, body: TrialMarkIn, db: Session = Depends(get_db)):
     feats = dict(m.features or {})
     if feats.get("trial_source") == "published_by_app" and not body.is_trial:
         raise HTTPException(400, "This reel was published by the app as a Trial Reel")
-    m.is_trial = body.is_trial
-    feats["trial_source"] = "owner" if body.is_trial else "owner_not_trial"
+    if body.is_trial is None:
+        m.is_trial = False
+        feats.pop("trial_source", None)
+    else:
+        m.is_trial = body.is_trial
+        feats["trial_source"] = "owner" if body.is_trial else "owner_not_trial"
     m.features = feats
     return {"ok": True, "is_trial": m.is_trial}
 
