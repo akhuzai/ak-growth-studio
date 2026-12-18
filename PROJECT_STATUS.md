@@ -100,3 +100,5 @@ See CLAUDE.md → Commands.
 - 2.0.36: upload copy is clean MP4 (QuickTime files re-wrapped); Instagram container status shown on rejection. Needs live confirmation.
 - 2.0.37: long rupload timeout, no blind re-upload. Needs live confirmation.
 - 2.0.38: Trial Reels blocked in the API path (Instagram ignored trial_params on resumable upload, live-verified by the owner). Trial must be posted from the Instagram app.
+
+- 2.0.39: no-AI fallback never posts words (live incident: off-topic old reply posted while AI credit was out). Build pending.

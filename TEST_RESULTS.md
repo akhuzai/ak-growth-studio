@@ -239,3 +239,6 @@ These are real runs on GitHub-hosted runners in the private repo `akhuzai/ak-gro
 
 ## 2.0.38
 New: test_trial_reel_is_refused_before_anything_is_sent. Full suite: 149 passed (3m14s); tsc clean.
+
+## 2.0.39 (18 Dec 2026)
+- Full backend suite: 150 passed. No-AI fallback now writes no words in public.

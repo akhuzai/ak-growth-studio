@@ -520,3 +520,19 @@ def test_trial_reel_is_refused_before_anything_is_sent(db, cfg, tmp_path):
             calls.append(n); raise AssertionError("must not call Instagram")
     r = publish.publish_item(db, it, client=Boom(), agent_actions={"publish_approved", "publish_trial_reel"}, sleep=lambda s: None)
     assert "blocked" in r and it.status == "failed" and "Trial Reel not sent" in it.error and not calls
+
+
+def test_no_ai_fallback_never_writes_words(db, cfg):
+    """Live 18 Dec 2026: the AI was out of credit and an old, context-bound reply was posted under a compliment."""
+    from akgs.comments import reply
+    from akgs.models import Comment, VoiceExample
+    db.add(VoiceExample(comment_text="the second best sound to my heart", language="en", intent="compliment",
+                        reply_text="why your account is private but your profile picture is there?... same thing.",
+                        source="human_reply"))
+    db.add(VoiceExample(comment_text="Amazing shot bro", language="en", intent="compliment", reply_text="Appreciate it bro",
+                        source="owner_seed"))
+    c = Comment(ig_comment_id="x1", text="please continue posting these, the second best sound to my heart", username="u")
+    db.add(c); db.commit()
+    for intent in ("compliment", "booking_inquiry", "location_question"):
+        d = reply.fallback(db, c, {"intent": intent, "language": "en", "confidence": 0.9}, {"location": "BIC"})
+        assert d["reply"] == "" and d["should_reply"] is False

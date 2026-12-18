@@ -213,27 +213,19 @@ def test_scheduler_threads_start_and_stop(cfg):
     assert not s.running
 
 
-def test_fallback_replies_vary_and_use_owner_voice(db, cfg):
+def test_fallback_without_ai_writes_no_words(db, cfg):
+    """Owner rule 18 Dec 2026: with the AI down the app never writes words in public (only a mirrored emoji)."""
     from akgs.comments import reply, voice
-    from akgs.models import CommentAction, IGAccount
     voice.ensure_seed(db)
-    for t in ("Appreciate it bro", "Thanks bro means a lot", "Appreciate you"):
-        db.add(voice.VoiceExample(comment_text="Amazing shot bro", reply_text=t, language="en", intent="compliment", source="human_reply"))
-    acct = IGAccount(ig_user_id="x", login_type="facebook", token_secret_name="t")
-    db.add(acct)
+    c = Comment(ig_comment_id="v0", text="Amazing shot bro", origin="live")
+    db.add(c)
     db.flush()
-    seen = set()
-    for i in range(6):
-        c = Comment(ig_comment_id=f"v{i}", text="Amazing shot bro", origin="live")
-        db.add(c)
-        db.flush()
-        d = reply.fallback(db, c, {"intent": "compliment", "language": "en", "confidence": 0.8}, {})
-        assert d["should_reply"]
-        seen.add(d["reply"])
-        db.add(CommentAction(comment_id=c.id, action="reply", idempotency_key=f"reply:v{i}", payload={"text": d["reply"]}, status="done"))
-        db.flush()
-    assert len(seen) >= 2  # not one canned template
-    _ = timedelta, utcnow
+    d = reply.fallback(db, c, {"intent": "compliment", "language": "en", "confidence": 0.8}, {})
+    assert not d["should_reply"] and d["reply"] == ""
+    e = Comment(ig_comment_id="v1", text="🔥", origin="live")
+    db.add(e)
+    db.flush()
+    assert reply.fallback(db, e, {"intent": "emoji_reaction", "language": "en", "confidence": 0.8}, {})["reply"]
 
 
 def test_migrations_work_when_data_path_needs_url_encoding(tmp_path):

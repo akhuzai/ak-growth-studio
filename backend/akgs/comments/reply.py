@@ -215,26 +215,23 @@ def fallback(db: Session, c: Comment, u: dict, facts: dict[str, str]) -> dict:
         if emo:
             return {"should_reply": True, "reply": emo * (1 if emo in "🫡🙏" else 2), "uses_facts": [], "needs_owner": False,
                     "reason": "emoji reaction mirrored", "generator": "deterministic:emoji"}
-    if intent in FACT_FOR_INTENT and FACT_FOR_INTENT[intent] in facts and intent != "automotive_question":
-        return {"should_reply": True, "reply": facts[FACT_FOR_INTENT[intent]], "uses_facts": [FACT_FOR_INTENT[intent]],
-                "needs_owner": False, "reason": "answered from verified fact", "generator": "deterministic:fact"}
-    if intent in ("pricing_inquiry", "booking_inquiry"):
-        ex = [e for e in voice.retrieve(db, c.text, intent, lang, k=10) if e.intent in ("booking_inquiry", "pricing_inquiry")
-              and e.source in voice.POSTABLE_SOURCES and e.reply_text]
-        if ex:
-            return {"should_reply": True, "reply": _pick_unused(db, ex).reply_text, "uses_facts": [],
-                    "needs_owner": False, "reason": "owner's own booking reply", "generator": "deterministic:voice"}
-    if intent in ("compliment", "congratulations", "greeting") and u.get("confidence", 0) >= 0.6:
-        ex = [e for e in voice.retrieve(db, c.text, intent, lang, k=12)
-              if e.intent in ("compliment", "congratulations", "greeting") and e.source in voice.POSTABLE_SOURCES
-              and e.reply_text and e.language == (lang if lang in ("en", "ar") else e.language)]
-        if ex:
-            return {"should_reply": True, "reply": _pick_unused(db, ex).reply_text, "uses_facts": [],
-                    "needs_owner": False, "reason": "owner's own phrasing for a similar comment",
-                    "generator": "deterministic:voice"}
+    # Owner rule (18 Dec 2026): with no AI the app never writes words in public. An old saved reply or a fact picked by
+    # the keyword classifier can be off-topic ("why your account is private..." under a compliment). Only a mirrored
+    # emoji is safe; everything else stays a like and is answered by the AI when it is back (the job retries by itself).
     needs = bool(u.get("facts_needed")) and not all(f in facts for f in u.get("facts_needed", []))
     return {"should_reply": False, "reply": "", "uses_facts": [], "needs_owner": needs,
             "reason": "no safe deterministic reply available", "generator": "deterministic"}
+
+
+SAFE_FALLBACK_SOURCES = ("owner_seed", "owner_kb", "owner_approved")
+
+
+def _generic_reply(text: str) -> bool:
+    """A reply that can safely be pasted under any compliment: short, no question, no ellipsis, no address to 'you'."""
+    t = (text or "").strip()
+    if not t or len(t.split()) > 6 or re.search(r"[?؟…]|\.{2,}", t):
+        return False
+    return not re.search(r"\b(why|how|what|where|when|who|your|you're|account|profile)\b|ليش|شنو|وين|متى", t, re.I)
 
 
 def _first_emoji(text: str) -> str:

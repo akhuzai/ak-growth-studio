@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.39
+- Fix: with the AI unavailable the no-AI fallback reused an old thread reply ("why your account is private but your profile picture is there?...") under an unrelated compliment and posted it. Now, with no AI, the app never writes words in public: only a mirrored emoji, otherwise a like, and the AI answers when it is back. Test added.
+
 ## 2.0.38 - Trial Reel safety
 - Live finding: a Reel sent as Trial through the resumable upload was published as a normal public Reel. The app now refuses Trial Reels before sending anything and says to post them from the Instagram app. The Studio shows a warning when Trial is ticked.
 - Includes 2.0.37: long upload wait, no blind re-upload.
