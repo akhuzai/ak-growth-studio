@@ -338,3 +338,5 @@ First complete build.
 ## 2.0.43 patch: live dashboard (hot patch + UI bundle `live-dashboard`)
 - New `GET /api/comments/progress` (queued/done/speed/time-left for likes and replies) and a new page **Live Dashboard · لوحة مباشرة** that refreshes every 5 s with animated counters, progress bars and a short explanation under every number.
 - `policy.py`: likes-per-hour ceiling raised 1500 -> 3000 (installer only; takes effect with the next installer).
+
+- Live dashboard also served by the backend at `/api/comments/live-page` (+ `live.js`) so it works without an installer; `fetch_ui` now uses httpx (the bundled urllib failed CA verification on the Mac, which blocked UI bundles) - needs the next installer.

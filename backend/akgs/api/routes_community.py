@@ -16,6 +16,7 @@ from ..intel import content as icontent
 from ..jobs.core import enqueue
 from ..models import (Comment, CommentAction, Fact, Lesson, Media, ReplyRecord, RequestCluster, VoiceExample, VoicePhrase,
                       utcnow)
+from ..models import AuthSession
 from .deps import Auth, get_db, iso, page_params, row
 
 router = APIRouter(prefix="/api", dependencies=[Auth])
@@ -71,6 +72,83 @@ def comments(filter: str | None = None, limit: int = 50, offset: int = 0, media_
         q = FILTERS[filter](q)
     total = q.count()
     return {"total": total, "items": [cdict(db, c) for c in q.order_by(Comment.received_at.desc()).offset(offset).limit(limit)]}
+
+
+LIVE_HTML = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live Dashboard</title>
+<style>
+body{margin:0;background:#0d1016;color:#e8eaf0;font:15px system-ui,sans-serif}main{max-width:1100px;margin:0 auto;padding:20px}
+h1{font-size:22px;margin:0 0 4px}.sub{color:#8b93a7;font-size:13px;margin-bottom:18px}
+section{background:#151a23;border:1px solid #232a38;border-radius:12px;padding:16px;margin-bottom:14px}
+h2{font-size:15px;margin:0 0 12px}.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.c{background:#0f131b;border:1px solid #232a38;border-radius:10px;padding:12px}.c b{display:block;font-size:30px;font-variant-numeric:tabular-nums;margin:4px 0}
+.c small{color:#8b93a7;display:block;line-height:1.5}.l{color:#8b93a7;font-size:12px}
+.bar{height:12px;background:#000;border-radius:9px;overflow:hidden;margin-top:12px}.bar i{display:block;height:100%;background:#e0414f;transition:width 1s}
+.eta{margin-top:10px}.ok{color:#4ade80}.bad{color:#f87171}
+</style><main><h1>Live Dashboard · لوحة مباشرة</h1>
+<div class="sub">Refreshes every 5 seconds from the app's own records. · تتحدث كل ٥ ثواني من سجلات البرنامج <span id="t"></span></div>
+<section><h2>Likes · اللايكات <span id="lf" class="l"></span></h2><div class="g">
+<div class="c"><span class="l">Waiting · باقي</span><b id="lq">0</b><small>Likes still in the queue. Goes down while the app works. · لايكات لسه ما انعطت</small></div>
+<div class="c"><span class="l">Done, total · انعطى كله</span><b id="ld">0</b><small>Every like sent since the app started. · كل اللايكات من البداية</small></div>
+<div class="c"><span class="l">Last hour · آخر ساعة</span><b id="lh">0</b><small>Likes sent in the past 60 minutes. · آخر ٦٠ دقيقة</small></div>
+<div class="c"><span class="l">Speed now · السرعة</span><b id="lr">0</b><small id="ll">Likes per hour. · لايك بالساعة</small></div></div>
+<div class="bar"><i id="lb" style="width:0"></i></div>
+<div class="eta">Progress · التقدم: <b id="lp">0%</b> &nbsp;|&nbsp; Time left, roughly · الوقت المتبقي تقريباً: <b id="le">–</b>
+<div class="l">Waiting ÷ current speed. It changes if the speed changes. · المتبقي ÷ السرعة الحالية</div></div></section>
+<section><h2>Replies · الردود <span id="rf" class="l"></span></h2><div class="g">
+<div class="c"><span class="l">Waiting · باقي</span><b id="rq">0</b><small>Replies in the queue. · ردود تنتظر</small></div>
+<div class="c"><span class="l">Sent, total · انرسل كله</span><b id="rd">0</b><small>Every reply sent so far. · كل الردود</small></div>
+<div class="c"><span class="l">Last hour · آخر ساعة</span><b id="rh">0</b><small>Replies sent in the past 60 minutes. · آخر ٦٠ دقيقة</small></div>
+<div class="c"><span class="l">Speed now · السرعة</span><b id="rr">0</b><small id="rl">Replies per hour. · رد بالساعة</small></div></div>
+<div class="bar"><i id="rb" style="width:0"></i></div>
+<div class="l" style="margin-top:8px">Without Anthropic credit the app sends emoji replies only. · بدون رصيد Anthropic يرد بإيموجي بس</div></section>
+<section><h2>Comments · الكومنتات</h2><div class="g">
+<div class="c"><span class="l">Received 24h · وصلت</span><b id="s1">0</b><small>New comments from people today. · كومنتات جديدة</small></div>
+<div class="c"><span class="l">Needs you · تحتاجك</span><b id="s2">0</b><small>Left for you to decide. · ينتظرون قرارك</small></div>
+<div class="c"><span class="l">Questions · أسئلة</span><b id="s3">0</b><small>Comments that ask something. · فيها سؤال</small></div>
+<div class="c"><span class="l">Failed 24h · فشلت</span><b id="s4">0</b><small>Actions that errored or were refused. · عمليات فشلت</small></div></div></section>
+<section><h2>App health · صحة البرنامج</h2><div id="hl">…</div><div class="l">From the Account Health check. · من صفحة Account Health</div></section></main>
+<script src="/api/comments/live.js"></script></html>"""
+
+LIVE_JS = """(function(){
+var cur={};
+function el(i){return document.getElementById(i)}
+function fmt(v){return Number(v).toLocaleString('en')}
+function count(id,to){if(to==null)return;var e=el(id),from=cur[id]||0,t0=performance.now();cur[id]=to;
+ (function step(t){var k=Math.min(1,(t-t0)/1100),v=Math.round(from+(to-from)*(1-Math.pow(1-k,3)));e.textContent=fmt(v);if(k<1)requestAnimationFrame(step)})(t0)}
+function hrs(h){if(h==null)return '–';if(h<1)return Math.max(1,Math.round(h*60))+' min · دقيقة';if(h<48)return h.toFixed(1)+' h · ساعة';return (h/24).toFixed(1)+' days · يوم'}
+function part(P,x,y){var tot=P.done_total+P.queued;return tot?P.done_total/tot*100:100}
+async function j(u){var r=await fetch(u,{credentials:'same-origin'});if(!r.ok)throw new Error(u+' '+r.status);return r.json()}
+async function tick(){
+ try{var p=await j('/api/comments/progress'),s=await j('/api/comments/stats');
+  var L=p.like,R=p.reply;
+  count('lq',L.queued);count('ld',L.done_total);count('lh',L.done_1h);count('lr',L.rate_per_hour);
+  count('rq',R.queued);count('rd',R.done_total);count('rh',R.done_1h);count('rr',R.rate_per_hour);
+  el('ll').textContent='Likes per hour (limit '+L.limit_per_hour+'/h) · لايك بالساعة';
+  el('rl').textContent='Replies per hour (limit '+R.limit_per_hour+'/h) · رد بالساعة';
+  var lp=part(L),rp=part(R);el('lb').style.width=Math.max(.5,lp)+'%';el('rb').style.width=Math.max(.5,rp)+'%';
+  el('lp').textContent=lp.toFixed(1)+'%';el('le').textContent=hrs(L.eta_hours);
+  el('lf').textContent=L.failed_1h?(L.failed_1h+' failed this hour'):'no failures this hour';el('lf').className='l '+(L.failed_1h?'bad':'ok');
+  count('s1',s.last_24h.received);count('s2',s.needs_attention);count('s3',s.counts.questions);count('s4',s.failed_24h);
+  el('t').textContent=' · '+new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Bahrain'})+' Bahrain';
+ }catch(e){el('t').textContent=' · '+e.message}
+}
+async function health(){try{var h=await j('/api/health'),n=(h.verified_problems||[]).length;
+ el('hl').innerHTML=n?('<span class="bad">'+n+' verified problems · مشاكل مؤكدة</span>'):'<span class="ok">No verified problems · ما فيه مشاكل مؤكدة</span>'}catch(e){}}
+tick();health();setInterval(tick,5000);setInterval(health,30000);
+})();"""
+
+
+@router.get("/comments/live-page")
+def comments_live_page(s: AuthSession = Auth):
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(LIVE_HTML)
+
+
+@router.get("/comments/live.js")
+def comments_live_js(s: AuthSession = Auth):
+    from fastapi.responses import Response
+    return Response(LIVE_JS, media_type="application/javascript")
 
 
 @router.get("/comments/progress")

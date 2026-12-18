@@ -294,12 +294,13 @@ def propose_ui(data: bytes, name: str, note: str = "", author: str = "claude") -
 
 def fetch_ui(name: str) -> bytes:
     """Download a UI bundle from the project's own GitHub repo (public). Nothing runs until the owner approves."""
-    import urllib.request
+    import httpx  # httpx ships its own CA bundle (certifi); the bundled app's urllib has none and failed to verify GitHub
     if not re.fullmatch(r"[A-Za-z0-9._-]{3,80}", name or ""):
         raise ValueError("bad bundle name")
-    req = urllib.request.Request(f"{UI_REPO_PREFIX}{name}.zip", headers={"User-Agent": "akgs-dev"})
-    with urllib.request.urlopen(req, timeout=40) as r:  # noqa: S310 - fixed https host and path prefix
-        data = r.read(UI_MAX_ZIP + 1)
+    with httpx.Client(timeout=40, follow_redirects=True, headers={"User-Agent": "akgs-dev"}) as http:
+        resp = http.get(f"{UI_REPO_PREFIX}{name}.zip")
+        resp.raise_for_status()
+        data = resp.content[: UI_MAX_ZIP + 1]
     if len(data) > UI_MAX_ZIP:
         raise ValueError("UI bundle too large")
     return data

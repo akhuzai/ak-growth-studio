@@ -257,3 +257,5 @@ Backend suite: 160 passed (includes test_emoji_first_and_like_sweep, test_like_s
 Hotpatch tests: UI bundle checks (bad types, traversal, messaging API, missing index), approve/serve/revert, retirement by a new version, fetch name check, API flow with recovery page. Real frontend build packs and passes the checks (46 files). Not tested: a real download from GitHub and a real browser load of an overlay bundle on the owner's Mac.
 
 - Live dashboard patch: 164 passed (added `test_comment_progress_counters`).
+
+- Added `test_live_dashboard_page_is_served`; hotpatch + v2010 tests pass.

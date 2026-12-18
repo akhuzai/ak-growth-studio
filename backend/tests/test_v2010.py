@@ -653,3 +653,15 @@ def test_comment_progress_counters(db):
     assert out["like"]["done_10m"] == 3 and out["like"]["rate_per_hour"] == 18
     assert out["like"]["eta_hours"] == round(12 / 18, 1)
     assert out["reply"]["queued"] == 0 and out["reply"]["eta_hours"] is None
+
+
+def test_live_dashboard_page_is_served(client):
+    """The live page and its script come from the backend (no installer); both need the owner's session."""
+    from tests.conftest import login
+    assert client.get("/api/comments/live-page").status_code in (401, 403)
+    login(client)
+    page = client.get("/api/comments/live-page")
+    assert page.status_code == 200 and "/api/comments/live.js" in page.text and "<script>" not in page.text
+    js = client.get("/api/comments/live.js")
+    assert js.status_code == 200 and "javascript" in js.headers["content-type"] and "/api/comments/progress" in js.text
+    assert client.get("/api/comments/progress").status_code == 200
