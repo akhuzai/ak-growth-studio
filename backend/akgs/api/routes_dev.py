@@ -5,7 +5,10 @@ and only from this computer (never from the phone or the LAN).
 """
 from __future__ import annotations
 
+import hashlib
+
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -47,7 +50,7 @@ def status(request: Request):
     _local(request)
     s = hotpatch.load_state()
     return {"base_version": hotpatch.__version__, "version": hotpatch.effective_version(), "level": s["level"],
-            "enabled": s["enabled"], "unconfirmed": s["unconfirmed"], "active": hotpatch.active_files(),
+            "enabled": s["enabled"], "unconfirmed": s["unconfirmed"], "active": hotpatch.all_active(),
             "pending": hotpatch.pending(), "history": s["history"][-30:]}
 
 
@@ -89,6 +92,46 @@ def propose(body: FileIn, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(400, str(e)) from e
     audit(db, "dev_patch_proposed", client_ip(request), "warning", path=r["path"], note=r["note"])
     return r
+
+
+class UiIn(BaseModel):
+    name: str
+    note: str = ""
+    sha256: str | None = None
+
+
+@router.post("/propose-ui")
+def propose_ui(body: UiIn, request: Request, db: Session = Depends(get_db)):
+    """Fetch a built UI bundle from the project's GitHub repo and list it for approval. Nothing is activated here."""
+    _local(request)
+    _enabled()
+    try:
+        data = hotpatch.fetch_ui(body.name)
+        if body.sha256 and hashlib.sha256(data).hexdigest() != body.sha256.lower():
+            raise ValueError("the downloaded bundle does not match the expected checksum")
+        r = hotpatch.propose_ui(data, body.name, body.note)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except Exception as e:  # noqa: BLE001 - network problems
+        raise HTTPException(502, f"could not download the UI bundle: {e}") from e
+    audit(db, "dev_patch_proposed", client_ip(request), "warning", path=r["path"], note=r["note"])
+    return {k: v for k, v in r.items() if k != "content"}
+
+
+@router.get("/recovery", response_class=HTMLResponse)
+def recovery(request: Request):
+    """Plain page that works even when a new UI bundle is broken: shows the state and can revert it."""
+    _local(request)
+    return HTMLResponse("""<!doctype html><meta charset=utf-8><title>Recovery</title><body style="font:16px system-ui;max-width:560px;margin:40px auto">
+<h2>AK Growth Studio - recovery</h2><p id=s>loading...</p>
+<button id=b style="padding:10px 16px;font-size:16px">Remove the UI change and restart</button> <a href="/">Open the app</a>
+<script>
+(async()=>{const st=await (await fetch('/api/dev/status')).json();
+document.getElementById('s').textContent='Version '+st.version+' - active changes: '+(st.active.join(', ')||'none');
+document.getElementById('b').onclick=async()=>{const c=(await (await fetch('/api/auth/state')).json()).csrf;
+const r=await fetch('/api/dev/revert',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':c},body:JSON.stringify({path:'ui/bundle'})});
+document.getElementById('s').textContent=r.ok?'Done. The app restarts in a few seconds.':'Failed: '+await r.text();};})();
+</script></body>""")
 
 
 @router.post("/approve/{pid}")

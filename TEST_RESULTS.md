@@ -252,3 +252,6 @@ New: test_trial_reel_is_refused_before_anything_is_sent. Full suite: 149 passed 
 
 ## 2.0.42
 Backend suite: 160 passed (includes test_emoji_first_and_like_sweep, test_like_scan_button, test_comments_skipped_for_ai_get_an_emoji_without_ai). Frontend: tsc clean, build OK. Not tested against the live Instagram API: whether likes on the owner's own comments are accepted.
+
+## 2.0.43
+Hotpatch tests: UI bundle checks (bad types, traversal, messaging API, missing index), approve/serve/revert, retirement by a new version, fetch name check, API flow with recovery page. Real frontend build packs and passes the checks (46 files). Not tested: a real download from GitHub and a real browser load of an overlay bundle on the owner's Mac.

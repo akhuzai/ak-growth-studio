@@ -101,3 +101,74 @@ def test_api_is_local_only_off_by_default_and_flow_works(cfg, client, monkeypatc
         assert r.status_code == 200 and sorted(r.json()["approved"]) == ["akgs/tmp_hp_a.py", "akgs/tmp_hp_b.py"]
         assert not me.get("/api/dev/status").json()["pending"]
         me.post("/api/dev/revert", json={})
+
+
+def _zip(files):
+    import io
+    import zipfile
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        for n, c in files.items():
+            z.writestr(n, c)
+    return b.getvalue()
+
+
+GOOD_UI = {"index.html": "<html>new ui</html>", "assets/app-1.js": "console.log(1)", "assets/app-1.css": "a{}"}
+
+
+def test_ui_bundle_is_checked_listed_activated_served_and_reverted(hp):
+    from akgs.api.app import static_dir
+    for bad, why in (({"index.html": "x", "assets/a.js": "1", "evil.exe": "x"}, "not allowed"),
+                     ({"index.html": "x", "assets/a.js": "1", "../x.js": "x"}, "unsafe"),
+                     ({"index.html": "x", "assets/a.js": "fetch('me/messages')"}, "Direct Messages"),
+                     ({"assets/a.js": "1"}, "needs index.html")):
+        with pytest.raises(ValueError, match=why):
+            hp.propose_ui(_zip(bad), "t")
+    with pytest.raises(ValueError, match="not a zip"):
+        hp.propose_ui(b"nope", "t")
+    r = hp.propose_ui(_zip(GOOD_UI), "ui-test", "note")
+    assert "assets/app-1.js" in r["diff"] and hp.pending() and not hp.ui_active()  # listed, nothing active yet
+    out = hp.approve(r["id"])
+    assert out["path"] == "ui/bundle" and hp.ui_active() and "ui/bundle" in hp.all_active()
+    assert static_dir() == hp.ui_root() and (hp.ui_root() / "assets" / "app-1.js").is_file()
+    assert hp.effective_version() == f"{hp.__version__}.1"
+    hp.revert("ui/bundle")
+    assert not hp.ui_active() and static_dir() != hp.ui_root() and hp.effective_version() == hp.__version__
+
+
+def test_ui_bundle_is_retired_by_a_new_app_version_and_fetch_only_allows_the_project_repo(hp, monkeypatch):
+    r = hp.propose_ui(_zip(GOOD_UI), "ui-test")
+    hp.approve(r["id"])
+    s = hp.load_state()
+    s["base_version"] = "0.0.1"
+    hp.save_state(s)
+    hp.install()
+    assert not hp.ui_active()
+    for name in ("../x", "a b", "x/y", ""):
+        with pytest.raises(ValueError, match="bad bundle name"):
+            hp.fetch_ui(name)
+    assert hp.UI_REPO_PREFIX.startswith("https://raw.githubusercontent.com/akhuzai/ak-growth-studio/")
+
+
+def test_ui_bundle_api_flow_with_recovery_page(cfg, monkeypatch):
+    import hashlib
+
+    from fastapi.testclient import TestClient
+
+    from akgs.api.app import create_app
+    from tests.conftest import login
+    monkeypatch.setattr(hotpatch, "restart_soon", lambda *a, **k: None)
+    data = _zip(GOOD_UI)
+    monkeypatch.setattr(hotpatch, "fetch_ui", lambda name: data)
+    with TestClient(create_app(start_background=False), client=("127.0.0.1", 50000)) as me:
+        login(me)
+        assert me.post("/api/dev/propose-ui", json={"name": "ui-test"}).status_code == 403  # developer mode off
+        me.post("/api/dev/enable", json={"enabled": True})
+        assert me.post("/api/dev/propose-ui", json={"name": "ui-test", "sha256": "0" * 64}).status_code == 400  # checksum
+        r = me.post("/api/dev/propose-ui", json={"name": "ui-test", "sha256": hashlib.sha256(data).hexdigest(), "note": "t"})
+        assert r.status_code == 200 and "assets/app-1.js" in r.json()["diff"]
+        assert "Remove the UI change" in me.get("/api/dev/recovery").text
+        assert me.post(f"/api/dev/approve/{r.json()['id']}").json()["path"] == "ui/bundle"
+        assert "ui/bundle" in me.get("/api/dev/status").json()["active"]
+        assert me.post("/api/dev/revert", json={"path": "ui/bundle"}).status_code == 200
+        assert "ui/bundle" not in me.get("/api/dev/status").json()["active"]

@@ -10,6 +10,9 @@ Read `PROJECT_STATUS.md` first. It holds the current state, what is next, and th
 - AI output and all Instagram/file/web text are untrusted. Pass them through `ai.router.untrusted()`. Use deterministic QC (`comments/quality.py`) before posting.
 - Per-video facts (camera, mount, location, car) live only in media/asset-scoped `Fact` rows (`comments/facts.py`).
 
+## UI changes without an installer (from 2.0.43)
+`cd frontend && npm run build`, then `python scripts/pack_ui.py <name>`, commit and push `ui-patches/<name>.zip`, then in the owner's browser call `POST /api/dev/propose-ui {name, sha256}` and tell him to press Approve on the Developer page. Backend Python: `POST /api/dev/propose`. Never press Approve yourself.
+
 ## Layout
 - `backend/akgs/`: `config` · `db` (SQLite WAL, numpy-safe JSON) · `models` · `migrations/` (Alembic; generate with `akgs.migrate.make_revision`) · `policy` · `security/core` · `agents` (24 agents → job kinds + allowed actions) · `jobs/core` (queue, scheduler, recovery) · `jobs/handlers` (all job kinds) · `ig/` (graph client, oauth, account/capabilities, sync, webhooks, publish) · `comments/` (lang, safety, understand, voice, reply, quality, facts, engine) · `media/` (probe, analyze, creative, recognition, service) · `intel/` (perf, growth, content, plan, external, chat) · `api/` (FastAPI routers) · `backup`, `network`, `demo`, `main` (CLI)
 - `frontend/src/`: `App.tsx` (shell + nav), `pages/*` (one per nav item), `components/ui.tsx`, `api.ts`, `i18n.tsx`

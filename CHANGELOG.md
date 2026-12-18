@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.43
+- UI bundles through the Developer page: the web interface can now be changed without a new installer. Claude builds it (`scripts/pack_ui.py`), pushes `ui-patches/<name>.zip` to the project's GitHub repo, and `POST /api/dev/propose-ui` downloads it (fixed host and path), checks every file (types, size, no path tricks, no Direct Message API), lists each added/changed/removed file for the owner, and activates it only on Approve (served from `patches/active_ui`). Revert removes it; a new app version retires it. `/api/dev/recovery` is a plain page that can revert a broken UI. Protected files (hotpatch, routes_dev) still need an installer.
+
 ## 2.0.42
 - Comments that only got a like because the AI was unavailable (credit empty) are answered with an emoji when they are light (no AI needed), once per comment. This also fixes catch-up saying "nothing left" for them.
 - Comments page: new "Like scan" row (last 2 days / last month / all posts): scans the posts' comments, the owner's own included, and likes every one without a like. No count limit; hourly and daily pacing still applies. Endpoint `POST /api/comments/like-scan` (with dry_run).

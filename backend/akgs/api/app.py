@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import os
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -22,6 +23,12 @@ CSP = ("default-src 'self'; img-src 'self' data: blob: https://*.cdninstagram.co
 
 
 def static_dir() -> Path | None:
+    try:  # an owner-approved UI bundle (Developer page) is served instead of the bundled interface
+        from .. import hotpatch
+        if hotpatch.ui_active() and not os.environ.get("AKGS_NO_PATCHES"):
+            return hotpatch.ui_root()
+    except Exception:  # noqa: BLE001
+        pass
     for d in STATIC_DIRS:
         if (d / "index.html").exists():
             return d

@@ -105,4 +105,5 @@ See CLAUDE.md → Commands.
 
 - 2.0.41: page-by-page fixes (see CHANGELOG). Hot patches for the backend part were proposed on the Developer page; the installer carries the same plus the UI changes.
 - 2.0.42: emoji-first replies, like after every reply, like sweep, and the Like scan button on the comments page (installer; backend part already active as hot patches).
+- 2.0.43: UI bundles through the Developer page (no installer for interface changes after this one). Needs this installer once.
 - 2.0.40: Developer page / hot patches (backend only). Not yet exercised on the real packaged app: verify the akgs_src copy and the overlay import in the PyInstaller build after install.
