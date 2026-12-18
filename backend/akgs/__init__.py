@@ -5,4 +5,10 @@ Permanent rule: this application never accesses Instagram Direct Messages.
 See akgs.policy for the backend enforcement.
 """
 
-__version__ = "2.0.39"
+__version__ = "2.0.40"
+
+try:  # owner-approved hot patches (see akgs/hotpatch.py); must run before any other akgs module is imported
+    from . import hotpatch as _hotpatch
+    _hotpatch.install()
+except Exception:  # noqa: BLE001
+    pass

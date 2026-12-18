@@ -5,7 +5,9 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 root = os.path.abspath(os.path.join(SPECPATH, "..", ".."))
 datas = [(os.path.join(root, "backend", "akgs", "migrations"), "akgs/migrations"),
-         (os.path.join(root, "frontend", "dist"), "akgs/static")]
+         (os.path.join(root, "frontend", "dist"), "akgs/static"),
+         # readable copy of the backend source for the Developer page (hot patches); never imported from here
+         (os.path.join(root, "backend", "akgs"), "akgs_src")]
 datas += collect_data_files("reportlab") + collect_data_files("alembic")
 ffbin = os.path.join(SPECPATH, "ffbin")  # ffmpeg/ffprobe bundled by the release workflow
 binaries = [(os.path.join(ffbin, f), "ffbin") for f in os.listdir(ffbin)] if os.path.isdir(ffbin) else []

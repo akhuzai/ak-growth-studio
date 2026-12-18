@@ -22,7 +22,7 @@ const pages = {
   activity: P(() => import("./pages/ActivityPage")), agents: P(() => import("./pages/Agents")), health: P(() => import("./pages/Health")),
   automation: P(() => import("./pages/Automation")), costs: P(() => import("./pages/Costs")), security: P(() => import("./pages/Security")),
   backup: P(() => import("./pages/Backup")), network: P(() => import("./pages/NetworkPage")), setup: P(() => import("./pages/Setup")),
-  notifications: P(() => import("./pages/Notifications")), studio: P(() => import("./pages/Studio")),
+  notifications: P(() => import("./pages/Notifications")), dev: P(() => import("./pages/Dev")), studio: P(() => import("./pages/Studio")),
 };
 
 type NavItem = { to: string; label: string; icon: any; page: keyof typeof pages; extra?: boolean };
@@ -64,7 +64,8 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { to: "/costs", label: "AI Costs", icon: Cpu, page: "costs" },
     { to: "/security", label: "Security", icon: Shield, page: "security", extra: true },
     { to: "/backup", label: "Backup", icon: HardDrive, page: "backup", extra: true },
-    { to: "/network", label: "Network Access", icon: Network, page: "network", extra: true }] },
+    { to: "/network", label: "Network Access", icon: Network, page: "network", extra: true },
+    { to: "/dev", label: "Developer · المطوّر", icon: Settings, page: "dev", extra: true }] },
 ];
 const MOBILE = [
   { to: "/", label: "Today", icon: Home }, { to: "/comments", label: "Comments", icon: MessageCircle },

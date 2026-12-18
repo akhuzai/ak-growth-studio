@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.40
+- New: Developer page (left menu, System). Claude proposes a backend (Python) change, you read the diff and press Approve; the service restarts itself and the version becomes e.g. 2.0.40.1. No new installer for backend fixes. Revert per file or all. Off by default, this computer only, protected files (policy, security, sign-in, config, the dev routes) and anything touching the messaging API are refused; compile check before activation; safe mode quarantines patches if the app does not stay up. A new installed version retires old patches. UI (React) changes still need a new build.
+
 ## 2.0.39
 - Fix: with the AI unavailable the no-AI fallback reused an old thread reply ("why your account is private but your profile picture is there?...") under an unrelated compliment and posted it. Now, with no AI, the app never writes words in public: only a mirrored emoji, otherwise a like, and the AI answers when it is back. Test added.
 

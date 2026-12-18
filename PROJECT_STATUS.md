@@ -102,3 +102,5 @@ See CLAUDE.md → Commands.
 - 2.0.38: Trial Reels blocked in the API path (Instagram ignored trial_params on resumable upload, live-verified by the owner). Trial must be posted from the Instagram app.
 
 - 2.0.39: no-AI fallback never posts words (live incident: off-topic old reply posted while AI credit was out). Build pending.
+
+- 2.0.40: Developer page / hot patches (backend only). Not yet exercised on the real packaged app: verify the akgs_src copy and the overlay import in the PyInstaller build after install.

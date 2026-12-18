@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
-from .. import __version__, activity, backup, network, policy, settings
+from .. import __version__, activity, backup, hotpatch, network, policy, settings
 from ..agents import AGENTS
 from ..ai import router as ai
 from ..ai.providers import PRICING, PROVIDERS
@@ -874,14 +874,14 @@ def system_logs(lines: int = 300, db: Session = Depends(get_db)):
     for f in failures:
         f["before_restart"] = bool(started and f["ts"] and f["ts"] < iso(started))
     return {"log_file": str(path), "lines": [mask_secrets(x) for x in tail], "recent_problems": failures,
-            "started_at": iso(started) if started else None, "version": __version__}
+            "started_at": iso(started) if started else None, "version": hotpatch.effective_version()}
 
 
 @router.get("/system")
 def system(db: Session = Depends(get_db)):
     from ..app_state import state
     cfg = get_config()
-    return {"version": __version__, "mode": cfg.boot.data_mode, "data_dir": str(cfg.data_dir),
+    return {"version": hotpatch.effective_version(), "mode": cfg.boot.data_mode, "data_dir": str(cfg.data_dir),
             "scheduler_running": state.scheduler.running if state.scheduler else False,
             "uptime_s": int(utcnow().timestamp() - state.started_at) if state.started_at else None,
             "tools": tools_available(), "disk": backup.disk_usage(), "secret_backend": secret_store.backend,

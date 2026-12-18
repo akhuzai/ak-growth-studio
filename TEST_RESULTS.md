@@ -242,3 +242,6 @@ New: test_trial_reel_is_refused_before_anything_is_sent. Full suite: 149 passed 
 
 ## 2.0.39 (18 Dec 2026)
 - Full backend suite: 150 passed. No-AI fallback now writes no words in public.
+
+## 2.0.40 (18 Dec 2026)
+- Full backend suite: 155 passed (5 new hot-patch tests). Frontend tsc + build clean.

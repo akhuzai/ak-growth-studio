@@ -73,12 +73,13 @@ def create_app(start_background: bool = True) -> FastAPI:
             resp.headers.setdefault("Cache-Control", "no-store")
         return resp
 
-    from . import routes_auth, routes_community, routes_company, routes_content, routes_system
+    from . import routes_auth, routes_community, routes_company, routes_content, routes_dev, routes_system
     app.include_router(routes_auth.router)
     app.include_router(routes_content.router)
     app.include_router(routes_community.router)
     app.include_router(routes_company.router)
     app.include_router(routes_system.router)
+    app.include_router(routes_dev.router)
     app.include_router(routes_system.public)
 
     @app.get("/api/ping")
