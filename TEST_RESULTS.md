@@ -251,4 +251,4 @@ New: test_trial_reel_is_refused_before_anything_is_sent. Full suite: 149 passed 
 - Full backend suite: 155 passed (5 new hot-patch tests). Frontend tsc + build clean.
 
 ## 2.0.42
-Backend suite: 159 passed (includes test_emoji_first_and_like_sweep and test_like_scan_button). Frontend: tsc clean, build OK. Not tested against the live Instagram API: whether likes on the owner's own comments are accepted.
+Backend suite: 160 passed (includes test_emoji_first_and_like_sweep, test_like_scan_button, test_comments_skipped_for_ai_get_an_emoji_without_ai). Frontend: tsc clean, build OK. Not tested against the live Instagram API: whether likes on the owner's own comments are accepted.

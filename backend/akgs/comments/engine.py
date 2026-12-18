@@ -351,6 +351,8 @@ def catch_up(db: Session, hours: int = 48, limit: int = 3000, dry_run: bool = Fa
     retry = [c for c in retry if re.search(r"AI unavailable|over budget", c.decision_reason or "")
              and not (c.understanding or {}).get("catchup_at")]
     left = (left + [c for c in retry if c not in left])[:limit]
+    emo = [c for c in emoji_retry_rows(db, since, limit) if c not in left]  # answerable with an emoji, no AI needed
+    left = (left + emo)[:limit]
     if dry_run:
         n = len(rows) + len(left)
         return {"would_queue": n, "hours": hours, "historical": len(rows), "historical_total": hist_total,
@@ -365,7 +367,7 @@ def catch_up(db: Session, hours: int = 48, limit: int = 3000, dry_run: bool = Fa
     stamp = utcnow().isoformat()
     for c in rows + left:
         c.origin, c.process_state = "live", "new"
-        c.understanding = {**(c.understanding or {}), "catchup_at": stamp}
+        c.understanding = {**(c.understanding or {}), "catchup_at": stamp, "emoji_retry_at": stamp}
         enqueue(db, "comment_process", {"comment_id": c.id}, priority=8, dedupe_key=f"cproc:{c.id}")
     rows = rows + left
     activity.log(db, "community_engagement", "Owner asked to engage with comments " +
@@ -374,13 +376,45 @@ def catch_up(db: Session, hours: int = 48, limit: int = 3000, dry_run: bool = Fa
     return {"queued": len(rows), "hours": hours}
 
 
+def emoji_retry_rows(db: Session, since, limit: int = 300) -> list:
+    """Owner 19 Dec 2026: comments that only got a like because the AI was unavailable, but that the emoji-first mode can
+    answer without any AI. Each comment is tried once (understanding["emoji_retry_at"]), so nothing can loop."""
+    if not settings.get(db, "comments.emoji_first"):
+        return []
+    rows = (db.query(Comment).filter(Comment.origin == "live", Comment.process_state == "done",
+                                     Comment.from_owner.is_(False), Comment.deleted.is_(False),
+                                     Comment.received_at >= since, Comment.decision_reason.like("%AI unavailable%"),
+                                     Comment.reply_status.in_(("none", "cancelled")) | Comment.reply_status.is_(None))
+            .order_by(Comment.received_at.desc()).limit(limit * 3).all())
+    out = []
+    for c in rows:
+        u = c.understanding or {}
+        if u.get("emoji_retry_at") or db.query(ReplyRecord).filter_by(parent_ig_id=c.ig_comment_id).first():
+            continue
+        if reply.emoji_first_reply(db, c, {"intent": c.intent, "sentiment": c.sentiment, "risk": c.risk or "low", **u}):
+            out.append(c)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def requeue_for_emoji(db: Session, rows: list, priority: int = 7) -> int:
+    from ..jobs.core import enqueue
+    stamp = utcnow().isoformat()
+    for c in rows:
+        c.process_state = "new"
+        c.understanding = {**(c.understanding or {}), "emoji_retry_at": stamp}
+        enqueue(db, "comment_process", {"comment_id": c.id}, priority=priority, dedupe_key=f"cproc:{c.id}")
+    return len(rows)
+
+
 def retry_ai_skips(db: Session, hours: int = 24 * 365, limit: int = 120) -> int:
     """Comments left without a reply because the AI budget was reached / AI was down get their reply later by
     themselves once AI is available again (owner: "sometimes it just won't reply")."""
     from ..ai import router as ai_router
     b = ai_router.budget_status(db)
     if b.get("daily_exhausted") or b.get("monthly_exhausted") or b.get("daily_budget", 0) <= 0:
-        return 0
+        return requeue_for_emoji(db, emoji_retry_rows(db, utcnow() - timedelta(hours=hours), limit))
     # Anthropic credit is empty: every retry would fail again and flood the activity log. Wait an hour.
     from ..models import ActivityLog
     from sqlalchemy import or_
@@ -388,8 +422,8 @@ def retry_ai_skips(db: Session, hours: int = 24 * 365, limit: int = 120) -> int:
               .filter(ActivityLog.ts >= utcnow() - timedelta(hours=1), ActivityLog.task.like("AI call failed%"),
                       or_(ActivityLog.error.like("%credit balance%"), ActivityLog.result.like("%credit balance%")))
               .first())
-    if recent:
-        return 0
+    if recent:  # no AI words now, but emoji-first replies need no AI
+        return requeue_for_emoji(db, emoji_retry_rows(db, utcnow() - timedelta(hours=hours), limit))
     since = utcnow() - timedelta(hours=hours)
     rows = (db.query(Comment).filter(Comment.origin == "live", Comment.process_state == "done",
                                      Comment.from_owner.is_(False), Comment.deleted.is_(False),

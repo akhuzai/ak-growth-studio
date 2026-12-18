@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2.0.42
+- Comments that only got a like because the AI was unavailable (credit empty) are answered with an emoji when they are light (no AI needed), once per comment. This also fixes catch-up saying "nothing left" for them.
 - Comments page: new "Like scan" row (last 2 days / last month / all posts): scans the posts' comments, the owner's own included, and likes every one without a like. No count limit; hourly and daily pacing still applies. Endpoint `POST /api/comments/like-scan` (with dry_run).
 - Emoji-first replies: light comments (praise, jokes, greetings, no question) get a short emoji, no AI call. Questions, business and fact answers still get words. Setting `comments.emoji_first`.
 - Every comment we answer is liked too (unless spam, unsafe or negative).

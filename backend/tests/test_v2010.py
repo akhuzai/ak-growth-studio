@@ -608,3 +608,28 @@ def test_like_scan_button(db, connected):
     assert r["queued"] == 3
     assert {a.idempotency_key for a in db.query(CommentAction)} == {"like:k1", "like:k2", "like:k3"}
     assert engine.like_scan(db, 0, dry_run=True)["would_queue"] == 0
+
+
+def test_comments_skipped_for_ai_get_an_emoji_without_ai(db):
+    """19 Dec: 'Best Ferrari made imo' only got a like (AI out of credit) and the one-time catch-up never looked again.
+    Emoji-first can answer it with no AI, once per comment."""
+    from akgs import activity
+    from akgs.comments import engine
+    from akgs.models import utcnow
+    settings.set_(db, "ai.daily_budget_usd", 2.0)
+    settings.set_(db, "ai.monthly_budget_usd", 30.0)
+    why = "unknown - reply in the owner's voice; drafting chose like-only (AI unavailable or over budget)"
+    light = Comment(ig_comment_id="m1", text="Best Ferrari made imo", origin="live", process_state="done", intent="compliment",
+                    sentiment="positive", risk="low", reply_status="none", received_at=utcnow(), decision_reason=why,
+                    understanding={"catchup_at": "2026-12-18T21:48:28"})
+    ask = Comment(ig_comment_id="m2", text="Is it the exhaust nos?", origin="live", process_state="done", intent="automotive_question",
+                  sentiment="neutral", risk="low", reply_status="none", received_at=utcnow(), decision_reason=why)
+    db.add_all([light, ask])
+    activity.log(db, "comment_understanding", "AI call failed (comment_reply)", "warn",
+                 error="anthropic API error 400: Your credit balance is too low to access the Anthropic API.")
+    db.commit()
+    assert engine.retry_ai_skips(db) == 1  # only the light comment; the question still waits for the AI
+    assert light.process_state == "new" and ask.process_state == "done"
+    light.process_state = "done"
+    db.commit()
+    assert engine.retry_ai_skips(db) == 0  # tried once, never in a loop
