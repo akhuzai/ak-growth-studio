@@ -28,8 +28,8 @@ const pages = {
 type NavItem = { to: string; label: string; icon: any; page: keyof typeof pages; extra?: boolean };
 const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Overview", items: [
-    { to: "/", label: "Daily Command Center", icon: Home, page: "today" },
     { to: "/live", label: "Live Dashboard · لوحة مباشرة", icon: Activity, page: "live" },
+    { to: "/", label: "Daily Command Center", icon: Home, page: "today" },
     { to: "/analytics", label: "Account Analytics", icon: BarChart3, page: "analytics" },
     { to: "/viral", label: "Viral Radar", icon: Radar, page: "viral" },
     { to: "/doctor", label: "Video Doctor · دكتور الفيديو", icon: Stethoscope, page: "doctor" }] },
