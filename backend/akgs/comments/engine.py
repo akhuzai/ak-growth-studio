@@ -230,6 +230,35 @@ def like_after_reply(db: Session, c: Comment) -> bool:
     return False
 
 
+def like_scan(db: Session, hours: int = 48, dry_run: bool = False) -> dict:
+    """Owner button 'scan and like': every comment, on every post, written in the last `hours` (0 = all posts) that
+    has no like yet gets one, the owner's own comments included. No count limit here; the hourly/daily pacing of the
+    action executor still applies, so a big scan simply takes longer."""
+    if not dry_run and not _like_allowed(db):
+        return {"would_queue": 0, "queued": 0, "blocked": "likes are switched off or paused (Automatic likes / AUTOPILOT)"}
+    q = db.query(Comment).filter(Comment.like_status.in_(("none", "skipped", "failed")), Comment.deleted.is_(False),
+                                 Comment.hidden.is_(False))
+    if hours:
+        q = q.filter(Comment.timestamp >= utcnow() - timedelta(hours=hours))
+    todo = [c for c in q.order_by(Comment.timestamp.desc()).yield_per(500)
+            if not (c.decision in NO_LIKE_DECISIONS or c.sentiment == "negative" or c.risk in ("high", "elevated")
+                    or c.intent in ("spam", "scam"))]
+    posts = len({c.media_id for c in todo})
+    if dry_run:
+        return {"would_queue": len(todo), "posts": posts, "explain": f"{len(todo)} comments without a like on {posts} post(s)"}
+    n = 0
+    for c in todo:
+        if queue_action(db, c, "like", {}, delay_s=0, initiated_by="owner"):
+            c.like_status = "queued"
+            n += 1
+    if n:
+        from ..jobs.core import enqueue
+        enqueue(db, "comment_action_execute", {}, priority=9, dedupe_key="sched:action_executor")
+    activity.log(db, "community_engagement", "Like scan (owner request)", "ok", result=f"{n} comment(s) queued for a like")
+    db.commit()
+    return {"queued": n, "posts": posts}
+
+
 _LAST_SWEEP = {"t": None}
 
 

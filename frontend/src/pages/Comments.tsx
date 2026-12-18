@@ -78,6 +78,9 @@ export default function Comments() {
   const [cuHours, setCuHours] = useState(48);
   const [cuPreview, setCuPreview] = useState<any>(null);
   const [sure, setSure] = useState(false);
+  const [lsHours, setLsHours] = useState(48);
+  const [lsPreview, setLsPreview] = useState<any>(null);
+  const [lsMsg, setLsMsg] = useState("");
   // "All" includes older comments the app only learns from (it never likes/replies to those automatically)
   const list = useApi<any>(`/api/comments?limit=100${f !== "all" ? `&filter=${f}` : "&live_only=false"}`, [f], 20000);
   const stats = useApi<any>("/api/comments/stats", [], 20000);
@@ -116,6 +119,23 @@ export default function Comments() {
           <span dir="auto">{cuPreview
             ? (cuPreview.would_queue === 0 ? "✓ Nothing left - every comment was already liked, replied to or decided on · ما باقي شي" : `${cuPreview.explain || `${cuPreview.would_queue} comments`} · about $${cuPreview.estimated_cost_usd} of AI. Hourly and daily limits still apply.`)
             : catchUp || "Likes and replies to comments that got none. Comments you already answered are skipped. Same limits and checks as new comments."}</span>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3 text-xs text-muted">
+          <span className="font-semibold text-fg">Like scan · افحص اللايكات:</span>
+          <select className="rounded-lg border border-line bg-surface2 px-2 py-1" value={lsHours} onChange={(e) => { setLsHours(Number(e.target.value)); setLsPreview(null); setLsMsg(""); }}>
+            <option value={48}>Last 2 days · آخر يومين</option>
+            <option value={720}>Last month · آخر شهر</option>
+            <option value={0}>All posts · كل البوستات</option>
+          </select>
+          {!lsPreview
+            ? <Button small onClick={async () => { setLsMsg(""); setLsPreview(await post("/api/comments/like-scan", { hours: lsHours, dry_run: true })); }}>Scan posts · افحص</Button>
+            : lsPreview.would_queue === 0 ? <Button small onClick={() => setLsPreview(null)}>OK</Button>
+            : <Button small kind="primary" onClick={async () => { const r = await post("/api/comments/like-scan", { hours: lsHours }); setLsMsg(r.blocked ? r.blocked : `✓ ${r.queued} comments queued for a like · انضافوا للطابور`); setLsPreview(null); list.reload(); stats.reload(); }}>
+                Like {lsPreview.would_queue} comments · سوي لايك
+              </Button>}
+          <span dir="auto">{lsPreview
+            ? (lsPreview.would_queue === 0 ? "✓ Every comment in this period already has a like · كلهم عليهم لايك" : `${lsPreview.explain}. No limit on the count; the hourly pacing still applies.`)
+            : lsMsg || "Scans the posts' comments (yours too) and likes every one that has no like. Spam and negative comments are skipped."}</span>
         </div>
       </Card>
       {stats.data && <div className="grid grid-cols-2 gap-3 md:grid-cols-5">

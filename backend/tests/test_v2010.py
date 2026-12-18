@@ -585,3 +585,26 @@ def test_emoji_first_and_like_sweep(db, connected):
     liked = {a.idempotency_key for a in db.query(CommentAction).filter(CommentAction.action == "like")}
     assert n == 3 and liked == {"like:s1", "like:s2", "like:s3"}, (n, liked)  # all posts, old ones too
     assert engine.like_sweep(db) == 0  # throttled: at most every 10 minutes
+
+
+def test_like_scan_button(db, connected):
+    """Owner button: scan a period (or all posts) and like every comment without a like; spam/negative skipped."""
+    from datetime import timedelta
+    from akgs.comments import engine
+    from akgs.models import CommentAction, utcnow
+    for k, v in {"autopilot.enabled": True, "comments.autonomous": True, "comments.auto_like": True}.items():
+        settings.set_(db, k, v)
+    now = utcnow()
+    db.add_all([Comment(ig_comment_id="k1", text="a", timestamp=now - timedelta(hours=5)),
+                Comment(ig_comment_id="k2", text="b", from_owner=True, timestamp=now - timedelta(days=10)),
+                Comment(ig_comment_id="k3", text="c", timestamp=now - timedelta(days=400)),
+                Comment(ig_comment_id="k4", text="spam", timestamp=now, decision="flag_spam"),
+                Comment(ig_comment_id="k5", text="done", timestamp=now, like_status="liked")])
+    db.commit()
+    assert engine.like_scan(db, 48, dry_run=True)["would_queue"] == 1
+    assert engine.like_scan(db, 720, dry_run=True)["would_queue"] == 2
+    assert engine.like_scan(db, 0, dry_run=True)["would_queue"] == 3  # all posts, no count limit
+    r = engine.like_scan(db, 0)
+    assert r["queued"] == 3
+    assert {a.idempotency_key for a in db.query(CommentAction)} == {"like:k1", "like:k2", "like:k3"}
+    assert engine.like_scan(db, 0, dry_run=True)["would_queue"] == 0

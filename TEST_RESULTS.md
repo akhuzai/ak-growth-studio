@@ -250,5 +250,5 @@ New: test_trial_reel_is_refused_before_anything_is_sent. Full suite: 149 passed 
 ## 2.0.40 (18 Dec 2026)
 - Full backend suite: 155 passed (5 new hot-patch tests). Frontend tsc + build clean.
 
-## 2.0.42 (unreleased)
-Backend suite re-run for emoji-first and like sweep: test_emoji_first_and_like_sweep added; four older tests that assumed AI replies now set comments.emoji_first off; the acceptance test expects the owner's own reply to be liked once. Full-suite result after these edits is not yet recorded (affected files: 81 passed).
+## 2.0.42
+Backend suite: 159 passed (includes test_emoji_first_and_like_sweep and test_like_scan_button). Frontend: tsc clean, build OK. Not tested against the live Instagram API: whether likes on the owner's own comments are accepted.

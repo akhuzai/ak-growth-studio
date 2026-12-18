@@ -143,6 +143,17 @@ def catch_up(body: CatchUpIn, db: Session = Depends(get_db)):
     return cengine.catch_up(db, body.hours, dry_run=body.dry_run, redo_cancelled=body.redo_cancelled)
 
 
+class LikeScanIn(BaseModel):
+    hours: int = Field(default=48, ge=0, le=cengine.CATCH_UP_MAX_HOURS)  # 0 = all posts
+    dry_run: bool = False
+
+
+@router.post("/comments/like-scan")
+def like_scan(body: LikeScanIn, db: Session = Depends(get_db)):
+    """Owner button: scan the posts' comments of the chosen period and like every one that has no like yet."""
+    return cengine.like_scan(db, body.hours, dry_run=body.dry_run)
+
+
 @router.post("/comments/{comment_id}/like")
 def like(comment_id: int, db: Session = Depends(get_db)):
     c = _get(db, comment_id)

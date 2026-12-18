@@ -1,6 +1,7 @@
 # Changelog
 
-## 2.0.42 (unreleased)
+## 2.0.42
+- Comments page: new "Like scan" row (last 2 days / last month / all posts): scans the posts' comments, the owner's own included, and likes every one without a like. No count limit; hourly and daily pacing still applies. Endpoint `POST /api/comments/like-scan` (with dry_run).
 - Emoji-first replies: light comments (praise, jokes, greetings, no question) get a short emoji, no AI call. Questions, business and fact answers still get words. Setting `comments.emoji_first`.
 - Every comment we answer is liked too (unless spam, unsafe or negative).
 - Like sweep (inside `comment_sync`, at most every 10 min, 60 likes per run, newest first): likes every comment on every post that has no like yet, the owner's own comments included. Settings `comments.like_sweep`, `comments.like_sweep_days`.
