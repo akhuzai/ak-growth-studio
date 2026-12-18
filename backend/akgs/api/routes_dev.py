@@ -105,6 +105,26 @@ def approve(pid: str, request: Request, db: Session = Depends(get_db)):
     return {**r, "restarting": True}
 
 
+@router.post("/approve-all")
+def approve_all(request: Request, db: Session = Depends(get_db)):
+    """One approval for every waiting proposal, then a single restart."""
+    _local(request)
+    _enabled()
+    done = []
+    for pr in hotpatch.pending():
+        try:
+            r = hotpatch.approve(pr["id"])
+        except ValueError as e:
+            raise HTTPException(400, f"{pr.get('path')}: {e}") from e
+        audit(db, "dev_patch_approved", client_ip(request), "warning", **r)
+        done.append(r["path"])
+    if not done:
+        raise HTTPException(400, "nothing is waiting")
+    db.commit()
+    hotpatch.restart_soon()
+    return {"approved": done, "restarting": True}
+
+
 @router.post("/reject/{pid}")
 def reject(pid: str, request: Request, db: Session = Depends(get_db)):
     _local(request)

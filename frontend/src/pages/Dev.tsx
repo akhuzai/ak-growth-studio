@@ -42,6 +42,10 @@ export default function Dev() {
 
       {on && (st.data?.pending || []).length > 0 && (
         <Card title="Waiting for your approval">
+          {(st.data.pending as any[]).length > 1 && (
+            <div className="mb-3">
+              <Button kind="primary" onClick={() => run(() => post("/api/dev/approve-all"), "Approved all. The service is restarting - the page reconnects in a few seconds.")}>Approve all ({(st.data.pending as any[]).length}) & restart once</Button>
+            </div>)}
           {(st.data.pending as any[]).map((p) => (
             <div key={p.id} className="mb-3 rounded border border-line p-2">
               <div className="mb-1 flex flex-wrap items-center gap-2">

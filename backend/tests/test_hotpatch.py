@@ -93,3 +93,11 @@ def test_api_is_local_only_off_by_default_and_flow_works(cfg, client, monkeypatc
         assert me.get("/api/dev/status").json()["version"].endswith(".1")
         assert me.post("/api/dev/revert", json={}).status_code == 200
         assert not me.get("/api/dev/status").json()["active"]
+        # one approval for everything that is waiting, one restart
+        assert me.post("/api/dev/approve-all").status_code == 400      # nothing waiting
+        for name in ("tmp_hp_a", "tmp_hp_b"):
+            assert me.post("/api/dev/propose", json={"path": f"akgs/{name}.py", "content": "V = 1\n"}).status_code == 200
+        r = me.post("/api/dev/approve-all")
+        assert r.status_code == 200 and sorted(r.json()["approved"]) == ["akgs/tmp_hp_a.py", "akgs/tmp_hp_b.py"]
+        assert not me.get("/api/dev/status").json()["pending"]
+        me.post("/api/dev/revert", json={})
