@@ -84,9 +84,9 @@ h2{font-size:15px;margin:0 0 12px}.g{display:grid;grid-template-columns:repeat(a
 .c{background:#0f131b;border:1px solid #232a38;border-radius:10px;padding:12px}.c b{display:block;font-size:30px;font-variant-numeric:tabular-nums;margin:4px 0}
 .c small{color:#8b93a7;display:block;line-height:1.5}.l{color:#8b93a7;font-size:12px}
 .bar{height:12px;background:#000;border-radius:9px;overflow:hidden;margin-top:12px}.bar i{display:block;height:100%;background:#e0414f;transition:width 1s}
-.eta{margin-top:10px}.ok{color:#4ade80}.bad{color:#f87171}
-</style><main><h1>Live Dashboard · لوحة مباشرة</h1>
-<div class="sub">Refreshes every 5 seconds from the app's own records. · تتحدث كل ٥ ثواني من سجلات البرنامج <span id="t"></span></div>
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#4ade80;margin-inline-end:8px;animation:pl 1s infinite}@keyframes pl{50%{opacity:.2}}.f{animation:fl .9s}@keyframes fl{0%{color:#4ade80;transform:scale(1.1)}100%{transform:none}}.c b{transition:color .3s}.eta{margin-top:10px}.ok{color:#4ade80}.bad{color:#f87171}
+</style><main><h1><span class="dot"></span>Live Dashboard · لوحة مباشرة</h1>
+<div class="sub">Refreshes every second from the app's own records. · تتحدث كل ثانية من سجلات البرنامج <span id="t"></span></div>
 <section><h2>Likes · اللايكات <span id="lf" class="l"></span></h2><div class="g">
 <div class="c"><span class="l">Waiting · باقي</span><b id="lq">0</b><small>Likes still in the queue. Goes down while the app works. · لايكات لسه ما انعطت</small></div>
 <div class="c"><span class="l">Done, total · انعطى كله</span><b id="ld">0</b><small>Every like sent since the app started. · كل اللايكات من البداية</small></div>
@@ -114,13 +114,13 @@ LIVE_JS = """(function(){
 var cur={};
 function el(i){return document.getElementById(i)}
 function fmt(v){return Number(v).toLocaleString('en')}
-function count(id,to){if(to==null)return;var e=el(id),from=cur[id]||0,t0=performance.now();cur[id]=to;
+function count(id,to){if(to==null)return;var e=el(id),from=cur[id]||0,t0=performance.now();if(cur[id]!==undefined&&cur[id]!==to){e.classList.remove('f');void e.offsetWidth;e.classList.add('f')}cur[id]=to;
  (function step(t){var k=Math.min(1,(t-t0)/1100),v=Math.round(from+(to-from)*(1-Math.pow(1-k,3)));e.textContent=fmt(v);if(k<1)requestAnimationFrame(step)})(t0)}
 function hrs(h){if(h==null)return '–';if(h<1)return Math.max(1,Math.round(h*60))+' min · دقيقة';if(h<48)return h.toFixed(1)+' h · ساعة';return (h/24).toFixed(1)+' days · يوم'}
 function part(P,x,y){var tot=P.done_total+P.queued;return tot?P.done_total/tot*100:100}
 async function j(u){var r=await fetch(u,{credentials:'same-origin'});if(!r.ok)throw new Error(u+' '+r.status);return r.json()}
 async function tick(){
- try{var p=await j('/api/comments/progress'),s=await j('/api/comments/stats');
+ try{var p=await j('/api/comments/progress');
   var L=p.like,R=p.reply;
   count('lq',L.queued);count('ld',L.done_total);count('lh',L.done_1h);count('lr',L.rate_per_hour);
   count('rq',R.queued);count('rd',R.done_total);count('rh',R.done_1h);count('rr',R.rate_per_hour);
@@ -129,13 +129,13 @@ async function tick(){
   var lp=part(L),rp=part(R);el('lb').style.width=Math.max(.5,lp)+'%';el('rb').style.width=Math.max(.5,rp)+'%';
   el('lp').textContent=lp.toFixed(1)+'%';el('le').textContent=hrs(L.eta_hours);
   el('lf').textContent=L.failed_1h?(L.failed_1h+' failed this hour'):'no failures this hour';el('lf').className='l '+(L.failed_1h?'bad':'ok');
-  count('s1',s.last_24h.received);count('s2',s.needs_attention);count('s3',s.counts.questions);count('s4',s.failed_24h);
   el('t').textContent=' · '+new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Bahrain'})+' Bahrain';
  }catch(e){el('t').textContent=' · '+e.message}
 }
+async function stats(){try{var s=await j('/api/comments/stats');count('s1',s.last_24h.received);count('s2',s.needs_attention);count('s3',s.counts.questions);count('s4',s.failed_24h)}catch(e){}}
 async function health(){try{var h=await j('/api/health'),n=(h.verified_problems||[]).length;
  el('hl').innerHTML=n?('<span class="bad">'+n+' verified problems · مشاكل مؤكدة</span>'):'<span class="ok">No verified problems · ما فيه مشاكل مؤكدة</span>'}catch(e){}}
-tick();health();setInterval(tick,5000);setInterval(health,30000);
+tick();stats();health();setInterval(tick,1000);setInterval(stats,4000);setInterval(health,30000);
 })();"""
 
 
