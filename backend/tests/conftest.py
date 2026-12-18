@@ -266,7 +266,7 @@ def connected(db, meta):
 def enable_autonomy(db):
     from akgs import settings
     for k, v in {"autopilot.enabled": True, "comments.autonomous": True, "comments.reply_grace_seconds": 0,
-                 "setup.prohibited_actions_confirmed": True}.items():
+                 "setup.prohibited_actions_confirmed": True, "comments.emoji_first": False}.items():
         settings.set_(db, k, v)
     db.commit()
 

@@ -145,7 +145,8 @@ def test_07_to_10_comment_like_reply_no_duplicates(db, connected, meta, fake_ai)
     cengine.execute_due(db, {"like_comment", "reply_comment"})
     sync.comments_sweep(db, m.id)
     _commit(db)
-    assert len(meta.likes) == 1 and len(meta.replies_posted) == 1
+    # the comment and (since 19 Dec: owner wants his own replies liked too) our reply, each liked exactly once
+    assert len(meta.likes) == len(set(meta.likes)) == 2 and meta.likes[0] == c.ig_comment_id and len(meta.replies_posted) == 1
     # our own reply, seen during sync, is recognised as AI (not learned as a human example)
     assert db.query(VoiceExample).filter_by(source="human_reply").count() == 0
 

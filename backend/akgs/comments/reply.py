@@ -131,6 +131,44 @@ def _smart_model(db: Session, c: Comment, u: dict) -> str | None:
     return smart
 
 
+EMOJI_FIRST_INTENTS = {"compliment", "congratulations", "greeting", "friendly_joke", "emoji_reaction", "unknown", "tag_friend"}
+_EMO_FIRE = ("🔥", "🔥🔥", "💪", "🔥🙏")
+_EMO_LOVE = ("❤️", "🙏❤️", "🫡", "❤️🔥")
+_EMO_LAUGH = ("😂", "😂🔥", "😂😂")
+
+
+def emoji_first_reply(db: Session, c: Comment, u: dict) -> dict | None:
+    """Owner 19 Dec 2026: most comments are answered with an emoji (safer than a long reply). Words stay for questions,
+    business and anything that needs facts. Deterministic: no AI call, no risk of an off-topic sentence."""
+    from .. import settings
+    from .lang import is_emoji_only
+    if not settings.get(db, "comments.emoji_first"):
+        return None
+    text = (c.text or "").strip()
+    if not text or re.search(r"[?؟]", text) or u.get("facts_needed") or u.get("reply_could_cause_harm"):
+        return None
+    if u.get("intent") not in EMOJI_FIRST_INTENTS or u.get("sentiment") == "negative" or u.get("risk") not in (None, "low"):
+        return None
+    if len(text.split()) > 12:
+        return None  # a long personal message deserves a real answer
+    if is_emoji_only(text):
+        emo = _first_emoji(text)
+        if emo:
+            return {"should_reply": True, "reply": emo * (1 if emo in "🫡🙏" else 2), "uses_facts": [], "needs_owner": False,
+                    "reason": "emoji reaction mirrored", "generator": "deterministic:emoji"}
+        return None
+    low = text.lower()
+    if re.search(r"😂|🤣|haha|هه|ههه|lol", low):
+        pool = _EMO_LAUGH
+    elif re.search(r"❤|😍|حب|عشق|love|beautiful|جميل|روعه|روعة|حلو", low):
+        pool = _EMO_LOVE
+    else:
+        pool = _EMO_FIRE
+    reply = pool[(c.id or 0) % len(pool)]
+    return {"should_reply": True, "reply": reply, "uses_facts": [], "needs_owner": False,
+            "reason": "light comment - emoji reply (emoji-first mode)", "generator": "deterministic:emoji_first"}
+
+
 def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding") -> tuple[dict, float]:
     """Return ({should_reply, reply, needs_owner, reason, generator}, cost)."""
     from .. import settings as _st
@@ -140,6 +178,9 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
                      "reason": "GIF/sticker comment - short emoji reply", "generator": "deterministic:gif"}, 0.0)
         return ({"should_reply": False, "reply": "", "uses_facts": [], "needs_owner": False,
                  "reason": "GIF/sticker comment", "generator": "deterministic"}, 0.0)
+    ef = emoji_first_reply(db, c, u)
+    if ef:
+        return ef, 0.0
     media = db.get(Media, c.media_id) if c.media_id else None
     facts = facts_for_media(db, media)
     if ai.available(db, "comment_reply"):

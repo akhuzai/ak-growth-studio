@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.42 (unreleased)
+- Emoji-first replies: light comments (praise, jokes, greetings, no question) get a short emoji, no AI call. Questions, business and fact answers still get words. Setting `comments.emoji_first`.
+- Every comment we answer is liked too (unless spam, unsafe or negative).
+- Like sweep (inside `comment_sync`, at most every 10 min, 60 likes per run, newest first): likes every comment on every post that has no like yet, the owner's own comments included. Settings `comments.like_sweep`, `comments.like_sweep_days`.
+
 ## 2.0.41 - page-by-page check
 - Fix: "Momentum" alerts (and extra polling) fired for old posts: 80 of 94 alerts were for posts older than 30 days (up to 3.8 years). Only posts under 30 days, or a genuine second wave, can alert now. Test added.
 - Fix: while the AI credit is empty the app retried every skipped comment each 30 min and filled the activity log with failures. It now waits an hour after a "credit balance" failure. Test added.

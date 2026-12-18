@@ -158,6 +158,14 @@ def h_comment_sync(ctx: JobContext):
     relikes = retry_skipped_likes(ctx.db)
     if relikes:
         out["likes_requeued"] = relikes
+    try:
+        from ..comments.engine import like_sweep
+        swept = like_sweep(ctx.db)
+        if swept:
+            out["likes_swept"] = swept
+            ctx.log("Like sweep", result=f"{swept} recent comment(s) without a like queued for a like")
+    except Exception as e:  # noqa: BLE001
+        out["like_sweep_error"] = str(e)[:120]
     return out
 
 

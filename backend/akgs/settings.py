@@ -35,6 +35,9 @@ DEFAULTS: dict[str, Any] = {
     # "all": like every safe comment and reply to every comment that is not spam/abuse (owner request, 2.0.6);
     # "selective": the older behaviour (likes only for simple reactions, replies only when confident).
     "comments.reply_mode": "all",
+    "comments.emoji_first": True,      # light comments (praise, jokes, greetings) get a short emoji reply; words only for questions
+    "comments.like_sweep": True,       # every few minutes like recent comments that still have no like (owner's own included)
+    "comments.like_sweep_days": 3650,  # all posts, newest comments first
     "comments.reply_to_emoji": True,   # emoji-only comments get a short matching reply (e.g. 🫡 -> 🫡)
     "comments.reply_to_spam": False,
     "comments.reply_to_gif": True,     # GIF/sticker comments (no text) get a like and a short emoji reply   # generic promo spam; scams/phishing are never answered

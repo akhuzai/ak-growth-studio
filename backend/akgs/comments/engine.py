@@ -210,6 +210,61 @@ def retry_skipped_likes(db: Session, hours: int = 48, limit: int = 200) -> int:
     return n
 
 
+NO_LIKE_DECISIONS = ("flag_spam", "recommend_moderation", "escalate", "monitor", "ask_owner")
+
+
+def _like_allowed(db: Session) -> bool:
+    return bool(settings.get(db, "comments.auto_like") and policy.evaluate(db, "like_comment").allowed
+                and igacct.cap_ok(db, "comment_likes"))
+
+
+def like_after_reply(db: Session, c: Comment) -> bool:
+    """Owner 19 Dec 2026: every comment we answer is liked too, unless it was spam/unsafe/hostile on purpose."""
+    if c.like_status in ("liked", "queued") or c.deleted or c.hidden or c.decision in NO_LIKE_DECISIONS:
+        return False
+    if c.sentiment == "negative" or c.risk in ("high", "elevated") or not _like_allowed(db):
+        return False
+    if queue_action(db, c, "like", {}, delay_s=5):
+        c.like_status = "queued"
+        return True
+    return False
+
+
+_LAST_SWEEP = {"t": None}
+
+
+def like_sweep(db: Session, force: bool = False, limit: int = 60) -> int:
+    """Like every comment on every post (newest first; the owner's own comments too) that still has no like.
+    Skips spam, unsafe, negative and deleted ones. Runs at most every 10 minutes; each like is an idempotent action."""
+    if not settings.get(db, "comments.like_sweep") or not _like_allowed(db):
+        return 0
+    now = utcnow()
+    if not force and _LAST_SWEEP["t"] and (now - _LAST_SWEEP["t"]).total_seconds() < 600:
+        return 0
+    _LAST_SWEEP["t"] = now
+    days = max(1, int(settings.get(db, "comments.like_sweep_days") or 4))
+    since = now - timedelta(days=days)
+    n = 0
+    rows = (db.query(Comment).filter(Comment.like_status.in_(("none", "skipped", "failed")), Comment.deleted.is_(False),
+                                     Comment.hidden.is_(False), Comment.timestamp >= since)
+            .order_by(Comment.timestamp.desc()).limit(limit * 3).all())
+    for c in rows:
+        if n >= limit:
+            break
+        if c.decision in NO_LIKE_DECISIONS or c.sentiment == "negative" or c.risk in ("high", "elevated"):
+            continue
+        if c.intent in ("spam", "scam"):
+            continue
+        if queue_action(db, c, "like", {}, delay_s=0):
+            c.like_status = "queued"
+            n += 1
+    if n:
+        from ..jobs.core import enqueue
+        enqueue(db, "comment_action_execute", {}, priority=9, dedupe_key="sched:action_executor")
+    db.commit()
+    return n
+
+
 CATCH_UP_MAX_HOURS = 24 * 365 * 10
 
 
@@ -816,6 +871,10 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
                     db.add(ReplyRecord(ig_comment_id=rid, parent_ig_id=c.ig_comment_id,
                                        text=text, provenance="ai", ai_action_id=a.id))
                 c.reply_status = "posted"
+                try:
+                    like_after_reply(db, c)
+                except Exception:  # noqa: BLE001 - the like is a bonus, never fail the reply
+                    pass
             elif a.action == "like":
                 style = settings.get(db, "ig.like_endpoint_style")
                 client.like_comment(acct.ig_user_id, c.ig_comment_id, style)

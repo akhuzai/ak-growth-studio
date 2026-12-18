@@ -551,3 +551,37 @@ def test_no_ai_fallback_never_writes_words(db, cfg):
     for intent in ("compliment", "booking_inquiry", "location_question"):
         d = reply.fallback(db, c, {"intent": intent, "language": "en", "confidence": 0.9}, {"location": "BIC"})
         assert d["reply"] == "" and d["should_reply"] is False
+
+
+def test_emoji_first_and_like_sweep(db, connected):
+    """19 Dec 2026: light comments get an emoji (no AI); questions do not; recent unliked comments, the owner's own
+    included, are liked by the sweep; spam and negative ones are not."""
+    from datetime import timedelta
+    from akgs.comments import engine, reply
+    from akgs.models import CommentAction, utcnow
+    light = Comment(ig_comment_id="e1", text="ما شاء الله جميل", username="a", timestamp=utcnow(), id=7)
+    q = Comment(ig_comment_id="e2", text="شنو الكاميرا؟", username="b", timestamp=utcnow())
+    u = {"intent": "compliment", "sentiment": "positive", "risk": "low"}
+    d = reply.emoji_first_reply(db, light, u)
+    assert d and d["should_reply"] and d["generator"] == "deterministic:emoji_first" and not d["reply"].isascii()
+    assert reply.emoji_first_reply(db, q, {"intent": "camera_question", "sentiment": "neutral", "risk": "low"}) is None
+    assert reply.emoji_first_reply(db, q, u) is None  # a question mark always goes to the real reply path
+    settings.set_(db, "comments.emoji_first", False)
+    assert reply.emoji_first_reply(db, light, u) is None
+
+    now = utcnow()
+    rows = [Comment(ig_comment_id="s1", text="nice", timestamp=now - timedelta(hours=5), like_status="none"),
+            Comment(ig_comment_id="s2", text="my own reply", from_owner=True, timestamp=now - timedelta(hours=3), like_status="none"),
+            Comment(ig_comment_id="s3", text="old", timestamp=now - timedelta(days=9), like_status="none"),
+            Comment(ig_comment_id="s4", text="buy followers", timestamp=now, like_status="none", decision="flag_spam"),
+            Comment(ig_comment_id="s5", text="trash", timestamp=now, like_status="none", sentiment="negative"),
+            Comment(ig_comment_id="s6", text="done", timestamp=now, like_status="liked")]
+    db.add_all(rows)
+    db.commit()
+    for k, v in {"autopilot.enabled": True, "comments.autonomous": True, "comments.auto_like": True}.items():
+        settings.set_(db, k, v)
+    db.commit()
+    n = engine.like_sweep(db, force=True)
+    liked = {a.idempotency_key for a in db.query(CommentAction).filter(CommentAction.action == "like")}
+    assert n == 3 and liked == {"like:s1", "like:s2", "like:s3"}, (n, liked)  # all posts, old ones too
+    assert engine.like_sweep(db) == 0  # throttled: at most every 10 minutes
