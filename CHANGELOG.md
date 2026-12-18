@@ -340,3 +340,6 @@ First complete build.
 - `policy.py`: likes-per-hour ceiling raised 1500 -> 3000 (installer only; takes effect with the next installer).
 
 - Live dashboard also served by the backend at `/api/comments/live-page` (+ `live.js`) so it works without an installer; `fetch_ui` now uses httpx (the bundled urllib failed CA verification on the Mac, which blocked UI bundles) - needs the next installer.
+
+## 2.0.44
+- Installer: everything from the 2.0.43 live-dashboard patches (live page `/api/comments/live-page` updating every second, `/api/comments/progress`, likes ceiling 3000 in policy.py) plus the UI-bundle download fix (httpx CA bundle) so Developer-page UI bundles can load from GitHub. UI bundle `live-dashboard` (sidebar page) can be proposed after this installer.
