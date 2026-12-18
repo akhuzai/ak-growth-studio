@@ -77,65 +77,72 @@ def comments(filter: str | None = None, limit: int = 50, offset: int = 0, media_
 LIVE_HTML = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Live Dashboard</title>
 <style>
-body{margin:0;background:#0d1016;color:#e8eaf0;font:15px system-ui,sans-serif}main{max-width:1100px;margin:0 auto;padding:20px}
-h1{font-size:22px;margin:0 0 4px}.sub{color:#8b93a7;font-size:13px;margin-bottom:18px}
-section{background:#151a23;border:1px solid #232a38;border-radius:12px;padding:16px;margin-bottom:14px}
-h2{font-size:15px;margin:0 0 12px}.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
-.c{background:#0f131b;border:1px solid #232a38;border-radius:10px;padding:12px}.c b{display:block;font-size:30px;font-variant-numeric:tabular-nums;margin:4px 0}
-.c small{color:#8b93a7;display:block;line-height:1.5}.l{color:#8b93a7;font-size:12px}
-.bar{height:12px;background:#000;border-radius:9px;overflow:hidden;margin-top:12px}.bar i{display:block;height:100%;background:#e0414f;transition:width 1s}
-.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#4ade80;margin-inline-end:8px;animation:pl 1s infinite}@keyframes pl{50%{opacity:.2}}.f{animation:fl .9s}@keyframes fl{0%{color:#4ade80;transform:scale(1.1)}100%{transform:none}}.c b{transition:color .3s}.eta{margin-top:10px}.ok{color:#4ade80}.bad{color:#f87171}
-</style><main><h1><span class="dot"></span>Live Dashboard · لوحة مباشرة</h1>
-<div class="sub">Refreshes every second from the app's own records. · تتحدث كل ثانية من سجلات البرنامج <span id="t"></span></div>
-<section><h2>Likes · اللايكات <span id="lf" class="l"></span></h2><div class="g">
-<div class="c"><span class="l">Waiting · باقي</span><b id="lq">0</b><small>Likes still in the queue. Goes down while the app works. · لايكات لسه ما انعطت</small></div>
-<div class="c"><span class="l">Done, total · انعطى كله</span><b id="ld">0</b><small>Every like sent since the app started. · كل اللايكات من البداية</small></div>
-<div class="c"><span class="l">Last hour · آخر ساعة</span><b id="lh">0</b><small>Likes sent in the past 60 minutes. · آخر ٦٠ دقيقة</small></div>
-<div class="c"><span class="l">Speed now · السرعة</span><b id="lr">0</b><small id="ll">Likes per hour. · لايك بالساعة</small></div></div>
-<div class="bar"><i id="lb" style="width:0"></i></div>
-<div class="eta">Progress · التقدم: <b id="lp">0%</b> &nbsp;|&nbsp; Time left, roughly · الوقت المتبقي تقريباً: <b id="le">–</b>
-<div class="l">Waiting ÷ current speed. It changes if the speed changes. · المتبقي ÷ السرعة الحالية</div></div></section>
-<section><h2>Replies · الردود <span id="rf" class="l"></span></h2><div class="g">
-<div class="c"><span class="l">Waiting · باقي</span><b id="rq">0</b><small>Replies in the queue. · ردود تنتظر</small></div>
-<div class="c"><span class="l">Sent, total · انرسل كله</span><b id="rd">0</b><small>Every reply sent so far. · كل الردود</small></div>
-<div class="c"><span class="l">Last hour · آخر ساعة</span><b id="rh">0</b><small>Replies sent in the past 60 minutes. · آخر ٦٠ دقيقة</small></div>
-<div class="c"><span class="l">Speed now · السرعة</span><b id="rr">0</b><small id="rl">Replies per hour. · رد بالساعة</small></div></div>
-<div class="bar"><i id="rb" style="width:0"></i></div>
-<div class="l" style="margin-top:8px">Without Anthropic credit the app sends emoji replies only. · بدون رصيد Anthropic يرد بإيموجي بس</div></section>
-<section><h2>Comments · الكومنتات</h2><div class="g">
-<div class="c"><span class="l">Received 24h · وصلت</span><b id="s1">0</b><small>New comments from people today. · كومنتات جديدة</small></div>
-<div class="c"><span class="l">Needs you · تحتاجك</span><b id="s2">0</b><small>Left for you to decide. · ينتظرون قرارك</small></div>
-<div class="c"><span class="l">Questions · أسئلة</span><b id="s3">0</b><small>Comments that ask something. · فيها سؤال</small></div>
-<div class="c"><span class="l">Failed 24h · فشلت</span><b id="s4">0</b><small>Actions that errored or were refused. · عمليات فشلت</small></div></div></section>
-<section><h2>App health · صحة البرنامج</h2><div id="hl">…</div><div class="l">From the Account Health check. · من صفحة Account Health</div></section></main>
-<script src="/api/comments/live.js"></script></html>"""
+body{margin:0;background:#0d1016;color:#e8eaf0;font:15px system-ui,sans-serif}main{max-width:1150px;margin:0 auto;padding:18px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+h1{font-size:21px;margin:0}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#4ade80;margin-inline-end:8px;animation:pl 1s infinite}@keyframes pl{50%{opacity:.2}}
+button{background:#e0414f;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-size:14px;cursor:pointer}button:disabled{opacity:.5}
+.l{color:#8b93a7;font-size:12px}.ok{color:#4ade80}.bad{color:#f87171}
+.rings{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;margin-bottom:12px}
+.box{background:#151a23;border:1px solid #232a38;border-radius:14px;padding:16px;text-align:center}
+.ring{position:relative;width:170px;height:170px;margin:0 auto 10px}.ring svg{width:170px;height:170px;transform:rotate(-90deg)}
+.ring .bg{stroke:#232a38}.ring .fg{stroke:#e0414f;stroke-linecap:round;transition:stroke-dashoffset .8s}.ring .sp{stroke:#4ade80;animation:sp 1.6s linear infinite;transform-origin:50% 50%}.ring .off{animation:none;opacity:0}
+@keyframes sp{to{transform:rotate(360deg)}}
+.ring .mid{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}.mid b{font-size:30px;font-variant-numeric:tabular-nums}
+.box h2{font-size:15px;margin:0 0 8px}.row{display:flex;justify-content:space-between;font-size:13px;padding:3px 0;color:#c4c9d6}.row b{font-variant-numeric:tabular-nums}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:12px}
+.t{background:#151a23;border:1px solid #232a38;border-radius:12px;padding:12px}.t .h{display:flex;align-items:center;gap:8px;font-size:13px;color:#c4c9d6}
+.s{width:10px;height:10px;border-radius:50%;background:#4ade80}.s.busy{background:none;border:2px solid #4ade80;border-top-color:transparent;animation:sp 0.8s linear infinite}.s.old{background:#f59e0b}
+.t b{display:block;font-size:26px;margin:6px 0 2px;font-variant-numeric:tabular-nums}.f{animation:fl .9s}@keyframes fl{0%{color:#4ade80;transform:scale(1.1)}100%{transform:none}}
+.log{background:#151a23;border:1px solid #232a38;border-radius:12px;padding:10px 12px}.log h2{font-size:15px;margin:0 0 8px}
+.ln{display:flex;gap:10px;font:12.5px ui-monospace,monospace;padding:3px 0;border-top:1px solid #1d2330}.ln:first-of-type{border-top:0}.ln i{color:#8b93a7;font-style:normal;white-space:nowrap}.ln .a{color:#8b93a7;margin-inline-start:auto;white-space:nowrap}
+</style><main>
+<div class="top"><div><h1><span class="dot"></span>Live Dashboard · لوحة مباشرة</h1><div class="l">Updates about every half second, straight from the app's own records. · تتحدث أقل من ثانية <span id="t"></span></div></div>
+<div><button id="rf">Refresh now · رفرش الحين</button><div class="l" id="rm" style="margin-top:4px"></div></div></div>
+<div class="rings">
+<div class="box"><h2>Likes · اللايكات</h2><div class="ring"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="42" fill="none" stroke-width="8"/><circle class="fg" id="r1" cx="50" cy="50" r="42" fill="none" stroke-width="8" stroke-dasharray="263.9" stroke-dashoffset="263.9"/><circle class="sp" id="s1" cx="50" cy="50" r="47" fill="none" stroke-width="1.5" stroke-dasharray="20 276"/></svg><div class="mid"><b id="p1">0%</b><span class="l">done · انعطى</span></div></div>
+<div class="row"><span>Waiting · باقي</span><b id="lq">0</b></div><div class="row"><span>Last hour · آخر ساعة</span><b id="lh">0</b></div><div class="row"><span>Time left · الوقت المتبقي</span><b id="le">–</b></div></div>
+<div class="box"><h2>Replies · الردود</h2><div class="ring"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="42" fill="none" stroke-width="8"/><circle class="fg" id="r2" cx="50" cy="50" r="42" fill="none" stroke-width="8" stroke-dasharray="263.9" stroke-dashoffset="263.9"/><circle class="sp" id="s2" cx="50" cy="50" r="47" fill="none" stroke-width="1.5" stroke-dasharray="20 276"/></svg><div class="mid"><b id="p2">0%</b><span class="l">sent · انرسل</span></div></div>
+<div class="row"><span>Waiting · باقي</span><b id="rq">0</b></div><div class="row"><span>Last hour · آخر ساعة</span><b id="rh">0</b></div><div class="row"><span>Time left · الوقت المتبقي</span><b id="re">–</b></div></div>
+<div class="box"><h2>Like speed · سرعة اللايكات</h2><div class="ring"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="42" fill="none" stroke-width="8"/><circle class="fg" id="r3" cx="50" cy="50" r="42" fill="none" stroke-width="8" stroke-dasharray="263.9" stroke-dashoffset="263.9"/><circle class="sp" id="s3" cx="50" cy="50" r="47" fill="none" stroke-width="1.5" stroke-dasharray="20 276"/></svg><div class="mid"><b id="p3">0</b><span class="l">per hour · بالساعة</span></div></div>
+<div class="row"><span>Limit · الحد</span><b id="lm">0</b></div><div class="row"><span>Used · المستخدم</span><b id="us">0%</b></div><div class="row"><span>Failed this hour · فشلت</span><b id="fl">0</b></div></div></div>
+<div class="tiles">
+<div class="t"><div class="h"><span class="s" id="d1"></span>Checks comments · يفحص الكومنتات</div><b id="n1">0</b><div class="l" id="a1">New in 24h · جديد آخر ٢٤ ساعة</div></div>
+<div class="t"><div class="h"><span class="s" id="d2"></span>New likes sent · لايكات جديدة</div><b id="n2">0</b><div class="l" id="a2">last 24h · آخر ٢٤ ساعة</div></div>
+<div class="t"><div class="h"><span class="s" id="d3"></span>Replies sent · ردود جديدة</div><b id="n3">0</b><div class="l" id="a3">last 24h · آخر ٢٤ ساعة</div></div>
+<div class="t"><div class="h"><span class="s" id="d4"></span>Checks posts · يفحص البوستات</div><b id="n4">–</b><div class="l" id="a4"></div></div>
+<div class="t"><div class="h"><span class="s" id="d5"></span>Needs you · تحتاجك</div><b id="n5">0</b><div class="l">Left for you to decide · ينتظر قرارك</div></div>
+<div class="t"><div class="h"><span class="s" id="d6"></span>App health · الصحة</div><b id="n6" style="font-size:18px">…</b><div class="l">Account Health check</div></div></div>
+<div class="log"><h2>Log · السجل <span class="l">newest first · الأحدث فوق</span></h2><div id="lg"></div></div>
+</main><script src="/api/comments/live.js"></script></html>"""
 
 LIVE_JS = """(function(){
-var cur={};
-function el(i){return document.getElementById(i)}
-function fmt(v){return Number(v).toLocaleString('en')}
-function count(id,to){if(to==null)return;var e=el(id),from=cur[id]||0,t0=performance.now();if(cur[id]!==undefined&&cur[id]!==to){e.classList.remove('f');void e.offsetWidth;e.classList.add('f')}cur[id]=to;
- (function step(t){var k=Math.min(1,(t-t0)/1100),v=Math.round(from+(to-from)*(1-Math.pow(1-k,3)));e.textContent=fmt(v);if(k<1)requestAnimationFrame(step)})(t0)}
-function hrs(h){if(h==null)return '–';if(h<1)return Math.max(1,Math.round(h*60))+' min · دقيقة';if(h<48)return h.toFixed(1)+' h · ساعة';return (h/24).toFixed(1)+' days · يوم'}
-function part(P,x,y){var tot=P.done_total+P.queued;return tot?P.done_total/tot*100:100}
-async function j(u){var r=await fetch(u,{credentials:'same-origin'});if(!r.ok)throw new Error(u+' '+r.status);return r.json()}
-async function tick(){
- try{var p=await j('/api/comments/progress');
-  var L=p.like,R=p.reply;
-  count('lq',L.queued);count('ld',L.done_total);count('lh',L.done_1h);count('lr',L.rate_per_hour);
-  count('rq',R.queued);count('rd',R.done_total);count('rh',R.done_1h);count('rr',R.rate_per_hour);
-  el('ll').textContent='Likes per hour (limit '+L.limit_per_hour+'/h) · لايك بالساعة';
-  el('rl').textContent='Replies per hour (limit '+R.limit_per_hour+'/h) · رد بالساعة';
-  var lp=part(L),rp=part(R);el('lb').style.width=Math.max(.5,lp)+'%';el('rb').style.width=Math.max(.5,rp)+'%';
-  el('lp').textContent=lp.toFixed(1)+'%';el('le').textContent=hrs(L.eta_hours);
-  el('lf').textContent=L.failed_1h?(L.failed_1h+' failed this hour'):'no failures this hour';el('lf').className='l '+(L.failed_1h?'bad':'ok');
-  el('t').textContent=' · '+new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Bahrain'})+' Bahrain';
- }catch(e){el('t').textContent=' · '+e.message}
-}
-async function stats(){try{var s=await j('/api/comments/stats');count('s1',s.last_24h.received);count('s2',s.needs_attention);count('s3',s.counts.questions);count('s4',s.failed_24h)}catch(e){}}
-async function health(){try{var h=await j('/api/health'),n=(h.verified_problems||[]).length;
- el('hl').innerHTML=n?('<span class="bad">'+n+' verified problems · مشاكل مؤكدة</span>'):'<span class="ok">No verified problems · ما فيه مشاكل مؤكدة</span>'}catch(e){}}
-tick();stats();health();setInterval(tick,1000);setInterval(stats,4000);setInterval(health,30000);
+var cur={},busy={};function el(i){return document.getElementById(i)}function fmt(v){return Number(v).toLocaleString('en')}
+function set(id,to){var e=el(id);if(!e)return;if(cur[id]!==undefined&&cur[id]!==to){e.classList.remove('f');void e.offsetWidth;e.classList.add('f')}cur[id]=to;e.textContent=typeof to==='number'?fmt(to):to}
+function hrs(h){if(h==null)return '–';if(h<1)return Math.max(1,Math.round(h*60))+' min · د';if(h<48)return h.toFixed(1)+' h · س';return (h/24).toFixed(1)+' d · يوم'}
+function ago(t){if(!t)return '–';var s=Math.max(0,Math.round((Date.now()-new Date(t).getTime())/1000));return s<60?s+'s · ث':s<3600?Math.round(s/60)+'m · د':Math.round(s/3600)+'h · س'}
+function ring(id,pct){el(id).style.strokeDashoffset=263.9*(1-Math.max(0,Math.min(100,pct))/100)}
+async function j(u,o){var r=await fetch(u,Object.assign({credentials:'same-origin'},o||{}));if(!r.ok)throw new Error(u+' '+r.status);return r.json()}
+var run={};function loop(name,ms,fn){async function go(){if(run[name])return;run[name]=1;try{await fn()}catch(e){el('t').textContent=' · '+e.message}run[name]=0}go();setInterval(go,ms)}
+function pct(P){var t=P.done_total+P.queued;return t?P.done_total/t*100:100}
+loop('p',500,async function(){var p=await j('/api/comments/progress'),L=p.like,R=p.reply;
+ var a=pct(L),b=pct(R);ring('r1',a);ring('r2',b);set('p1',a.toFixed(1)+'%');set('p2',b.toFixed(1)+'%');
+ set('lq',L.queued);set('lh',L.done_1h);set('le',hrs(L.eta_hours));set('rq',R.queued);set('rh',R.done_1h);set('re',hrs(R.eta_hours));
+ var u=L.limit_per_hour?L.rate_per_hour/L.limit_per_hour*100:0;ring('r3',u);set('p3',L.rate_per_hour);set('lm',L.limit_per_hour);set('us',Math.round(u)+'%');set('fl',L.failed_1h);
+ el('s1').classList.toggle('off',!L.queued);el('s2').classList.toggle('off',!R.queued);el('s3').classList.toggle('off',!L.rate_per_hour);
+ el('t').textContent=' · '+new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Bahrain'})+' Bahrain'});
+loop('s',1000,async function(){var s=await j('/api/comments/stats');set('n1',s.last_24h.received);set('n2',s.last_24h.liked);set('n3',s.last_24h.replied);set('n5',s.needs_attention)});
+loop('u',1000,async function(){var u=await j('/api/last-update');
+ function dot(id,x,t){var e=el(id);e.className='s'+(x&&x.busy?' busy':(t&&Date.now()-new Date(t).getTime()>1800000?' old':''))}
+ dot('d1',u.comments,u.comments&&u.comments.at);el('a1').textContent='checked '+ago(u.comments&&u.comments.at)+' ago · آخر فحص — new in 24h · جديد';
+ dot('d2',u.likes_replies,u.last_like_at);dot('d3',u.likes_replies,u.last_reply_at);dot('d4',u.posts,u.posts&&u.posts.at);dot('d5',null,null);
+ el('a2').textContent='last like '+ago(u.last_like_at)+' ago · آخر لايك';el('a3').textContent='last reply '+ago(u.last_reply_at)+' ago · آخر رد';
+ set('n4',ago(u.posts&&u.posts.at));el('a4').textContent=u.posts&&u.posts.busy?'checking now… · يفحص الحين':'since the last check · من آخر فحص'});
+loop('g',1000,async function(){var d=await j('/api/activity?limit=30');el('lg').innerHTML=d.items.map(function(x){
+ var c=x.status==='ok'?'ok':(x.status==='failed'?'bad':'');var t=new Date(x.ts.indexOf('Z')>0?x.ts:x.ts+'Z').toLocaleTimeString('en-GB',{timeZone:'Asia/Bahrain'});
+ return '<div class="ln"><i>'+t+'</i><span class="'+c+'">'+(x.status||'')+'</span><span>'+String(x.task||'').replace(/</g,'&lt;')+'</span><span class="a">'+String(x.agent||'').replace(/</g,'&lt;')+'</span></div>'}).join('')});
+loop('h',30000,async function(){var h=await j('/api/health'),n=(h.verified_problems||[]).length;var e=el('n6');e.textContent=n?n+' problems':'OK · سليم';e.className=n?'bad':'ok'});
+el('rf').onclick=async function(){var b=el('rf');b.disabled=true;try{var c=(await j('/api/auth/state')).csrf;var r=await j('/api/refresh-all',{method:'POST',headers:{'X-CSRF-Token':c}});
+ el('rm').textContent='✓ checking now: '+(r.queued.concat(r.already_running)).length+' jobs · قاعد يفحص'}catch(e){el('rm').textContent=e.message}setTimeout(function(){b.disabled=false},3000)};
 })();"""
 
 

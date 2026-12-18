@@ -109,3 +109,5 @@ See CLAUDE.md → Commands.
 - 2.0.40: Developer page / hot patches (backend only). Not yet exercised on the real packaged app: verify the akgs_src copy and the overlay import in the PyInstaller build after install.
 
 - Live Dashboard page + /api/comments/progress shipped as hot patch + UI bundle `live-dashboard`. Likes ceiling 3000 in policy.py waits for the next installer.
+
+- 2.0.44 installer: live dashboard v2 + httpx fix for UI-bundle download + likes ceiling 3000. UI bundle `live-dashboard` is repacked for the sidebar page (propose-ui works only after 2.0.44 is installed).

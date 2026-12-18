@@ -259,3 +259,5 @@ Hotpatch tests: UI bundle checks (bad types, traversal, messaging API, missing i
 - Live dashboard patch: 164 passed (added `test_comment_progress_counters`).
 
 - Added `test_live_dashboard_page_is_served`; hotpatch + v2010 tests pass.
+
+- 2.0.44 candidate: 165 passed.
