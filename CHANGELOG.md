@@ -344,3 +344,4 @@ First complete build.
 ## 2.0.44
 - Installer: everything from the 2.0.43 live-dashboard patches (live page `/api/comments/live-page` updating every second, `/api/comments/progress`, likes ceiling 3000 in policy.py) plus the UI-bundle download fix (httpx CA bundle) so Developer-page UI bundles can load from GitHub. UI bundle `live-dashboard` (sidebar page) can be proposed after this installer.
 - Live dashboard v2 (in 2.0.44): animated rings (likes, replies, like speed), status tiles with last-check times, Refresh-now button, live log; polls every 0.5-1 s. Live Dashboard is first in the sidebar.
+- Live dashboard rings show the number left and the percent left; the sidebar page (React) now has the same rings, tiles, Refresh button and log as the standalone page.
