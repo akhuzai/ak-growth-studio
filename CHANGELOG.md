@@ -350,3 +350,6 @@ First complete build.
 - Instagram refused likes as "abusive / not allowed" after ~15,000 likes (4,600 in 24 h). Cause: likes queued by Like scan / Catch up / Like sweep skipped the hourly cap and the circuit breaker.
 - Now every like (owner-queued too) obeys the hourly cap, a new daily cap `comments.max_likes_per_day` (default 1000) and the breaker. When Instagram answers "abusive / disallowed" the breaker pauses likes for 6 hours instead of 1.
 - Automation Settings shows "Max likes / day" (UI bundle / next installer). Tests: 166 passed.
+
+## 2.0.45
+- Installer with everything: live dashboard (first in the sidebar), likes obey hourly/daily caps and the breaker, 6 h pause on Instagram action blocks, "Max likes / day" field, UI-bundle download fix. Replaces 2.0.44, which was built before the like-limit fix.
