@@ -30,6 +30,7 @@ DEFAULTS: dict[str, Any] = {
     "comments.max_replies_per_thread": 2,
     "comments.max_ai_replies_per_hour": 40,
     "comments.max_likes_per_hour": 120,
+    "comments.max_likes_per_day": 1000,  # a hard daily ceiling for likes (Instagram refused likes after ~4,600 in a day, 2026-12-19)
     "comments.max_ai_replies_per_day": 600,
     "comments.min_confidence_to_reply": 0.75,
     # "all": like every safe comment and reply to every comment that is not spam/abuse (owner request, 2.0.6);

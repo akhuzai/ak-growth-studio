@@ -345,3 +345,8 @@ First complete build.
 - Installer: everything from the 2.0.43 live-dashboard patches (live page `/api/comments/live-page` updating every second, `/api/comments/progress`, likes ceiling 3000 in policy.py) plus the UI-bundle download fix (httpx CA bundle) so Developer-page UI bundles can load from GitHub. UI bundle `live-dashboard` (sidebar page) can be proposed after this installer.
 - Live dashboard v2 (in 2.0.44): animated rings (likes, replies, like speed), status tiles with last-check times, Refresh-now button, live log; polls every 0.5-1 s. Live Dashboard is first in the sidebar.
 - Live dashboard rings show the number left and the percent left; the sidebar page (React) now has the same rings, tiles, Refresh button and log as the standalone page.
+
+## 2.0.44 hot patch: likes obey the limits (2026-12-19)
+- Instagram refused likes as "abusive / not allowed" after ~15,000 likes (4,600 in 24 h). Cause: likes queued by Like scan / Catch up / Like sweep skipped the hourly cap and the circuit breaker.
+- Now every like (owner-queued too) obeys the hourly cap, a new daily cap `comments.max_likes_per_day` (default 1000) and the breaker. When Instagram answers "abusive / disallowed" the breaker pauses likes for 6 hours instead of 1.
+- Automation Settings shows "Max likes / day" (UI bundle / next installer). Tests: 166 passed.

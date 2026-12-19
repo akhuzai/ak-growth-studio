@@ -673,6 +673,16 @@ POLICY_FOR = {"like": "like_comment", "unlike": "unlike_comment", "reply": "repl
 HOURLY_SETTING = {"like": "comments.max_likes_per_hour", "reply": "comments.max_ai_replies_per_hour"}
 
 
+BLOCK_PAUSE_HOURS = 6
+
+
+def like_day_cap(db: Session) -> int:
+    try:
+        return int(settings.get(db, "comments.max_likes_per_day") or 1000)
+    except (TypeError, ValueError):
+        return 1000
+
+
 def breaker_open(db: Session, action: str) -> bool:
     until = settings.get(db, f"breaker.{action}")
     return bool(until and datetime.fromisoformat(until) > utcnow())
@@ -683,11 +693,16 @@ def _trip_breaker_if_needed(db: Session, action: str) -> None:
     recent = (db.query(CommentAction).filter(CommentAction.action == action, CommentAction.executed_at >= since)
               .order_by(CommentAction.executed_at.desc()).limit(5).all())
     if len(recent) == 5 and all(a.status == "failed" for a in recent):
-        until = utcnow() + timedelta(hours=1)
+        # Instagram said the action itself is "abusive / not allowed" (an action block): pausing for an hour and
+        # trying again only makes it worse, so wait much longer (2026-12-19: 3,167 likes were refused this way).
+        blocked = any(w in str(a.error or "").lower() for a in recent for w in ("abusive", "disallowed", "action block", "temporarily blocked"))
+        hours = BLOCK_PAUSE_HOURS if blocked else 1
+        until = utcnow() + timedelta(hours=hours)
         settings.set_(db, f"breaker.{action}", until.isoformat())
-        activity.notify(db, "circuit_breaker", f"Automatic {action}s paused for 1 hour",
-                        "5 consecutive failures - paused automatically. See Account Health.", level="warning",
-                        dedupe_key=f"breaker:{action}", dedupe_hours=1)
+        activity.notify(db, "circuit_breaker", f"Automatic {action}s paused for {hours} hour{'s' if hours != 1 else ''}",
+                        ("Instagram refused the action as abusive / not allowed - paused automatically to protect the account."
+                         if blocked else "5 consecutive failures - paused automatically.") + " See Account Health.", level="warning",
+                        dedupe_key=f"breaker:{action}", dedupe_hours=hours)
         activity.log(db, "account_health", f"Circuit breaker opened for {action}", "warn")
 
 
@@ -711,6 +726,10 @@ def _left(db: Session, action: str, now) -> int:
         done_day = db.query(CommentAction).filter(CommentAction.action == "reply", CommentAction.status == "done",
                                                   CommentAction.executed_at >= now - timedelta(days=1)).count()
         left = min(left, int(settings.get(db, "comments.max_ai_replies_per_day")) - done_day)
+    if action == "like":
+        done_day = db.query(CommentAction).filter(CommentAction.action == "like", CommentAction.status == "done",
+                                                  CommentAction.executed_at >= now - timedelta(days=1)).count()
+        left = min(left, like_day_cap(db) - done_day)
     return max(0, left)
 
 
@@ -761,7 +780,7 @@ def pick_due(db: Session, now, limit: int = 25) -> list[CommentAction]:
             .filter(CommentAction.status == "queued", CommentAction.not_before <= now))
     newest = case((Comment.timestamp >= fresh_since, 0), else_=1)
     out = base.filter(CommentAction.action.in_(("hide", "unhide", "unlike"))).order_by(CommentAction.id).limit(limit).all()
-    owner = base.filter(CommentAction.initiated_by == "owner", CommentAction.action.in_(("like", "reply"))) \
+    owner = base.filter(CommentAction.initiated_by == "owner", CommentAction.action == "reply") \
         .order_by(CommentAction.id).limit(limit).all()
     out += [a for a in owner if a not in out]
     fresh_part, old_part = [], []
@@ -769,7 +788,9 @@ def pick_due(db: Session, now, limit: int = 25) -> list[CommentAction]:
         room = min(_left(db, action, now), limit)
         if room <= 0:
             continue
-        q = base.filter(CommentAction.action == action, CommentAction.initiated_by != "owner")
+        q = base.filter(CommentAction.action == action)
+        if action == "reply":
+            q = q.filter(CommentAction.initiated_by != "owner")
         fresh = q.filter(Comment.timestamp >= fresh_since).order_by(Comment.timestamp.desc()).limit(room).all()
         fresh_part += fresh
         room -= len(fresh)
@@ -844,10 +865,11 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
             a.status, a.cancel_reason = "cancelled", "comment deleted"
             stats["cancelled"] += 1
             continue
-        if breaker_open(db, a.action) and not owner_initiated:
+        limited = (not owner_initiated) or a.action == "like"   # likes queued by Like scan / Catch up obey the limits too
+        if breaker_open(db, a.action) and limited:
             stats["deferred"] += 1
             continue
-        if a.action in HOURLY_SETTING and not owner_initiated:
+        if a.action in HOURLY_SETTING and limited:
             hour_ago = now - timedelta(hours=1)
             done_hour = db.query(CommentAction).filter(CommentAction.action == a.action, CommentAction.status == "done",
                                                        CommentAction.executed_at >= hour_ago).count()
@@ -855,6 +877,13 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
                 a.not_before = now + timedelta(minutes=10)
                 stats["deferred"] += 1
                 continue
+            if a.action == "like":
+                done_day = db.query(CommentAction).filter(CommentAction.action == "like", CommentAction.status == "done",
+                                                          CommentAction.executed_at >= now - timedelta(days=1)).count()
+                if done_day >= like_day_cap(db):
+                    a.not_before = now + timedelta(hours=1)
+                    stats["deferred"] += 1
+                    continue
             if a.action == "reply":
                 day_ago = now - timedelta(days=1)
                 done_day = db.query(CommentAction).filter(CommentAction.action == "reply", CommentAction.status == "done",

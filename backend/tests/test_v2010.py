@@ -665,3 +665,32 @@ def test_live_dashboard_page_is_served(client):
     js = client.get("/api/comments/live.js")
     assert js.status_code == 200 and "javascript" in js.headers["content-type"] and "/api/comments/progress" in js.text
     assert client.get("/api/comments/progress").status_code == 200
+
+
+def test_owner_queued_likes_obey_limits_and_block_pause(db):
+    """2026-12-19: Instagram refused thousands of likes because Like scan / Catch up likes skipped the hourly cap and the breaker."""
+    from datetime import timedelta
+    from akgs.comments import engine
+    from akgs.models import CommentAction, utcnow
+    now = utcnow()
+    settings.set_(db, "comments.max_likes_per_hour", 3)
+    settings.set_(db, "comments.max_likes_per_day", 5)
+    c = Comment(ig_comment_id="L0", text="x", timestamp=now - timedelta(days=30))
+    db.add(c); db.flush()
+    for i in range(10):
+        db.add(CommentAction(comment_id=c.id, action="like", status="queued", initiated_by="owner", idempotency_key=f"o{i}"))
+    db.commit()
+    assert len(engine.pick_due(db, now + timedelta(seconds=30))) == 3            # the hourly cap applies to owner-queued likes too
+    for i in range(3):
+        db.add(CommentAction(comment_id=c.id, action="like", status="done", executed_at=now - timedelta(hours=3), idempotency_key=f"d{i}"))
+    db.commit()
+    assert engine._left(db, "like", now) == 2             # 5 per day - 3 done today
+    db.add_all([CommentAction(comment_id=c.id, action="like", status="failed", executed_at=now - timedelta(minutes=i),
+                              error="graph: The action attempted has been deemed abusive or is otherwise disallowed",
+                              idempotency_key=f"f{i}") for i in range(5)])
+    db.commit()
+    engine._trip_breaker_if_needed(db, "like")
+    assert engine.breaker_open(db, "like")
+    from datetime import datetime
+    until = datetime.fromisoformat(settings.get(db, "breaker.like"))
+    assert until > utcnow() + timedelta(hours=5)          # an action block pauses for hours, not one hour
