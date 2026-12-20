@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
-  Activity, BarChart3, Bell, Bot, Brain, Building2, CalendarDays, Camera, ClipboardList, Cpu, DollarSign, Dna, Film, FlaskConical,
-  Gauge, HardDrive, Home, LayoutGrid, Lock, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, RefreshCw,
-  Rocket, Search, Settings, Shield, Smartphone, Sparkles, Stethoscope, Sun, Target, TrendingUp, Type, Users, Wand2, Wrench,
+  Activity, BarChart3, Bell, Bot, Brain, Building2, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Film, FlaskConical, Gauge,
+  HardDrive, Home, LayoutGrid, Lock, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, RefreshCw, Repeat2, Rocket,
+  Search, Settings, Shield, Smartphone, Sparkles, Stethoscope, Sun, Target, TrendingUp, Type, Users, Wand2, Wrench,
 } from "lucide-react";
 import { api, post, setCsrf, useApi } from "./api";
 import { useI18n } from "./i18n";
@@ -17,7 +17,7 @@ const pages = {
   reels: P(() => import("./pages/Reels")), library: P(() => import("./pages/Library")), next: P(() => import("./pages/PublishNext")),
   editor: P(() => import("./pages/Editor")), captions: P(() => import("./pages/Captions")), dna: P(() => import("./pages/Dna")),
   calendar: P(() => import("./pages/Calendar")), trial: P(() => import("./pages/TrialReels")),
-  comments: P(() => import("./pages/Comments")), brain: P(() => import("./pages/Brain")), audience: P(() => import("./pages/Audience")), requests: P(() => import("./pages/Requests")),
+  comments: P(() => import("./pages/Comments")), crosspost: P(() => import("./pages/CrossPost")), brain: P(() => import("./pages/Brain")), audience: P(() => import("./pages/Audience")), requests: P(() => import("./pages/Requests")),
   voice: P(() => import("./pages/Voice")), chat: P(() => import("./pages/Chat")), trends: P(() => import("./pages/Trends")),
   competitors: P(() => import("./pages/Competitors")), experiments: P(() => import("./pages/Experiments")),
   planner: P(() => import("./pages/Planner")), sponsors: P(() => import("./pages/Sponsors")), reports: P(() => import("./pages/Reports")),
@@ -44,6 +44,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { to: "/studio", label: "Studio", icon: Building2, page: "studio" },
     { to: "/reels", label: "Reels", icon: Film, page: "reels", hint: "hook, skip rate, watch time" },
     { to: "/library", label: "Library", icon: LayoutGrid, page: "library" },
+    { to: "/crosspost", label: "Cross-post", icon: Repeat2, page: "crosspost", hint: "Instagram to YouTube and TikTok" },
     { to: "/captions", label: "Captions", icon: Type, page: "captions" },
     { to: "/trial", label: "Trial reels", icon: FlaskConical, page: "trial" },
     { to: "/viral", label: "Viral radar", icon: Radar, page: "viral" },

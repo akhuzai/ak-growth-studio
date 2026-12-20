@@ -1,5 +1,18 @@
 # Test results
 
+## Cross-post - 2026-12-21 (sandbox, before the owner's approval)
+- `tests/test_crosspost.py`: 17 new tests, all network mocked:
+  - the scan queues only Reels posted after the switch and past the wait; stories, trial reels and older Reels are left alone; Reels with Instagram music are held with a notification; a second scan queues nothing;
+  - switching on starts from now and keeps that moment while it stays on;
+  - YouTube: the metadata sent (title, tags, Autos & Vehicles, public, Instagram link, #Shorts), the whole file uploaded, never uploaded twice; an interrupted upload found on the channel is not re-uploaded; quota errors retry hours later; an expired Google grant stops and asks to reconnect;
+  - TikTok: inbox upload in chunks with the exact Content-Range values and chunk count, status SEND_TO_USER_INBOX -> "in your TikTok inbox" + notification; the PKCE challenge is the hex SHA-256; "too many pending drafts" waits 6 h;
+  - the Library original is used only for the same cut (not a longer one, not a landscape one); a music Reel with no Instagram file uses the original only when the owner presses Post;
+  - the gate: Autopilot off stops automatic posting but the owner's own press still works;
+  - the upload job runs through the job system as the Cross-poster agent and ends published;
+  - Upload-Post: Idempotency-Key, fields, async -> looked up later instead of uploading again;
+  - API: settings validation, a forged OAuth state is refused, secrets never appear in GET /api/crosspost, login required; no DM path in the new code.
+- Full suite: **207 passed** (190 before + 17). `npx tsc -b --noEmit` clean, `npm run build` ok.
+
 ## 2.0.10 — 2026-11-30 (GitHub Actions CI run 46415239780: success on Linux, macOS and Windows plus the frontend)
 - New tests in `tests/test_v2010.py`:
   - the stronger model is used only for comments that need reading, and the owner can switch it off;

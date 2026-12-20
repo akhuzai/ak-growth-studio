@@ -203,6 +203,7 @@ DEFAULT_SCHEDULES = [
     ("retention", "retention", 24 * 3600, 1),
     ("voice_learn", "voice_learn", 24 * 3600, 2),
     ("brain_pulse", "brain_pulse", 10 * 60, 5),  # v3: what is happening across all posts, pile-on warnings
+    ("crosspost_scan", "crosspost_scan", 10 * 60, 4),  # 2.0.46: new Reels -> YouTube / TikTok
     ("brain_learn", "brain_learn", 24 * 3600, 3),  # v3: outcomes -> lessons for approval, like speed recovery
     ("plan_generate", "plan_generate", 24 * 3600, 2),
     ("monthly_report", "report_generate", 30 * 24 * 3600, 1),

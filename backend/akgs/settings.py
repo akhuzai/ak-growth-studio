@@ -47,6 +47,22 @@ DEFAULTS: dict[str, Any] = {
     "comments.live_window_hours": 48,  # comments older than this at discovery are 'historical'
     "publishing.mode": "prepare_only",  # prepare_only | approved_queue | restricted_autopilot
     "publishing.trial_reels_allowed": False,
+    # 2.0.46 cross-post: Reels the owner posts on Instagram -> his YouTube (Shorts) and TikTok
+    "publishing.crosspost_enabled": False,
+    "publishing.crosspost_since": None,            # set when switched on: only Reels posted after this go out
+    "publishing.crosspost_youtube": True,
+    "publishing.crosspost_tiktok": True,
+    "publishing.crosspost_youtube_via": "youtube_api",   # youtube_api | upload_post
+    "publishing.crosspost_tiktok_via": "tiktok_app",     # tiktok_app (to the TikTok inbox) | upload_post
+    "publishing.crosspost_youtube_privacy": "public",
+    "publishing.crosspost_tiktok_privacy": None,         # Upload-Post only; None = the account default
+    "publishing.crosspost_tiktok_mode": "direct",        # Upload-Post only: direct | draft
+    "publishing.crosspost_delay_min": 15,                # wait after the Instagram post (a chance to delete a mistake)
+    "publishing.crosspost_music": "hold",                # Reels with Instagram music: hold | skip | post
+    "publishing.crosspost_include_trials": False,
+    "publishing.crosspost_uploadpost_user": None,
+    "publishing.crosspost_youtube_channel": {},
+    "publishing.crosspost_tiktok_account": {},
     "publishing.autopilot_policy": {
         "categories": [],
         "max_per_day": 1,

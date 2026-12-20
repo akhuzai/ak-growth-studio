@@ -1,0 +1,467 @@
+"""Cross-post (2.0.46): the owner posts a Reel on Instagram himself; the app re-publishes it to his
+YouTube channel (as a Short) and his TikTok, with no step from him.
+
+Only official APIs:
+  * the file comes from the Instagram Graph API (media_url of his own Reel), or from the matching original
+    in his Library when it is the same cut (same length within 0.6 s, vertical) - better quality;
+  * YouTube Data API v3 uploads it (youtube.py), TikTok's Content Posting API sends it to his TikTok inbox
+    (tiktok.py), or his own Upload-Post account publishes it (uploadpost.py) if he connected one.
+
+Flow: crosspost_scan (every 10 min) finds new Reels posted after the switch was turned on, at least
+`delay` minutes old, and queues one crosspost_upload job per platform that is switched on.
+
+State lives on the post: Media.features["crosspost"][platform] =
+    {status, at, attempts, source, remote_id, url, error, note}
+status: queued | held | uploading | processing | in_tiktok_inbox | published | failed | skipped
+Idempotent: a platform in uploading/processing/in_tiktok_inbox/published is never uploaded again; jobs
+dedupe on xpost:{media_id}:{platform}; an interrupted upload is looked up on the platform before any retry.
+
+Reels that use Instagram's music library are held by default: Instagram gives no file for them through the
+API, and that music is not licensed for YouTube/TikTok (they may mute or claim it).
+"""
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from sqlalchemy.orm import Session
+
+from .. import activity, settings
+from ..config import get_config
+from ..models import IGAccount, LocalAsset, Media, utcnow
+
+PLATFORMS = ("youtube", "tiktok")
+LABEL = {"youtube": "YouTube", "tiktok": "TikTok"}
+DONE = {"published", "in_tiktok_inbox"}
+BUSY = {"uploading", "processing"}
+MAX_ATTEMPTS = 3
+DURATION_TOLERANCE_S = 0.6
+LOOKBACK_DAYS = 3          # the scan never reaches further back than this
+STALE_UPLOAD_H = 2         # an 'uploading' state older than this was interrupted
+TRANSPORT = None           # httpx transport for YouTube/TikTok/Upload-Post calls; tests inject a mock here
+
+K_ENABLED = "publishing.crosspost_enabled"
+K_SINCE = "publishing.crosspost_since"
+K_YT = "publishing.crosspost_youtube"
+K_TT = "publishing.crosspost_tiktok"
+K_YT_VIA = "publishing.crosspost_youtube_via"       # youtube_api | upload_post
+K_TT_VIA = "publishing.crosspost_tiktok_via"        # tiktok_app | upload_post
+K_YT_PRIVACY = "publishing.crosspost_youtube_privacy"
+K_TT_PRIVACY = "publishing.crosspost_tiktok_privacy"
+K_TT_MODE = "publishing.crosspost_tiktok_mode"      # draft | direct (direct only through Upload-Post)
+K_DELAY = "publishing.crosspost_delay_min"
+K_MUSIC = "publishing.crosspost_music"              # hold | skip | post
+K_TRIALS = "publishing.crosspost_include_trials"
+K_UP_USER = "publishing.crosspost_uploadpost_user"
+K_YT_CHANNEL = "publishing.crosspost_youtube_channel"
+K_TT_ACCOUNT = "publishing.crosspost_tiktok_account"
+
+
+class Gate(Exception):
+    """Cannot run now (switch off, Autopilot off, not connected). The job waits, nothing is lost."""
+
+
+class NoFile(Exception):
+    pass
+
+
+class NotConnected(Exception):
+    pass
+
+
+class PublishError(Exception):
+    def __init__(self, msg: str, *, retry: bool = False, delay_s: int = 900):
+        super().__init__(msg)
+        self.retry, self.delay_s = retry, delay_s
+
+
+# --------------------------------------------------------------------------- settings helpers
+def _since(db: Session) -> datetime | None:
+    v = settings.get(db, K_SINCE)
+    if not v:
+        return None
+    try:
+        return datetime.fromisoformat(str(v).replace("Z", "")).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def delay_min(db: Session) -> int:
+    try:
+        return max(0, min(240, int(settings.get(db, K_DELAY) or 0)))
+    except (TypeError, ValueError):
+        return 15
+
+
+def platform_on(db: Session, p: str) -> bool:
+    return bool(settings.get(db, K_YT if p == "youtube" else K_TT))
+
+
+def via(db: Session, p: str) -> str:
+    if p == "youtube":
+        return settings.get(db, K_YT_VIA) or "youtube_api"
+    return settings.get(db, K_TT_VIA) or "tiktok_app"
+
+
+def publisher(db: Session, p: str):
+    from . import tiktok, uploadpost, youtube
+    if via(db, p) == "upload_post":
+        return uploadpost
+    return youtube if p == "youtube" else tiktok
+
+
+def connected(db: Session, p: str) -> bool:
+    return publisher(db, p).connected(db)
+
+
+def turn_on(db: Session, on: bool) -> None:
+    """Switching on starts from now: only Reels posted after this moment are cross-posted automatically."""
+    was = bool(settings.get(db, K_ENABLED))
+    settings.set_(db, K_ENABLED, bool(on))
+    if on and not was:
+        settings.set_(db, K_SINCE, utcnow().isoformat(timespec="seconds"))
+
+
+def gate(db: Session, p: str, *, manual: bool = False) -> None:
+    if not manual:
+        if not settings.get(db, "autopilot.enabled"):
+            raise Gate("AUTOPILOT is OFF (emergency stop)")
+        if not settings.get(db, K_ENABLED):
+            raise Gate("Cross-post is off")
+        if not platform_on(db, p):
+            raise Gate(f"{LABEL[p]} cross-post is off")
+    if not connected(db, p):
+        raise Gate(f"{LABEL[p]} is not connected")
+
+
+# --------------------------------------------------------------------------- state
+def state(m: Media) -> dict:
+    return dict((m.features or {}).get("crosspost") or {})
+
+
+def get_ps(m: Media, p: str) -> dict:
+    return dict(state(m).get(p) or {})
+
+
+def set_ps(db: Session, m: Media, p: str, **kw) -> dict:
+    feats = dict(m.features or {})
+    xs = dict(feats.get("crosspost") or {})
+    cur = dict(xs.get(p) or {})
+    cur.update(kw)
+    cur["at"] = utcnow().isoformat(timespec="seconds")
+    xs[p] = cur
+    feats["crosspost"] = xs
+    m.features = feats
+    db.flush()
+    return cur
+
+
+def _stale(ps: dict, hours: float) -> bool:
+    try:
+        return utcnow() - datetime.fromisoformat(ps.get("at", "")) > timedelta(hours=hours)
+    except ValueError:
+        return True
+
+
+# --------------------------------------------------------------------------- what qualifies
+def is_reel(m: Media) -> bool:
+    return (m.media_type == "VIDEO" and not m.is_story
+            and (m.media_product_type or "REELS") in ("REELS", "FEED"))
+
+
+def eligible(db: Session, m: Media, now: datetime | None = None) -> tuple[bool, str]:
+    now = now or utcnow()
+    if not is_reel(m):
+        return False, "not a Reel"
+    if (m.features or {}).get("deleted_on_instagram"):
+        return False, "deleted on Instagram"
+    if m.is_trial and not settings.get(db, K_TRIALS):
+        return False, "trial reel"
+    since = _since(db)
+    if since is None or not m.timestamp or m.timestamp < since:
+        return False, "posted before cross-post was turned on"
+    if m.timestamp < now - timedelta(days=LOOKBACK_DAYS):
+        return False, f"older than {LOOKBACK_DAYS} days"
+    d = delay_min(db)
+    if m.timestamp > now - timedelta(minutes=d):
+        return False, f"waiting {d} min after posting"
+    return True, ""
+
+
+# --------------------------------------------------------------------------- captions
+HASHTAG = re.compile(r"(?<![\w&])#([\w\u0600-\u06FF]+)")
+
+
+def _username(db: Session, m: Media) -> str:
+    acct = db.get(IGAccount, m.account_id) if m.account_id else None
+    return (getattr(acct, "username", None) or "").strip()
+
+
+def captions(db: Session, m: Media) -> dict:
+    cap = (m.caption or "").strip()
+    tags = list(dict.fromkeys(t for t in HASHTAG.findall(cap)))[:15]
+    body = HASHTAG.sub("", cap)
+    first = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
+    title = re.sub(r"\s+", " ", first).strip(" -|·•").replace("<", "").replace(">", "")
+    if len(title) > 95:
+        title = title[:92].rstrip() + "..."
+    user = _username(db, m)
+    if not title:
+        title = f"@{user}" if user else "New Reel"
+    desc = cap.replace("<", "").replace(">", "")
+    if m.permalink:
+        desc += f"\n\nInstagram: {m.permalink}"
+    if "#shorts" not in desc.lower():
+        desc += "\n#Shorts"
+    return {"title": title, "youtube_description": desc.strip()[:4900], "tags": tags,
+            "tiktok": cap[:2200], "marker": m.shortcode or m.ig_media_id}
+
+
+# --------------------------------------------------------------------------- the file
+def _probe_duration(path: Path) -> float | None:
+    try:
+        from ..media import probe as P
+        return P.summarize_probe(P.ffprobe(path)).get("duration")
+    except Exception:  # noqa: BLE001 - probing is best effort
+        return None
+
+
+def library_original(db: Session, m: Media) -> LocalAsset | None:
+    if not m.local_asset_id:
+        return None
+    a = db.get(LocalAsset, m.local_asset_id)
+    if not a or a.kind != "video" or a.status == "missing" or not Path(a.path).is_file():
+        return None
+    pr = a.probe or {}
+    w, h = pr.get("width") or 0, pr.get("height") or 0
+    if w and h and w > h * 1.05:  # landscape original of a vertical Reel = a different cut
+        return None
+    return a
+
+
+def _fresh_media_url(db: Session, m: Media, client) -> str | None:
+    fresh = m.media_url and m.media_url_fetched_at and utcnow() - m.media_url_fetched_at < timedelta(hours=6)
+    if fresh:
+        return m.media_url
+    if client is None:
+        from ..ig.account import client_for
+        client = client_for(db)
+    d = client.get_media(m.ig_media_id, fields="id,media_url,media_type,media_audio_type")
+    m.media_url, m.media_url_fetched_at = d.get("media_url"), utcnow()
+    if d.get("media_audio_type"):
+        m.audio_type = d["media_audio_type"]
+    db.flush()
+    return m.media_url
+
+
+def source_file(db: Session, m: Media, *, client=None, transport=None, allow_library_only: bool = False
+                ) -> tuple[Path, str, str]:
+    """(path, source, note). Prefers the Library original only when it is the same cut as the Reel."""
+    from ..media.service import _download
+    ig_path: Path | None = None
+    if m.local_cache_path and Path(m.local_cache_path).is_file():
+        ig_path = Path(m.local_cache_path)
+    else:
+        url = _fresh_media_url(db, m, client)
+        if url:
+            ig_path = _download(url, get_config().sub("media_cache") / f"media_{m.id}.mp4", transport)
+            m.local_cache_path = str(ig_path)
+            db.flush()
+    lib = library_original(db, m)
+    if ig_path:
+        ig_dur = ((m.features or {}).get("probe") or {}).get("duration") or _probe_duration(ig_path)
+        lib_dur = (lib.probe or {}).get("duration") if lib else None
+        if lib and ig_dur and lib_dur and abs(float(lib_dur) - float(ig_dur)) <= DURATION_TOLERANCE_S:
+            return Path(lib.path), "library_original", f"your original file {lib.filename} (same cut, better quality)"
+        return ig_path, "instagram_copy", "the file of the Reel from Instagram"
+    if lib and allow_library_only:
+        return Path(lib.path), "library_original", f"your original file {lib.filename} (Instagram gave no file)"
+    raise NoFile("Instagram gives no file for this Reel through the API (Reels with Instagram music have none)"
+                 + ("; your Library has a matching original - press Post to use it" if lib else ""))
+
+
+# --------------------------------------------------------------------------- scan
+def scan(db: Session) -> dict:
+    if not settings.get(db, K_ENABLED):
+        return {"skipped": "cross-post is off"}
+    if _since(db) is None:
+        settings.set_(db, K_SINCE, utcnow().isoformat(timespec="seconds"))
+        return {"started": True}
+    plats = [p for p in PLATFORMS if platform_on(db, p)]
+    if not plats:
+        return {"skipped": "no platform switched on"}
+    from ..jobs.core import enqueue
+    now = utcnow()
+    lo = max(_since(db), now - timedelta(days=LOOKBACK_DAYS))
+    hi = now - timedelta(minutes=delay_min(db))
+    out = {"queued": 0, "held": 0, "skipped": 0, "rechecked": 0}
+    rows = (db.query(Media).filter(Media.timestamp >= lo, Media.timestamp <= hi, Media.media_type == "VIDEO")
+            .order_by(Media.timestamp).limit(60).all())
+    for m in rows:
+        ok, _why = eligible(db, m, now)
+        if not ok:
+            continue
+        for p in plats:
+            ps = get_ps(m, p)
+            st = ps.get("status")
+            if st in BUSY and _stale(ps, STALE_UPLOAD_H if st == "uploading" else 0.25):
+                # interrupted upload or a platform still processing: look it up before anything else
+                enqueue(db, "crosspost_upload", {"media_id": m.id, "platform": p}, priority=4,
+                        dedupe_key=f"xpost:{m.id}:{p}", trigger="schedule")
+                out["rechecked"] += 1
+                continue
+            if st:
+                continue
+            if (m.audio_type or "").upper() == "MUSIC":
+                mode = settings.get(db, K_MUSIC) or "hold"
+                if mode == "skip":
+                    set_ps(db, m, p, status="skipped", note="uses Instagram music")
+                    out["skipped"] += 1
+                    continue
+                if mode == "hold":
+                    set_ps(db, m, p, status="held",
+                           note="uses Instagram music: YouTube/TikTok may mute or claim it. Press Post to send it anyway, or Skip.")
+                    activity.notify(db, "crosspost_held", f"{LABEL[p]}: a Reel is waiting for you",
+                                    "It uses Instagram music. Open Cross-post to send it anyway or skip it.",
+                                    level="info", ref={"media_id": m.id}, dedupe_key=f"xpost_held:{m.id}:{p}")
+                    out["held"] += 1
+                    continue
+            set_ps(db, m, p, status="queued", attempts=int(ps.get("attempts") or 0))
+            enqueue(db, "crosspost_upload", {"media_id": m.id, "platform": p}, priority=4,
+                    dedupe_key=f"xpost:{m.id}:{p}", trigger="schedule")
+            out["queued"] += 1
+    return out
+
+
+# --------------------------------------------------------------------------- upload
+def upload(db: Session, media_id: int, p: str, *, force: bool = False, client=None, transport=None) -> dict:
+    transport = transport or TRANSPORT
+    m = db.get(Media, media_id)
+    if not m:
+        return {"skipped": "post not found"}
+    ps = get_ps(m, p)
+    st = ps.get("status")
+    pub = publisher(db, p)
+    if st in DONE:
+        return {"already": st, "url": ps.get("url")}
+    if st in ("held", "skipped") and not force:
+        return {st: ps.get("note")}
+    if st in BUSY:
+        found = pub.check(db, m, ps, platform=p, transport=transport)
+        if found:
+            set_ps(db, m, p, **found)
+            if found.get("status") in DONE:
+                _log_done(db, m, p, found)
+            return found
+        if st == "processing" or (st == "uploading" and not _stale(ps, STALE_UPLOAD_H)):
+            return {"busy": st}
+    attempts = int(ps.get("attempts") or 0) + 1
+    if attempts > MAX_ATTEMPTS and not force:
+        set_ps(db, m, p, status="failed", error=ps.get("error") or "too many attempts")
+        return {"failed": "too many attempts"}
+    try:
+        path, source, src_note = source_file(db, m, client=client, transport=transport, allow_library_only=force)
+    except NoFile as e:
+        set_ps(db, m, p, status="held" if "Library" in str(e) else "failed", error=str(e), attempts=attempts)
+        activity.log(db, "crossposter", f"{LABEL[p]}: no file for the Reel", "failed", error=str(e),
+                     evidence={"media_id": m.id, "permalink": m.permalink})
+        return {"failed": str(e)}
+    caps = captions(db, m)
+    set_ps(db, m, p, status="uploading", attempts=attempts, source=source, error=None, note=src_note)
+    db.commit()  # the 'uploading' mark must survive a crash mid-upload (idempotency)
+    try:
+        res = pub.publish(db, m, path, caps, platform=p, transport=transport)
+    except NotConnected as e:
+        set_ps(db, m, p, status="queued", error=str(e), attempts=attempts - 1)
+        activity.notify(db, "crosspost_disconnected", f"{LABEL[p]} needs reconnecting", str(e), level="warning",
+                        dedupe_key=f"xpost_disc:{p}")
+        raise Gate(str(e)) from e
+    except PublishError as e:
+        final = not e.retry or attempts >= MAX_ATTEMPTS
+        set_ps(db, m, p, status="failed" if final else "queued", error=str(e)[:500])
+        activity.log(db, "crossposter", f"{LABEL[p]} upload failed", "failed", error=str(e)[:500],
+                     source=via(db, p), evidence={"media_id": m.id, "attempt": attempts}, external_write=True)
+        if final:
+            activity.notify(db, "crosspost_failed", f"{LABEL[p]}: a Reel could not be posted", str(e)[:200],
+                            level="warning", ref={"media_id": m.id}, dedupe_key=f"xpost_fail:{m.id}:{p}")
+        db.commit()
+        if not final:
+            raise
+        return {"failed": str(e)}
+    cur = set_ps(db, m, p, status=res.get("status", "published"), remote_id=res.get("id"), url=res.get("url"),
+                 note=res.get("note") or src_note, error=None)
+    if cur["status"] in DONE:
+        _log_done(db, m, p, cur)
+    else:
+        activity.log(db, "crossposter", f"{LABEL[p]}: sent, waiting for the platform", "ok", source=via(db, p),
+                     evidence={"media_id": m.id, "remote_id": res.get("id")}, external_write=True)
+    return cur
+
+
+def _log_done(db: Session, m: Media, p: str, cur: dict) -> None:
+    what = "sent to your TikTok inbox - open TikTok and press Post" if cur.get("status") == "in_tiktok_inbox" \
+        else f"posted on {LABEL[p]}"
+    activity.log(db, "crossposter", f"Reel {what}", "ok", source=via(db, p), result=cur.get("url"),
+                 evidence={"media_id": m.id, "permalink": m.permalink, "remote_id": cur.get("remote_id"),
+                           "file": cur.get("source")}, external_write=True)
+    if cur.get("status") == "in_tiktok_inbox":
+        activity.notify(db, "crosspost_tiktok_inbox", "TikTok: your Reel is in the TikTok inbox",
+                        "Open TikTok, tap the notification and press Post.", level="info",
+                        ref={"media_id": m.id}, dedupe_key=f"xpost_inbox:{m.id}")
+
+
+# --------------------------------------------------------------------------- owner actions
+def send_now(db: Session, media_id: int, p: str) -> dict:
+    """The owner pressed Post on one Reel (also older ones, held ones and failed ones)."""
+    from ..jobs.core import enqueue
+    m = db.get(Media, media_id)
+    if not m or not is_reel(m):
+        raise ValueError("Not a Reel")
+    ps = get_ps(m, p)
+    if ps.get("status") in DONE or ps.get("status") in BUSY:
+        return {"already": ps.get("status"), "url": ps.get("url")}
+    set_ps(db, m, p, status="queued", attempts=0, error=None, note="you pressed Post")
+    enqueue(db, "crosspost_upload", {"media_id": m.id, "platform": p, "force": True}, priority=3,
+            dedupe_key=f"xpost:{m.id}:{p}", trigger="owner")
+    return {"queued": True}
+
+
+def skip(db: Session, media_id: int, p: str) -> dict:
+    m = db.get(Media, media_id)
+    if not m:
+        raise ValueError("Post not found")
+    if get_ps(m, p).get("status") in DONE:
+        return {"already": True}
+    set_ps(db, m, p, status="skipped", note="you skipped it")
+    return {"skipped": True}
+
+
+def item(db: Session, m: Media) -> dict:
+    from ..api.deps import iso
+    ok, why = eligible(db, m)
+    return {"id": m.id, "caption": (m.caption or "")[:200], "permalink": m.permalink, "thumbnail_url": m.thumbnail_url,
+            "timestamp": iso(m.timestamp), "music": (m.audio_type or "").upper() == "MUSIC", "trial": bool(m.is_trial),
+            "has_library_original": library_original(db, m) is not None, "auto": ok, "why_not_auto": why,
+            "platforms": {p: get_ps(m, p) for p in PLATFORMS}}
+
+
+def overview(db: Session) -> dict:
+    from . import tiktok, uploadpost, youtube
+    rows = (db.query(Media).filter(Media.media_type == "VIDEO", Media.is_story.is_(False))
+            .order_by(Media.timestamp.desc()).limit(25).all())
+    items = [item(db, m) for m in rows if is_reel(m)]
+    counts: dict[str, dict[str, int]] = {p: {} for p in PLATFORMS}
+    for it in items:
+        for p in PLATFORMS:
+            s = it["platforms"][p].get("status") or "none"
+            counts[p][s] = counts[p].get(s, 0) + 1
+    since = _since(db)
+    return {
+        "enabled": bool(settings.get(db, K_ENABLED)), "since": since.isoformat() if since else None,
+        "autopilot": bool(settings.get(db, "autopilot.enabled")),
+        "settings": {k.split(".", 1)[1]: settings.get(db, k) for k in (
+            K_YT, K_TT, K_YT_VIA, K_TT_VIA, K_YT_PRIVACY, K_TT_PRIVACY, K_TT_MODE, K_DELAY, K_MUSIC, K_TRIALS, K_UP_USER)},
+        "youtube": youtube.status(db), "tiktok": tiktok.status(db), "upload_post": uploadpost.status(db),
+        "items": items, "counts": counts,
+    }

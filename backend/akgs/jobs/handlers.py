@@ -224,6 +224,34 @@ def h_brain_pulse(ctx: JobContext):
     return pulse.run(ctx.db)
 
 
+@handler("crosspost_scan")
+def h_crosspost_scan(ctx: JobContext):
+    """New Reels the owner posted on Instagram -> one upload job per platform (crosspost/core.py)."""
+    from ..crosspost import core as xp
+    return xp.scan(ctx.db)
+
+
+@handler("crosspost_upload")
+def h_crosspost_upload(ctx: JobContext):
+    """Re-publish one Reel to YouTube or TikTok. Runs only while the owner's Cross-post switch (his standing
+    approval for exactly this) and Autopilot are on, or when he pressed Post on that Reel himself."""
+    from ..crosspost import core as xp
+    p, force = ctx.payload.get("platform"), bool(ctx.payload.get("force"))
+    if p not in xp.PLATFORMS:
+        return {"skipped": "unknown platform"}
+    try:
+        xp.gate(ctx.db, p, manual=force)
+    except xp.Gate as e:
+        raise Blocked(str(e), until_s=1800) from e
+    ctx.require("publish_approved", owner_approved=True)
+    try:
+        return xp.upload(ctx.db, int(ctx.payload["media_id"]), p, force=force)
+    except xp.Gate as e:
+        raise Blocked(str(e), until_s=3600) from e
+    except xp.PublishError as e:
+        raise Retry(str(e), delay_s=e.delay_s) from e
+
+
 @handler("brain_learn")
 def h_brain_learn(ctx: JobContext):
     """Daily: raise the like speed again after clean days, and turn corrections/removals into lessons to approve."""

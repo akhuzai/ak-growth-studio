@@ -65,6 +65,8 @@ AGENTS: dict[str, AgentSpec] = {a.key: a for a in [
        ["competitors_refresh"], ["monitor_trends"], 0.10),
     _a("publishing_strategist", "Publishing Strategist", "Publish Next ranking, posting windows, approved publishing queue.",
        ["publish_next", "posting_times", "publish_execute"], ["recommend", "publish_approved", "publish_autopilot", "publish_trial_reel"], 0.10, runtime=1800),
+    _a("crossposter", "Cross-poster", "Posts the Reels you publish on Instagram to your YouTube (Shorts) and TikTok.",
+       ["crosspost_scan", "crosspost_upload"], ["publish_approved", "sync_media"], 0.0, runtime=3600),
     _a("viral_detection", "Viral Detection Agent", "Viral radar and second-wave detection with adaptive polling.",
        ["viral_radar", "video_doctor"], ["read_analytics", "recommend"], 0.0),
     _a("experimentation", "Experimentation Agent", "Proposes and evaluates experiments; separates controlled vs observational.",
