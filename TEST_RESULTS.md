@@ -261,3 +261,16 @@ Hotpatch tests: UI bundle checks (bad types, traversal, messaging API, missing i
 - Added `test_live_dashboard_page_is_served`; hotpatch + v2010 tests pass.
 
 - 2.0.44 candidate: 165 passed.
+
+## v3 brain + Pit wall interface - 2026-12-20
+- Backend: **181 passed** (166 earlier + 15 new in `tests/test_v3_brain.py`): commenter tiers and replies they got,
+  open questions per post, the reply prompt carries the brain and only approved rules, self-check turns a reply into
+  a like or drafts again, the same reply is never sent twice to one person, measured outcomes and nothing below the
+  sample minimum, distilled lessons wait for approval, teach-me answers the open questions again (per-video fact
+  needs the post), smart pacing spreads likes, a block halves the speed and clean days raise it, a negative spike
+  pauses replies on that post, the Brain API, and the new modules pass the Developer-page checks.
+- Frontend: tsc clean, build OK. Visual check with headless Chrome against a local demo copy (synthetic data, not
+  the real account): Live, Inbox, Brain in English and Arabic (RTL), phone width 390 px, and 20 existing pages with the
+  new components - no page errors.
+- Not tested live yet: the brain on real comments after the owner approves the update.
+

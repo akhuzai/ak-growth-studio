@@ -246,7 +246,9 @@ def trace(d: dict, *, draft: dict | None = None, check: dict | None = None, repl
     steps = [f"Person: {who.get('tier', 'unknown').replace('_', ' ')}"
              + (f" - {who.get('earlier_comments')} earlier comments" if who.get("earlier_comments") else "")]
     if post:
-        steps.append(f"Post: {post.get('comments_total', 0)} comments, mood {post.get('mood') or {}}"
+        mood = post.get("mood") or {}
+        mood_txt = ", ".join(f"{mood[k]} {k}" for k in ("positive", "neutral", "mixed", "negative") if mood.get(k))
+        steps.append(f"Post: {post.get('comments_total', 0)} comments" + (f" ({mood_txt})" if mood_txt else "")
                      + (f", people keep asking about {', '.join(q['about'] for q in post.get('questions', [])[:3])}"
                         if post.get("questions") else ""))
     if learned_.get("rules"):

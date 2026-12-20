@@ -1,119 +1,192 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { NavLink } from "react-router-dom";
+import { RefreshCw } from "lucide-react";
 import { post, useApi } from "../api";
-import { Badge, Card, Page } from "../components/ui";
+import { Badge, Button, Card, Flag, Flash, Gauge, Meter, Page, Thumb } from "../components/ui";
+import { useI18n } from "../i18n";
 
 const n = (v: any) => (v == null ? "–" : Number(v).toLocaleString("en"));
-const hrs = (h: number | null | undefined) => {
-  if (h == null) return "–";
-  if (h < 1) return `${Math.max(1, Math.round(h * 60))} min · د`;
-  if (h < 48) return `${h.toFixed(1)} h · س`;
-  return `${(h / 24).toFixed(1)} d · يوم`;
-};
-const ago = (t?: string | null) => {
-  if (!t) return "–";
-  const s = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 1000));
-  return s < 60 ? `${s}s · ث` : s < 3600 ? `${Math.round(s / 60)}m · د` : `${Math.round(s / 3600)}h · س`;
-};
-const bhTime = (ts: string) => new Date(ts.includes("Z") ? ts : ts + "Z").toLocaleTimeString("en-GB", { timeZone: "Asia/Bahrain" });
+const bhTime = (ts?: string) => (ts ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(ts) ? ts : ts + "Z").toLocaleTimeString("en-GB", { timeZone: "Asia/Bahrain", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
 
-// Number that flashes green when it changes.
-function Flash({ v, children }: { v: any; children: any }) {
-  const [on, setOn] = useState(false);
-  const prev = useRef(v);
-  useEffect(() => {
-    if (prev.current !== v) { prev.current = v; setOn(true); const t = setTimeout(() => setOn(false), 900); return () => clearTimeout(t); }
-  }, [v]);
-  return <span className={on ? "text-emerald-400 transition-colors" : "transition-colors"}>{children}</span>;
+function useAgo() {
+  const { t } = useI18n();
+  return (ts?: string | null) => {
+    if (!ts) return "–";
+    const s = Math.max(0, Math.round((Date.now() - new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(ts) ? ts : ts + "Z").getTime()) / 1000));
+    return s < 60 ? t("{n}s ago").replace("{n}", String(s)) : s < 3600 ? t("{n}m ago").replace("{n}", String(Math.round(s / 60)))
+      : t("{n}h ago").replace("{n}", String(Math.round(s / 3600)));
+  };
 }
 
-function Ring({ pct, active, big, small, left }: { pct: number; active: boolean; big: string; small: string; left: string }) {
-  const C = 263.9;
-  const off = C * (1 - Math.max(0, Math.min(100, pct)) / 100);
+function hours(h: number | null | undefined, t: (s: string) => string) {
+  if (h == null) return "–";
+  if (h < 1) return t("{n} min").replace("{n}", String(Math.max(1, Math.round(h * 60))));
+  if (h < 48) return t("{n} h").replace("{n}", h.toFixed(1));
+  return t("{n} days").replace("{n}", (h / 24).toFixed(1));
+}
+
+const Row = ({ k, v, tone }: { k: string; v: any; tone?: string }) => (
+  <div className="flex items-baseline justify-between gap-2 py-[3px] text-[13px]">
+    <span className="text-muted">{k}</span><b className={`num text-[15px] font-semibold ${tone || ""}`}><Flash v={v}><bdi>{v}</bdi></Flash></b>
+  </div>
+);
+
+function QueueGauge({ title, P, verb }: { title: string; P: any; verb: string }) {
+  const { t } = useI18n();
+  const total = P ? P.done_total + P.queued : 0;
+  const pct = total > 0 ? (100 * P.done_total) / total : 100;
+  const leftPct = 100 - pct;
   return (
-    <div className="relative mx-auto h-[170px] w-[170px]">
-      <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
-        <circle cx="50" cy="50" r="42" fill="none" strokeWidth="8" stroke="rgba(255,255,255,.08)" />
-        <circle cx="50" cy="50" r="42" fill="none" strokeWidth="8" stroke="#e0414f" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={off} style={{ transition: "stroke-dashoffset .8s" }} />
-        {active && <circle cx="50" cy="50" r="47" fill="none" strokeWidth="1.5" stroke="#4ade80" strokeDasharray="20 276" style={{ transformOrigin: "50% 50%", animation: "livespin 1.6s linear infinite" }} />}
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <b className="text-3xl tabular-nums"><Flash v={big}>{big}</Flash></b>
-        <span className="text-[11px] text-muted">{small}</span>
-        <span className="mt-1 text-[11px]">{left}</span>
+    <Card title={title} right={P?.failed_1h ? <Badge tone="bad">{t("{n} failed this hour").replace("{n}", n(P.failed_1h))}</Badge> : null}>
+      <Gauge value={total > 0 ? P.done_total : 1} max={Math.max(1, total)} label={t(verb)} main={`${pct.toFixed(1)}%`}
+        sub={t("{n} left").replace("{n}", n(P?.queued))} foot={<span className="text-muted">{t("{p}% left").replace("{p}", leftPct.toFixed(1))}</span>}
+        active={!!P?.queued && !!P?.done_10m} />
+      <div className="mt-1 border-t border-line pt-2">
+        <Row k={t("Waiting")} v={n(P?.queued)} />
+        <Row k={t("Last hour")} v={n(P?.done_1h)} />
+        <Row k={t("Time left")} v={hours(P?.eta_hours, t)} />
       </div>
-    </div>
+    </Card>
   );
 }
 
-const Row = ({ k, v }: { k: string; v: any }) => <div className="flex justify-between py-0.5 text-[13px]"><span className="text-muted">{k}</span><b className="tabular-nums"><Flash v={v}>{v}</Flash></b></div>;
-
-function Tile({ title, value, sub, busy, old }: { title: string; value: any; sub: string; busy?: boolean; old?: boolean }) {
+function Latest({ title, path, empty, render }: { title: string; path: string; empty: string; render: (c: any) => any }) {
+  const { t } = useI18n();
+  const q = useApi<any>(path, [], 3000);
   return (
-    <div className="card p-3">
-      <div className="flex items-center gap-2 text-[13px] text-muted">
-        <span className={busy ? "h-2.5 w-2.5 rounded-full border-2 border-emerald-400 border-t-transparent" : `h-2.5 w-2.5 rounded-full ${old ? "bg-amber-400" : "bg-emerald-400"}`} style={busy ? { animation: "livespin .8s linear infinite" } : undefined} />
-        {title}
+    <Card title={title} right={<button onClick={q.reload} className="rounded-md p-1 text-muted hover:bg-surface2 hover:text-fg" aria-label={t("Refresh")}><RefreshCw size={14} className={q.loading ? "spin" : ""} /></button>}>
+      <div className="divide-y divide-line/60">
+        {(q.data?.items || []).slice(0, 5).map((c: any) => (
+          <NavLink key={c.id} to={`/comments?c=${c.id}`} className="flex items-center gap-2.5 py-2 hover:bg-surface2/40">
+            <Thumb src={c.media?.thumb} className="h-9 w-6 shrink-0 rounded" />
+            <div className="min-w-0 flex-1">{render(c)}</div>
+          </NavLink>
+        ))}
+        {q.data && !q.data.items?.length && <div className="py-4 text-center text-[13px] text-muted">{empty}</div>}
       </div>
-      <b className="mt-1 block text-2xl tabular-nums"><Flash v={value}>{value}</Flash></b>
-      <div className="text-xs text-muted">{sub}</div>
-    </div>
+    </Card>
   );
 }
 
 export default function Live() {
+  const { t } = useI18n();
+  const ago = useAgo();
   const p = useApi<any>("/api/comments/progress", [], 500);
   const s = useApi<any>("/api/comments/stats", [], 1000);
   const u = useApi<any>("/api/last-update", [], 1000);
-  const g = useApi<any>("/api/activity?limit=30", [], 1000);
+  const g = useApi<any>("/api/activity?limit=40", [], 1000);
   const h = useApi<any>("/api/health", [], 30000);
+  const pulse = useApi<any>("/api/brain/pulse", [], 20000);
+  const ov = useApi<any>("/api/brain/overview", [], 60000);
   const [msg, setMsg] = useState("");
-  const [busy, setBusy] = useState(false);
-  const L = p.data?.like, R = p.data?.reply, st = s.data, lu = u.data;
-  const pct = (P: any) => (P && P.done_total + P.queued > 0 ? (P.done_total / (P.done_total + P.queued)) * 100 : 100);
-  const lp = pct(L), rp = pct(R);
-  const used = L?.limit_per_hour ? (L.rate_per_hour / L.limit_per_hour) * 100 : 0;
+  const L = p.data?.like, R = p.data?.reply, st = s.data, lu = u.data, pu = pulse.data, pace = ov.data?.pacing;
+  const limit = L?.limit_per_hour || 0;
+  const scale = Math.max(1, limit * 1.25, L?.rate_per_hour || 0);
   const problems = h.data?.verified_problems?.length ?? 0;
-  const stale = (t?: string | null) => !!t && Date.now() - new Date(t).getTime() > 1800000;
+  const stale = (ts?: string | null) => !!ts && Date.now() - new Date(ts).getTime() > 1800000;
+  const tile = (label: string, value: any, sub: string, state: "go" | "wait" | "stop" | "off", busy?: boolean) => (
+    <div className="card px-3.5 py-3">
+      <div className="flex items-center justify-between gap-2 text-[12.5px] text-muted">
+        <span>{label}</span>{busy ? <RefreshCw size={12} className="spin text-ok" /> : <Flag state={state} />}
+      </div>
+      <div className="num mt-0.5 text-[26px] font-semibold leading-tight"><Flash v={value}>{value}</Flash></div>
+      <div className="text-[12px] text-muted">{sub}</div>
+    </div>
+  );
+  const mood = pu?.mood_24h || {};
   return (
-    <Page title="Live Dashboard · لوحة مباشرة" subtitle="Updates about every half second, straight from the app's own records. · تتحدث أقل من ثانية"
-      actions={<div className="text-end"><button className="btn-primary rounded-lg bg-accent px-4 py-2 text-sm text-white disabled:opacity-50" disabled={busy}
-        onClick={async () => { setBusy(true); try { const r = await post("/api/refresh-all"); setMsg(`✓ checking now: ${(r.queued?.length || 0) + (r.already_running?.length || 0)} jobs · قاعد يفحص`); } catch (e: any) { setMsg(e.message); } setTimeout(() => setBusy(false), 3000); }}>Refresh now · رفرش الحين</button>
-        <div className="mt-1 text-xs text-muted">{msg}</div></div>}>
-      <style>{"@keyframes livespin{to{transform:rotate(360deg)}}"}</style>
-      <div className="space-y-4">
-        <div className="grid gap-3 md:grid-cols-3">
-          <Card title="Likes · اللايكات">
-            <Ring pct={lp} active={!!L?.queued} big={`${lp.toFixed(1)}%`} small="done · انعطى" left={`${n(L?.queued)} left · باقي (${(100 - lp).toFixed(1)}%)`} />
-            <div className="mt-3"><Row k="Waiting · باقي" v={n(L?.queued)} /><Row k="Last hour · آخر ساعة" v={n(L?.done_1h)} /><Row k="Time left · الوقت المتبقي" v={hrs(L?.eta_hours)} /></div>
-          </Card>
-          <Card title="Replies · الردود">
-            <Ring pct={rp} active={!!R?.queued} big={`${rp.toFixed(1)}%`} small="sent · انرسل" left={`${n(R?.queued)} left · باقي (${(100 - rp).toFixed(1)}%)`} />
-            <div className="mt-3"><Row k="Waiting · باقي" v={n(R?.queued)} /><Row k="Last hour · آخر ساعة" v={n(R?.done_1h)} /><Row k="Time left · الوقت المتبقي" v={hrs(R?.eta_hours)} /></div>
-          </Card>
-          <Card title="Like speed · سرعة اللايكات">
-            <Ring pct={used} active={!!L?.rate_per_hour} big={n(L?.rate_per_hour)} small="per hour · بالساعة" left={`${Math.round(used)}% of limit · من الحد`} />
-            <div className="mt-3"><Row k="Limit · الحد" v={n(L?.limit_per_hour)} /><Row k="Used · المستخدم" v={`${Math.round(used)}%`} /><Row k="Failed this hour · فشلت" v={n(L?.failed_1h)} /></div>
-          </Card>
-        </div>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-          <Tile title="Checks comments · يفحص الكومنتات" value={n(st?.last_24h?.received)} sub={`checked ${ago(lu?.comments?.at)} ago · new in 24h`} busy={lu?.comments?.busy} old={stale(lu?.comments?.at)} />
-          <Tile title="New likes sent · لايكات" value={n(st?.last_24h?.liked)} sub={`last like ${ago(lu?.last_like_at)} ago`} busy={lu?.likes_replies?.busy} old={stale(lu?.last_like_at)} />
-          <Tile title="Replies sent · ردود" value={n(st?.last_24h?.replied)} sub={`last reply ${ago(lu?.last_reply_at)} ago`} busy={lu?.likes_replies?.busy} old={stale(lu?.last_reply_at)} />
-          <Tile title="Checks posts · يفحص البوستات" value={ago(lu?.posts?.at)} sub={lu?.posts?.busy ? "checking now… · يفحص الحين" : "since the last check · من آخر فحص"} busy={lu?.posts?.busy} old={stale(lu?.posts?.at)} />
-          <Tile title="Needs you · تحتاجك" value={n(st?.needs_attention)} sub="Left for you to decide · ينتظر قرارك" />
-          <Tile title="App health · الصحة" value={problems ? `${problems} problems` : "OK · سليم"} sub="Account Health check" old={!!problems} />
-        </div>
-        <Card title="Log · السجل" right={<Badge>newest first · الأحدث فوق</Badge>}>
-          <div className="font-mono text-[12.5px]">
+    <Page title={t("Live")} subtitle={t("Everything the app is doing right now, updated twice a second from its own records.")}
+      actions={<div className="flex items-center gap-3">
+        {msg && <span className="text-[12.5px] text-muted">{msg}</span>}
+        <Button kind="primary" onClick={async () => { const r = await post("/api/refresh-all"); setMsg(t("Checking now: {n} jobs").replace("{n}", String((r.queued?.length || 0) + (r.already_running?.length || 0)))); }}>
+          <RefreshCw size={14} /> {t("Refresh now")}
+        </Button>
+      </div>}>
+      <div className="grid gap-4 md:grid-cols-3">
+        <QueueGauge title={t("Likes")} P={L} verb="done" />
+        <QueueGauge title={t("Replies")} P={R} verb="sent" />
+        <Card title={t("Like speed")} right={pace?.learned_pace ? <Badge tone="warn">{t("slowed after a block")}</Badge> : pace?.enabled ? <Badge tone="ok">{t("smart pacing")}</Badge> : null}>
+          <Gauge value={L?.rate_per_hour || 0} max={scale} redline={limit ? limit / scale : undefined} label={t("per hour")}
+            main={n(L?.rate_per_hour)} sub={t("limit {n}/h").replace("{n}", n(limit))}
+            foot={<span className="text-muted">{limit ? `${Math.round((100 * (L?.rate_per_hour || 0)) / limit)}% ${t("of limit")}` : ""}</span>}
+            active={!!L?.done_10m} tone="ok" />
+          <div className="mt-1 border-t border-line pt-2">
+            <Row k={t("One like every")} v={pace ? `${pace.spacing_seconds}s` : "–"} />
+            <Row k={t("Daily cap")} v={n(pace?.per_day)} />
+            <Row k={t("Failed this hour")} v={n(L?.failed_1h)} tone={L?.failed_1h ? "text-bad" : ""} />
+          </div>
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        {tile(t("New comments 24h"), n(st?.last_24h?.received), t("checked {a}").replace("{a}", ago(lu?.comments?.at)), stale(lu?.comments?.at) ? "wait" : "go", lu?.comments?.busy)}
+        {tile(t("Likes sent 24h"), n(st?.last_24h?.liked), t("last like {a}").replace("{a}", ago(lu?.last_like_at)), stale(lu?.last_like_at) ? "wait" : "go", lu?.likes_replies?.busy)}
+        {tile(t("Replies sent 24h"), n(st?.last_24h?.replied), t("last reply {a}").replace("{a}", ago(lu?.last_reply_at)), stale(lu?.last_reply_at) ? "wait" : "go", lu?.likes_replies?.busy)}
+        {tile(t("Posts checked"), ago(lu?.posts?.at), lu?.posts?.busy ? t("checking now") : t("since the last check"), stale(lu?.posts?.at) ? "wait" : "go", lu?.posts?.busy)}
+        {tile(t("Needs you"), n(st?.needs_attention), t("left for you to decide"), st?.needs_attention ? "wait" : "off")}
+        {tile(t("App health"), problems ? t("{n} problems").replace("{n}", String(problems)) : t("OK"), t("Account health check"), problems ? "stop" : "go")}
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Latest title={t("Newest comments")} path="/api/comments?limit=6&live_only=true" empty={t("No new comments yet")}
+          render={(c) => <><div className="truncate text-[13.5px]" dir="auto">{c.text || "GIF"}</div><div className="truncate text-[12px] text-muted"><bdi>@{c.username}</bdi> - {ago(c.timestamp || c.received_at)}</div></>} />
+        <Latest title={t("Newest replies")} path="/api/comments?limit=6&filter=replied" empty={t("No replies yet")}
+          render={(c) => <><div className="truncate text-[13.5px]" dir="auto">{c.ai_reply_text || "–"}</div><div className="truncate text-[12px] text-muted" dir="auto"><bdi>@{c.username}</bdi>: {c.text}</div></>} />
+        <Latest title={t("Newest likes")} path="/api/comments?limit=6&filter=liked" empty={t("No likes yet")}
+          render={(c) => <><div className="truncate text-[13.5px]" dir="auto">{c.text || "GIF"}</div><div className="truncate text-[12px] text-muted"><bdi>@{c.username}</bdi> - {ago(c.handled_at || c.timestamp)}</div></>} />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-2" title={t("Live log")} right={<Flag state="go" pulse label={<span className="text-muted">{t("newest first")}</span>} />}>
+          <div className="max-h-[460px] overflow-y-auto">
             {(g.data?.items || []).map((x: any) => (
-              <div key={x.id} className="flex gap-3 border-t border-line/50 py-1 first:border-0">
-                <span className="whitespace-nowrap text-muted">{bhTime(x.ts)}</span>
-                <span className={x.status === "ok" ? "text-emerald-400" : x.status === "failed" ? "text-red-400" : ""}>{x.status}</span>
-                <span>{String(x.task || "")}</span>
-                <span className="ms-auto whitespace-nowrap text-muted">{x.agent}</span>
+              <div key={x.id} className="flex items-start gap-3 border-t border-line/50 py-1.5 text-[13px] first:border-0">
+                <span className="num w-[64px] shrink-0 text-muted">{bhTime(x.ts)}</span>
+                <span className="mt-[7px]"><Flag state={x.status === "ok" ? "go" : x.status === "failed" ? "stop" : x.status === "warn" ? "wait" : "off"} /></span>
+                <span className="min-w-0 flex-1" dir="auto">{String(x.task || "")}{x.result ? <span className="text-muted"> - {String(x.result).slice(0, 120)}</span> : null}</span>
+                <span className="hidden shrink-0 text-[12px] text-muted md:inline">{x.agent}</span>
               </div>
             ))}
           </div>
+        </Card>
+        <Card title={t("Account pulse")} right={<NavLink to="/brain" className="text-[12.5px] text-muted hover:text-fg">{t("Open the brain")}</NavLink>}>
+          {!pu ? <div className="text-[13px] text-muted">{t("Loading…")}</div> : (
+            <div className="space-y-4">
+              <div>
+                <div className="flex items-baseline justify-between">
+                  <span className="text-[12.5px] text-muted">{t("Comments in 24 h")}</span>
+                  {pu.change_pct != null && <Badge tone={pu.change_pct >= 0 ? "ok" : "warn"}>{pu.change_pct >= 0 ? "+" : ""}{pu.change_pct}%</Badge>}
+                </div>
+                <div className="num text-[30px] font-semibold leading-tight">{n(pu.comments_24h)}</div>
+                <div className="text-[12px] text-muted">{t("{n} new people today").replace("{n}", n(pu.new_people_24h))}</div>
+              </div>
+              <div>
+                <div className="mb-1.5 text-[12.5px] text-muted">{t("Mood")}</div>
+                <Meter parts={[{ value: mood.positive || 0, tone: "ok", label: t("positive") }, { value: (mood.neutral || 0) + (mood.mixed || 0), tone: "muted", label: t("neutral") }, { value: mood.negative || 0, tone: "bad", label: t("negative") }]} />
+                <div className="mt-1 flex justify-between text-[12px] text-muted">
+                  <span className="text-ok">{n(mood.positive || 0)} {t("positive")}</span><span className="text-bad">{n(mood.negative || 0)} {t("negative")}</span>
+                </div>
+              </div>
+              {!!pu.negative_spikes?.length && pu.negative_spikes.map((x: any) => (
+                <div key={x.media_id} className="rounded-lg border border-bad/40 bg-bad/8 p-2.5 text-[12.5px]">
+                  <div className="font-medium text-bad">{t("Many negative comments on one post")}</div>
+                  <div className="truncate text-muted" dir="auto">{x.caption || "–"}</div>
+                  {x.replies_paused_until && <div className="text-muted">{t("Automatic replies there are paused for now")}</div>}
+                </div>
+              ))}
+              <div>
+                <div className="mb-1 text-[12.5px] text-muted">{t("Busiest posts")}</div>
+                {(pu.busiest_posts || []).slice(0, 4).map((x: any) => (
+                  <div key={x.media_id} className="flex items-center gap-2 py-1">
+                    <Thumb src={x.thumbnail_url} className="h-8 w-6 shrink-0 rounded" />
+                    <span className="min-w-0 flex-1 truncate text-[13px]" dir="auto">{x.caption || "–"}</span>
+                    {x.hot && <Badge tone="best">{t("taking off")}</Badge>}
+                    <span className="num text-[14px] font-semibold">{n(x.c24h)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </Card>
       </div>
     </Page>

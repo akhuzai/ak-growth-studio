@@ -1,5 +1,51 @@
 # Changelog
 
+## v3 (on 2.0.45, through the Developer page) - 2026-12-20
+Owner: "rebuild the app, professional in everything; the comments must understand and learn before replying, and
+understand everything that happens across all the content; research features and add them".
+
+The comment brain (backend, 15 non-protected files, proposed on the Developer page):
+- Think before replying (`comments/brain.py`): before each reply the prompt gets who is talking (their earlier
+  public comments on the account: first time / returning / regular / superfan, usual language, mood, the replies
+  they already got), this post right now (comments, mood, the questions people keep asking and which are open,
+  latest numbers), the whole account right now (newest posts, what the audience keeps asking for, hot posts) and
+  what was learned (owner-approved rules, measured outcomes). Public comments only.
+- Self-check (`comments/critic.py`): every written reply gets a second careful read (cheap model) - does it answer
+  what they meant, is it generic, does it invent a fact, could it start trouble. Rewrite once or like only. A person
+  never gets the exact same reply twice (free deterministic check, also with the AI off).
+- Learning (`comments/learning.py`): likes on our replies are now read with the comment listing (graph.py) and
+  kept; outcomes per reply style (emoji / short / asks back / longer): liked back, wrote back, deleted by the owner.
+  Measured only, shown with sample size, nothing compared below 20. A daily job turns corrections and deleted
+  replies into candidate lessons that wait for the owner's approval; the owner can add his own rules.
+- Teach me: questions the brain could not answer (missing car / camera / place...) are grouped per post and topic;
+  the owner answers once, a verified Fact is stored (per-video facts only for that post) and every open comment of
+  that group is answered again.
+- Account pulse (`intel/pulse.py`, every 10 min): comments 24 h vs the day before, mood, new people, busiest and hot
+  posts; a pile-on (5+ negative in 3 h and 40 %+ of the post's comments) notifies and pauses automatic replies on
+  that post for 6 h (setting `comments.pause_on_negative_spike`).
+- Smart like pacing: likes went out in bursts (up to 25 within seconds every 30 s until the hour's limit), the
+  pattern Instagram flags as abusive. Now one like about every 3600/limit seconds with jitter, at most 3 back to
+  back; an "abusive" block halves the speed (floor 20/h) and every clean day raises it 20 % until the owner's limit.
+- Brain API `/api/brain/*` (overview, comment dossier, posts, people, person, lessons, outcomes, gaps, teach, pulse).
+- Settings: `comments.brain`, `comments.self_check`, `comments.smart_like_pacing`, `comments.like_pace`,
+  `comments.pause_on_negative_spike`. New schedules `brain_pulse` (10 min), `brain_learn` (daily).
+
+New interface "Pit wall" (UI bundle `v3-pit-wall`):
+- Design system: Barlow (road-sign heritage) for text, Barlow Condensed for numbers, IBM Plex Sans Arabic; racing
+  flags for state (green running, yellow waiting, red stopped, purple best); ink primary buttons, AK red for the brand,
+  redlines and stop states. Dark and light themes. Fonts are bundled (no outside requests).
+- Shell: grouped sidebar (Overview, Comments, Content, Plan & grow, System, More tools), page search (Cmd/Ctrl+K),
+  master switch needs a second press to turn on, Arabic/English with right-to-left layout.
+- Live is the home page: rev-counter gauges (done %, left, speed vs the hourly limit with a redline), status tiles,
+  newest comments / replies / likes (auto-refresh), live log, account pulse.
+- Inbox: list + side panel showing how the brain read the comment (steps, self-check), who the person is, this
+  post right now, reply / like / correct.
+- Brain page: Teach me, Lessons (approve / reject / add), What works (measured), People (top commenters, profiles),
+  Posts (what the app knows per post), and the four switches.
+- Research (Meta changelog 2025-2026): Reels skip rate, reposts, Facebook views, AI label and collaborators were
+  already supported; added the outcome learning and pacing above. Caption polls / comment prompts and the paid
+  partnership label (Facebook-login only) are noted for a later version.
+
 ## 2.0.43
 - UI bundles through the Developer page: the web interface can now be changed without a new installer. Claude builds it (`scripts/pack_ui.py`), pushes `ui-patches/<name>.zip` to the project's GitHub repo, and `POST /api/dev/propose-ui` downloads it (fixed host and path), checks every file (types, size, no path tricks, no Direct Message API), lists each added/changed/removed file for the owner, and activates it only on Approve (served from `patches/active_ui`). Revert removes it; a new app version retires it. `/api/dev/recovery` is a plain page that can revert a broken UI. Protected files (hotpatch, routes_dev) still need an installer.
 

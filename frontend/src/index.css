@@ -1,5 +1,12 @@
 @import "tailwindcss";
 
+/* AK Growth Studio v3 - "Pit wall".
+   A race-control console for an automotive videographer's account. State is carried by racing flags:
+   green = running, yellow = waiting / caution, red = stopped / blocked, purple = best / record.
+   AK red is the brand: the logo, the redline on the gauges and stop states. Primary buttons are ink, not red.
+   Barlow (drawn after road signs and number plates) for text, Barlow Condensed for numbers,
+   IBM Plex Sans Arabic for Arabic. */
+
 @theme {
   --color-bg: var(--bg);
   --color-surface: var(--surface);
@@ -12,44 +19,85 @@
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
-  --font-sans: "Inter", "SF Pro Text", "Segoe UI", "Noto Sans Arabic", "Geeza Pro", system-ui, sans-serif;
+  --color-best: var(--best);
+  --color-ink: var(--ink);
+  --color-on-ink: var(--on-ink);
+  --font-sans: var(--font-text);
+  --font-num: "Barlow Condensed", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --radius-panel: 10px;
 }
 
 :root {
-  --bg: #0b0d12;
-  --surface: #151821;
-  --surface2: #1c2030;
-  --line: #262b3a;
-  --accent: #e52545;
-  --accent2: #ff5a73;
-  --fg: #f5f5f7;
-  --muted: #a1a1aa;
-  --ok: #22c55e;
-  --warn: #f59e0b;
-  --bad: #ef4444;
+  /* asphalt at night */
+  --bg: #141619;
+  --surface: #1b1e22;
+  --surface2: #23272d;
+  --line: #30353c;
+  --fg: #e9ebee;
+  --muted: #9aa0a8;
+  --accent: #e5243f;   /* AK red */
+  --accent2: #ff5b6e;
+  --ok: #3ccb7f;       /* green flag */
+  --warn: #f4c430;     /* yellow flag */
+  --bad: #ff4d5e;      /* red flag */
+  --best: #a68bff;     /* purple sector */
+  --ink: #e9ebee;      /* primary buttons */
+  --on-ink: #141619;
+  --font-text: "Barlow", "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", sans-serif;
   color-scheme: dark;
 }
 [data-theme="light"] {
-  --bg: #f5f6f8;
+  /* paddock in daylight */
+  --bg: #f2f3f5;
   --surface: #ffffff;
-  --surface2: #f0f1f4;
-  --line: #e2e4ea;
-  --accent: #c81e3a;
-  --accent2: #e52545;
-  --fg: #101218;
-  --muted: #5b6070;
+  --surface2: #eceef1;
+  --line: #d9dce1;
+  --fg: #15181c;
+  --muted: #5e6570;
+  --accent: #c81d36;
+  --accent2: #e5243f;
+  --ok: #1f9d5c;
+  --warn: #b7860b;
+  --bad: #d92d3f;
+  --best: #6d4ae0;
+  --ink: #15181c;
+  --on-ink: #ffffff;
   color-scheme: light;
 }
+html[lang="ar"] { --font-text: "IBM Plex Sans Arabic", "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif; }
 
 html, body, #root { height: 100%; }
-body { background: var(--bg); color: var(--fg); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
-* { scrollbar-color: var(--line) transparent; }
-.num { font-variant-numeric: tabular-nums; }
-.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
-.glow { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 10px 40px -18px var(--accent); }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-text);
+  font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+html[lang="ar"] body { line-height: 1.65; }
+::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+* { scrollbar-color: var(--line) transparent; scrollbar-width: thin; }
+
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+.glow { box-shadow: inset 0 2px 0 var(--accent); }
 .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
-input, select, textarea { background: var(--surface2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; color: var(--fg); outline: none; width: 100%; }
-input:focus, select:focus, textarea:focus { border-color: var(--accent); }
-input[type="checkbox"] { width: auto; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.seam-t { border-top: 1px solid var(--line); }
+
+input, select, textarea {
+  background: var(--surface2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px;
+  color: var(--fg); outline: none; width: 100%; font: inherit;
+}
+input::placeholder, textarea::placeholder { color: color-mix(in srgb, var(--muted) 80%, transparent); }
+input:focus, select:focus, textarea:focus { border-color: var(--fg); }
+input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--ok); }
+:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; border-radius: 6px; }
+
+/* gauges */
+.gauge-arc { transition: stroke-dashoffset 0.7s cubic-bezier(.2,.8,.2,1), stroke 0.3s; }
+.gauge-needle { transition: transform 0.7s cubic-bezier(.2,.8,.2,1); }
+@keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.live-dot { animation: live-pulse 1.6s ease-in-out infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin .9s linear infinite; }
+@keyframes flash-in { from { background: color-mix(in srgb, var(--ok) 22%, transparent); } to { background: transparent; } }
+.flash { animation: flash-in 1.1s ease-out; }
+
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

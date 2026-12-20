@@ -111,3 +111,10 @@ See CLAUDE.md → Commands.
 - Live Dashboard page + /api/comments/progress shipped as hot patch + UI bundle `live-dashboard`. Likes ceiling 3000 in policy.py waits for the next installer.
 
 - 2.0.44 installer: live dashboard v2 + httpx fix for UI-bundle download + likes ceiling 3000. UI bundle `live-dashboard` is repacked for the sidebar page (propose-ui works only after 2.0.44 is installed).
+
+- 2026-12-20 v3: comment brain (think before replying, self-check, learning, teach me, pulse, smart like pacing) as 15
+  backend proposals + new "Pit wall" interface as UI bundle `v3-pit-wall`, all on the Developer page waiting for the
+  owner's "Approve all". Protected files untouched. Next installer must include them (a new version retires patches).
+  Later: caption polls / comment prompts and the paid-partnership label (Facebook login only), outcome-weighted
+  example retrieval.
+
