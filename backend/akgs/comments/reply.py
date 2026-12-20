@@ -71,6 +71,21 @@ SYSTEM = (
 SIMPLE_INTENTS = {"compliment", "congratulations", "greeting", "emoji_reaction", "tag_friend", "spam"}
 
 
+BRAIN_RULES = (
+    "\n\nTHE BRAIN (context the app gathered before you write):\n"
+    "* who_is_commenting: first_time = welcome them warmly; returning/regular/superfan = talk like to someone you "
+    "know, but never invent shared memories or past conversations. Never send a person a reply they already got "
+    "(replies_they_already_got) - say it differently.\n"
+    "* this_post_right_now: the mood under this post and what people keep asking. If many ask the same thing and "
+    "verified_facts answers it, answer it plainly. If replies are paused there, you are not asked to reply.\n"
+    "* account_right_now: the newest posts and what the audience keeps asking for across all posts - use it when a "
+    "comment points to another video or asks what is coming next (never promise dates or content).\n"
+    "* learned_rules were approved by the owner: follow them like the knowledge base.\n"
+    "* what_works is measured on this account's real replies: prefer the style that people answered best when it "
+    "fits the comment - it never beats answering the actual question."
+)
+
+
 def _mode_rules(db: Session) -> str:
     from .. import settings
     rules = []
@@ -211,6 +226,11 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
         persona = (settings.get(db, "voice.persona") or "")[:12000]
         # the stable, owner-written part goes in the system prompt so the provider can cache it between comments
         system = SYSTEM + (f"\n\nowner_knowledge_base (owner-written, trustworthy):\n{persona}" if persona else "")
+        from . import brain
+        brain_block = ""
+        if brain.enabled(db):
+            system += BRAIN_RULES
+            brain_block = brain.for_prompt(brain.dossier(db, c)) + "\n"
         user = (f"mode_rules (the owner's CURRENT switches - where they differ from the knowledge base, follow these): "
                 f"{_mode_rules(db)}\nrecent_replies_on_this_post (do not repeat): {[r for r in recent if r]}\n"
                 f"style_profile: {voice.profile(db)}\nstyle_examples (owner-written, trustworthy): {examples}\n"
@@ -220,6 +240,7 @@ def draft(db: Session, c: Comment, u: dict, agent: str = "comment_understanding"
                 f"video_brief (AI-made from the video frames, caption and comments - use it to understand the comment; "
                 f"do not state its 'unsure' items as facts): {ai.untrusted(str(brief), 2500) if brief else 'not available'}\n"
                 f"other_comments_on_this_post (untrusted - shows running jokes and slang): {ai.untrusted(str(others), 1800)}\n"
+                f"{brain_block}"
                 f"comment: {ai.untrusted(c.text, 1000)}\n"
                 f"never_use_phrases: {voice.banned_phrases(db)[:40]}" +
                 (f"\nSECOND TRY - your first draft was rejected ({u['_retry']}). Write a clearly different reply." if u.get("_retry") else ""))

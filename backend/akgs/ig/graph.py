@@ -235,7 +235,7 @@ class GraphClient:
     def list_comments(self, media_id: str, after: str | None = None):
         return self.paginate(f"{media_id}/comments",
                              fields="id,text,timestamp,username,like_count,hidden,parent_id,"
-                                    "from{id,username},replies{id,text,timestamp,username,from{id,username},parent_id}",
+                                    "from{id,username},replies{id,text,timestamp,username,like_count,from{id,username},parent_id}",
                              limit=50, after=after)
 
     def get_comment(self, comment_id: str) -> dict:

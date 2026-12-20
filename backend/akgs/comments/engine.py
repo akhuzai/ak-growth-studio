@@ -12,7 +12,9 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import case
+import random
+
+from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -20,7 +22,7 @@ from .. import activity, policy, settings
 from ..ig import account as igacct
 from ..ig.graph import GraphError
 from ..models import Comment, CommentAction, Media, ReplyRecord, utcnow
-from . import quality, reply, understand, voice
+from . import brain, critic, quality, reply, understand, voice
 from .lang import is_emoji_only
 from .safety import screen
 
@@ -151,6 +153,7 @@ def ingest(db: Session, data: dict, *, media: Media | None, via: str, historical
             existing.text = text
         if "hidden" in data:
             existing.hidden = bool(data.get("hidden"))
+        _keep_like_count(existing, data)
         return existing, False
     ts = _parse_ts(data.get("timestamp"))
     live_window = timedelta(hours=int(settings.get(db, "comments.live_window_hours")))
@@ -165,6 +168,7 @@ def ingest(db: Session, data: dict, *, media: Media | None, via: str, historical
                 process_state="learning_only" if (historical or from_owner) else "new")
     if c.process_state == "learning_only" and not from_owner:
         label_cheaply(c)
+    _keep_like_count(c, data)
     # comment_sync, comment_reconcile and webhooks can see the same new comment at the same moment:
     # if another one saved it first, use that row instead of failing the whole sync (UNIQUE constraint)
     try:
@@ -179,6 +183,17 @@ def ingest(db: Session, data: dict, *, media: Media | None, via: str, historical
     if from_owner and c.parent_ig_id:
         on_owner_reply(db, c)
     return c, True
+
+
+def _keep_like_count(c: Comment, data: dict) -> None:
+    """Likes on the account's own replies are the learning signal "liked back" (comments/learning.py). Stored only
+    for the owner's replies and only when the number changed, so a sync does not rewrite every comment row."""
+    if not c.from_owner or not isinstance(data.get("like_count"), int):
+        return
+    u = dict(c.understanding or {})
+    if u.get("like_count") != data["like_count"]:
+        u["like_count"] = data["like_count"]
+        c.understanding = u
 
 
 def label_cheaply(c: Comment) -> None:
@@ -516,6 +531,10 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
     keep = {k: v for k, v in (c.understanding or {}).items() if k == "catchup_at"}  # catch-up marker survives
     c.understanding = {**u, **keep, "screen": scr.reasons}
     d = decide(db, c, u, scr)
+    # the brain: who is talking, this post right now, the whole account, what was learned (read once, cached)
+    dz = brain.dossier(db, c, fresh=True) if brain.enabled(db) else {}
+    if d["reply"] and brain.post_paused_until(db.get(Media, c.media_id) if c.media_id else None):
+        d["reply"], d["reason"] = False, d["reason"] + "; replies paused on this post (many negative comments right now)"
 
     # thread & loop guards
     if c.parent_ig_id and d["reply"]:
@@ -569,8 +588,36 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
                     qc2 = quality.check(db, c, t2, u)
                     if qc2.ok:
                         dr, reply_text, qc = dr2, t2, qc2
+            check = None
+            if qc.ok and reply_text and not is_emoji_only(reply_text) and not str(dr.get("generator", "")).startswith("deterministic"):
+                # self-check: one careful second read before posting (comments/critic.py)
+                got = [g.get("text") for g in (dz.get("who") or {}).get("replies_they_got", [])]
+                db.commit()
+                check, kc = critic.review(db, c, u, reply_text, understood_as=dr.get("understood_as"), already_got=got)
+                cost += kc
+                if check.get("verdict") == "rewrite":
+                    db.commit()
+                    dr3, rc3 = reply.draft(db, c, {**u, "_retry": f"self-check: {check.get('fix') or 'not good enough'}; rejected draft: {reply_text}"})
+                    cost += rc3
+                    t3 = reply.strip_noise(dr3.get("reply", ""))
+                    qc3 = quality.check(db, c, t3, u) if (dr3.get("should_reply") and t3) else None
+                    check2 = None
+                    if qc3 and qc3.ok:
+                        db.commit()
+                        check2, kc2 = critic.review(db, c, u, t3, understood_as=dr3.get("understood_as"), already_got=got)
+                        cost += kc2
+                    if qc3 and qc3.ok and check2 and check2.get("verdict") == "post":
+                        dr, reply_text, qc, check = dr3, t3, qc3, {**check2, "rewritten": True}
+                    else:
+                        check = {**check, "verdict": "like_only", "fix": (check.get("fix") or "") + " (second draft not better)"}
+                if check.get("verdict") == "like_only":
+                    d["reply"] = False
+                    d["reason"] += "; self-check: a like fits better" + (f" ({check.get('fix')})" if check.get("fix") else "")
             c.understanding = {**c.understanding, "qc": {"blocking": qc.blocking, "warnings": qc.warnings},
-                               "reply_generator": dr.get("generator")}
+                               "reply_generator": dr.get("generator"),
+                               **({"self_check": {k: check.get(k) for k in ("verdict", "fix", "skipped", "rewritten", "answers_the_comment", "generic", "invents_facts")}} if check else {})}
+            if dz:
+                c.understanding = {**c.understanding, "brain": brain.trace(dz, draft=dr, check=check, reply_text=reply_text if d["reply"] else None)}
             if not qc.ok:
                 d["reply"] = False
                 d["escalate"] = d["escalate"] or any("unverified" in b for b in qc.blocking) \
@@ -580,6 +627,8 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
                 d["escalate"] = True
         c.ai_reply_text = reply_text
 
+    if dz and "brain" not in (c.understanding or {}):
+        c.understanding = {**(c.understanding or {}), "brain": brain.trace(dz)}
     if d["escalate"] and settings.get(db, "comments.self_sufficient"):
         # owner 2026-12-04: "don't leave anything that needs me". Nothing waits for him: an unverified fact or a
         # sensitive comment ends as a like (or no action for hostile/unsafe ones) instead of a "needs you" item.
@@ -683,6 +732,50 @@ def like_day_cap(db: Session) -> int:
         return 1000
 
 
+PACE_FLOOR = 20          # the learned like speed never drops below this many per hour
+MAX_LIKES_PER_TICK = 3   # even when the executor was idle for a while, never more than 3 likes back to back
+
+
+def hourly_limit(db: Session, action: str) -> int:
+    """The hourly limit in force. For likes this is the owner's limit, or the slower safe speed the app learned
+    after Instagram blocked likes (comments.like_pace; raised again by 20 % per clean day, learning.recover_like_pace)."""
+    limit = int(settings.get(db, HOURLY_SETTING[action]))
+    if action == "like" and settings.get(db, "comments.smart_like_pacing", True):
+        pace = settings.get(db, "comments.like_pace")
+        if pace:
+            return max(1, min(limit, int(pace)))
+    return limit
+
+
+def like_spacing_seconds(db: Session) -> float:
+    return 3600.0 / max(1, hourly_limit(db, "like"))
+
+
+def like_room_now(db: Session, now) -> int:
+    """Smart pacing: likes are spread over the hour like a person would (one every 3600/limit seconds, with a
+    little randomness) instead of 25 at once every 30 seconds until the hour's limit is used up. Bursts like that
+    are what Instagram flags as abusive (2026-12-19)."""
+    if not settings.get(db, "comments.smart_like_pacing", True):
+        return 10 ** 6
+    last = db.query(func.max(CommentAction.executed_at)).filter(CommentAction.action == "like",
+                                                                CommentAction.status.in_(("done", "failed"))).scalar()
+    if last is None:
+        return 1
+    gap = (now - last).total_seconds()
+    spacing = like_spacing_seconds(db) * random.uniform(0.8, 1.25)
+    return max(0, min(MAX_LIKES_PER_TICK, int(gap // spacing)))
+
+
+def _slow_down_likes(db: Session) -> int:
+    """Instagram refused likes as abusive: halve the like speed (never below PACE_FLOOR)."""
+    now_pace = hourly_limit(db, "like")
+    new = max(PACE_FLOOR, int(now_pace * 0.5))
+    settings.set_(db, "comments.like_pace", new)
+    settings.set_(db, "comments.like_pace_changed_at", utcnow().isoformat())
+    activity.log(db, "account_health", "Like speed lowered after an Instagram block", "warn", result=f"{now_pace}/h -> {new}/h")
+    return new
+
+
 def breaker_open(db: Session, action: str) -> bool:
     until = settings.get(db, f"breaker.{action}")
     return bool(until and datetime.fromisoformat(until) > utcnow())
@@ -699,6 +792,8 @@ def _trip_breaker_if_needed(db: Session, action: str) -> None:
         hours = BLOCK_PAUSE_HOURS if blocked else 1
         until = utcnow() + timedelta(hours=hours)
         settings.set_(db, f"breaker.{action}", until.isoformat())
+        if blocked and action == "like" and settings.get(db, "comments.smart_like_pacing", True):
+            _slow_down_likes(db)
         activity.notify(db, "circuit_breaker", f"Automatic {action}s paused for {hours} hour{'s' if hours != 1 else ''}",
                         ("Instagram refused the action as abusive / not allowed - paused automatically to protect the account."
                          if blocked else "5 consecutive failures - paused automatically.") + " See Account Health.", level="warning",
@@ -721,7 +816,7 @@ def _left(db: Session, action: str, now) -> int:
     """How many more of this action may run in the rolling hour (and, for replies, the rolling day)."""
     done_hour = db.query(CommentAction).filter(CommentAction.action == action, CommentAction.status == "done",
                                                CommentAction.executed_at >= now - timedelta(hours=1)).count()
-    left = int(settings.get(db, HOURLY_SETTING[action])) - done_hour
+    left = hourly_limit(db, action) - done_hour
     if action == "reply":
         done_day = db.query(CommentAction).filter(CommentAction.action == "reply", CommentAction.status == "done",
                                                   CommentAction.executed_at >= now - timedelta(days=1)).count()
@@ -748,7 +843,7 @@ def waiting_reasons(db: Session) -> list[str]:
             continue
         done_hour = db.query(CommentAction).filter(CommentAction.action == action, CommentAction.status == "done",
                                                    CommentAction.executed_at >= now - timedelta(hours=1)).count()
-        hourly = int(settings.get(db, HOURLY_SETTING[action]))
+        hourly = hourly_limit(db, action)
         if action == "reply":
             done_day = db.query(CommentAction).filter(CommentAction.action == "reply", CommentAction.status == "done",
                                                       CommentAction.executed_at >= now - timedelta(days=1)).count()
@@ -757,8 +852,19 @@ def waiting_reasons(db: Session) -> list[str]:
                 out.append(f"{n} replies: daily limit reached ({done_day} sent in the last 24 h, limit {daily}) - "
                            "raise 'Max AI replies / day' on Automation or wait")
                 continue
+        if action == "like":
+            done_day_l = db.query(CommentAction).filter(CommentAction.action == "like", CommentAction.status == "done",
+                                                        CommentAction.executed_at >= now - timedelta(days=1)).count()
+            if done_day_l >= like_day_cap(db):
+                out.append(f"{n} likes: daily limit reached ({done_day_l}/{like_day_cap(db)} in 24 h) - continues as the day rolls")
+                continue
         if done_hour >= hourly:
             out.append(f"{n} {word}: hourly limit reached ({done_hour}/{hourly}) - continues within the hour")
+            continue
+        if action == "like" and settings.get(db, "comments.smart_like_pacing", True):
+            pace = settings.get(db, "comments.like_pace")
+            out.append(f"{n} likes: sending one about every {int(like_spacing_seconds(db))} s (smart pacing"
+                       + (f", slowed to {hourly}/h after a block" if pace else f", {hourly}/h") + ")")
             continue
         later = queued.filter(CommentAction.action == action, CommentAction.not_before > now).count()
         if later == n:
@@ -786,6 +892,8 @@ def pick_due(db: Session, now, limit: int = 25) -> list[CommentAction]:
     fresh_part, old_part = [], []
     for action in ("reply", "like"):
         room = min(_left(db, action, now), limit)
+        if action == "like":
+            room = min(room, like_room_now(db, now))
         if room <= 0:
             continue
         q = base.filter(CommentAction.action == action)
@@ -873,7 +981,7 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
             hour_ago = now - timedelta(hours=1)
             done_hour = db.query(CommentAction).filter(CommentAction.action == a.action, CommentAction.status == "done",
                                                        CommentAction.executed_at >= hour_ago).count()
-            if done_hour >= int(settings.get(db, HOURLY_SETTING[a.action])):
+            if done_hour >= hourly_limit(db, a.action):
                 a.not_before = now + timedelta(minutes=10)
                 stats["deferred"] += 1
                 continue

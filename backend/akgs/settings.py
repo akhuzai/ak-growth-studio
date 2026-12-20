@@ -90,6 +90,13 @@ DEFAULTS: dict[str, Any] = {
     "company.extra_hashtags": 4,  # the AK Studio inbox folder; when set, only videos dropped there are auto-produced
     "comments.old_share": 0.7,  # share of the hourly reply limit old comments may use (1.0 = no room kept for new ones)
     "comments.self_sufficient": True,  # owner 2026-12-04: nothing waits for him - unknown facts end as a like
+    # v3 brain (2026-12-20): context before every reply, a self-check, learning, pulse and smart like pacing
+    "comments.brain": True,  # who is talking, this post right now, the whole account, approved lessons -> reply prompt
+    "comments.self_check": True,  # a second careful read of every written reply before it is posted
+    "comments.smart_like_pacing": True,  # spread likes evenly over the hour; slow down after an Instagram block
+    "comments.like_pace": None,  # learned safe likes/hour after a block (None = the owner's own hourly limit)
+    "comments.like_pace_changed_at": None,
+    "comments.pause_on_negative_spike": True,  # many negative comments on one post -> no automatic replies there for 6 h
     "ai.allow_cloud_media": False,  # never send frames/thumbnails to cloud AI without consent
     "ai.allow_cloud_text": True,
     "ai.daily_budget_usd": 2.0,

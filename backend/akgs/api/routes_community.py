@@ -175,7 +175,7 @@ def comment_progress(db: Session = Depends(get_db)):
         rate = d10 * 6 if d10 else d60          # per hour, from the last 10 min (else the last hour)
         out[action] = {"queued": queued, "done_total": total_done, "done_10m": d10, "done_1h": d60, "failed_1h": failed,
                        "rate_per_hour": rate, "eta_hours": round(queued / rate, 1) if rate and queued else None,
-                       "limit_per_hour": int(settings.get(db, "comments.max_likes_per_hour" if action == "like" else "comments.max_ai_replies_per_hour"))}
+                       "limit_per_hour": cengine.hourly_limit(db, action)}
     out["at"] = now.isoformat()
     return out
 

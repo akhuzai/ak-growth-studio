@@ -80,9 +80,20 @@ def build_context(db: Session, c: Comment) -> dict:
             "analysis_level": media.analysis_level if media else None,
         },
         "verified_facts": facts,
+        "commenter": _commenter_short(db, c),
         "thread": thread,
         "owner_replies_to_this": owner_replies,
     }
+
+
+def _commenter_short(db: Session, c: Comment) -> dict:
+    """How well the account knows this person (earlier public comments) - a regular's joke reads differently."""
+    if not c.username:
+        return {}
+    from .brain import tier_for
+    earlier = db.query(Comment.id).filter(Comment.username == c.username, Comment.from_owner.is_(False),
+                                          Comment.id != c.id).count()
+    return {"tier": tier_for(earlier), "earlier_comments": earlier}
 
 
 # --------------------------------------------------------------------------- heuristic fallback

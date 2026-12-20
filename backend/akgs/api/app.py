@@ -80,8 +80,9 @@ def create_app(start_background: bool = True) -> FastAPI:
             resp.headers.setdefault("Cache-Control", "no-store")
         return resp
 
-    from . import routes_auth, routes_community, routes_company, routes_content, routes_dev, routes_system
+    from . import routes_auth, routes_brain, routes_community, routes_company, routes_content, routes_dev, routes_system
     app.include_router(routes_auth.router)
+    app.include_router(routes_brain.router)
     app.include_router(routes_content.router)
     app.include_router(routes_community.router)
     app.include_router(routes_company.router)

@@ -42,6 +42,10 @@ def db(cfg):
     settings.set_(s, "comments.reply_mode", "selective")
     # Suites before 2.0.23 test escalation to the owner; the self-sufficient default has its own test.
     settings.set_(s, "comments.self_sufficient", False)
+    # Suites before v3 count likes/replies per executor run: smart pacing (one like every 3600/limit s) and the
+    # extra self-check AI call are switched on by the v3 tests themselves.
+    settings.set_(s, "comments.smart_like_pacing", False)
+    settings.set_(s, "comments.self_check", False)
     s.commit()
     yield s
     s.rollback()
@@ -277,6 +281,8 @@ class FakeAI:
         self.calls: list[dict] = []
         self.reply_text = "Appreciate it bro"
         self.reply_text_ar = "تسلم يا الغالي"
+        self.critic_verdicts: list[str] = []   # v3 self-check answers, used in order (default: post)
+        self.lessons: list[dict] = [{"rule": "Never guess the camera - say you will check", "why": "2 corrections", "applies_to": "camera questions"}]
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
@@ -310,6 +316,12 @@ class FakeAI:
                 arabic = bool(cm and re.search(r"[\u0600-\u06FF]", cm.group(1)))  # a real model answers in the comment's language
                 data = {"should_reply": True, "reply": self.reply_text_ar if arabic else self.reply_text, "uses_facts": [],
                         "needs_owner": False, "reason": "compliment"}
+        elif "last check before an automatic public reply" in system:
+            v = self.critic_verdicts.pop(0) if self.critic_verdicts else "post"
+            data = {"answers_the_comment": v == "post", "invents_facts": False, "generic": v != "post", "wrong_language": False,
+                    "sounds_like_owner": True, "risky": False, "verdict": v, "fix": "" if v == "post" else "answer what they said"}
+        elif "corrected or deleted automatic public replies" in system:
+            data = {"lessons": self.lessons}
         elif "caption OPENING LINES" in system:
             data = {"options": [{"style": "cinematic", "opening_line": "Lights down engine up", "content_hashtag": "#carsatnight"}]}
         else:

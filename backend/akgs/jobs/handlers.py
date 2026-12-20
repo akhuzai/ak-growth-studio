@@ -217,6 +217,25 @@ def h_voice_learn(ctx: JobContext):
     return {"examined": n}
 
 
+@handler("brain_pulse")
+def h_brain_pulse(ctx: JobContext):
+    """What is happening across all posts; pile-on warnings pause replies on that post (intel/pulse.py)."""
+    from ..intel import pulse
+    return pulse.run(ctx.db)
+
+
+@handler("brain_learn")
+def h_brain_learn(ctx: JobContext):
+    """Daily: raise the like speed again after clean days, and turn corrections/removals into lessons to approve."""
+    from ..comments import learning
+    out = {"like_pace": learning.recover_like_pace(ctx.db)}
+    ctx.db.commit()
+    r = learning.distill(ctx.db, agent=ctx.agent.key)
+    ctx.add_cost(float(r.get("cost", 0.0) or 0.0))
+    out["lessons"] = r
+    return out
+
+
 # --------------------------------------------------------------------------- media
 @handler("folder_scan")
 def h_folder_scan(ctx: JobContext):

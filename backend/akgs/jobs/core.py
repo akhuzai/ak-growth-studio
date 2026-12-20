@@ -202,6 +202,8 @@ DEFAULT_SCHEDULES = [
     ("backup", "backup", 24 * 3600, 3),
     ("retention", "retention", 24 * 3600, 1),
     ("voice_learn", "voice_learn", 24 * 3600, 2),
+    ("brain_pulse", "brain_pulse", 10 * 60, 5),  # v3: what is happening across all posts, pile-on warnings
+    ("brain_learn", "brain_learn", 24 * 3600, 3),  # v3: outcomes -> lessons for approval, like speed recovery
     ("plan_generate", "plan_generate", 24 * 3600, 2),
     ("monthly_report", "report_generate", 30 * 24 * 3600, 1),
 ]
