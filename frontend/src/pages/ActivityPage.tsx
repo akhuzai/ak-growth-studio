@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { bh, useApi } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { api, bh, useApi } from "../api";
 import { Badge, Card, Drawer, JsonView, Loading, Page, statusTone, Tabs, Toggle } from "../components/ui";
 import { useI18n } from "../i18n";
 
@@ -9,12 +9,22 @@ export default function ActivityPage() {
   const [ext, setExt] = useState(false);
   const [sel, setSel] = useState<any>(null);
   const { data, loading, reload } = useApi<any>(`/api/activity?limit=200${status ? `&status=${status}` : ""}${ext ? "&external_only=true" : ""}`, [status, ext]);
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  // Live updates: the stream starts at the newest entry and a burst of new lines causes ONE reload (at most every
+  // 2 s). Before: every streamed line reloaded 200 rows, and with a filter on, old lines were streamed again
+  // (149 requests in 10 s, seen 2026-12-20).
   useEffect(() => {
-    const es = new EventSource("/api/activity/stream?after=" + (data?.items?.[0]?.id || 0));
-    es.onmessage = () => reload();
-    return () => es.close();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data?.items?.[0]?.id]);
+    let es: EventSource | null = null, timer: ReturnType<typeof setTimeout> | null = null, stop = false;
+    (async () => {
+      let after = 0;
+      try { after = (await api<any>("/api/activity?limit=1"))?.items?.[0]?.id || 0; } catch { /* stream from the start */ }
+      if (stop) return;
+      es = new EventSource("/api/activity/stream?after=" + after);
+      es.onmessage = () => { if (!timer) timer = setTimeout(() => { timer = null; reloadRef.current(); }, 2000); };
+    })();
+    return () => { stop = true; es?.close(); if (timer) clearTimeout(timer); };
+  }, []);
   return (
     <Page title={t("Autonomous Activity")} subtitle="Every line is a recorded operation — nothing simulated. Live via Server-Sent Events.">
       <div className="flex flex-wrap items-center gap-3"><Tabs tabs={[["", "All"], ["ok", "OK"], ["failed", "Failed"], ["warn", "Retrying"], ["blocked", "Paused"], ["info", "Info"]].map(([k, l]) => ({ key: k, label: l }))} value={status} onChange={setStatus} />

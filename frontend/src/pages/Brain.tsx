@@ -134,8 +134,11 @@ function WhatWorks() {
   const d = o.data;
   if (!d) return null;
   const rows = Object.entries(d.by_style || {}) as [string, any][];
-  const comparable = rows.filter(([, v]) => v.with_like_data >= d.min_sample && v.liked_pct != null);
-  const best = comparable.length >= 2 ? comparable.reduce((a, b) => (b[1].liked_pct > a[1].liked_pct ? b : a))[0] : null;
+  // "wrote back" (the person answered our reply) is the signal; likes are shown too, but Instagram has so far
+  // reported 0 likes on every reply, so they cannot rank styles yet
+  const comparable = rows.filter(([, v]) => v.n >= d.min_sample && v.talked_back_pct != null);
+  const best = comparable.length >= 2 ? comparable.reduce((a, b) => (b[1].talked_back_pct > a[1].talked_back_pct ? b : a))[0] : null;
+  const noLikes = (d.overall?.with_like_data || 0) >= d.min_sample && !d.overall?.liked_pct;
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -144,25 +147,25 @@ function WhatWorks() {
         <Stat label={t("They wrote back")} value={d.overall?.talked_back_pct != null ? `${d.overall.talked_back_pct}%` : "N/A"} />
         <Stat label={t("You deleted")} value={d.overall?.removed} />
       </div>
-      <Card title={t("Which reply style people answer best")} right={<span className="text-[12px] text-muted">{t("measured, not guessed")}</span>}>
+      <Card title={t("Which reply style people answer most")} right={<span className="text-[12px] text-muted">{t("measured, not guessed")}</span>}>
         {!rows.length ? <Empty>{t("No automatic replies in this period yet.")}</Empty> : (
           <div className="space-y-3">
-            {rows.sort((a, b) => (b[1].liked_pct ?? -1) - (a[1].liked_pct ?? -1)).map(([k, v]) => {
-              const enough = v.with_like_data >= d.min_sample;
+            {rows.sort((a, b) => (b[1].talked_back_pct ?? -1) - (a[1].talked_back_pct ?? -1)).map(([k, v]) => {
               return (
                 <div key={k}>
                   <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2 text-[13px]">
                     <span className="flex items-center gap-2 font-medium">{t(STYLE[k] || k)}{best === k && <Badge tone="best">{t("best")}</Badge>}</span>
-                    <span className="num text-muted">{v.liked_pct != null ? `${v.liked_pct}% ${t("liked back")}` : "N/A"} - n={v.with_like_data}{v.removed ? `, ${v.removed} ${t("deleted")}` : ""}</span>
+                    <span className="num text-muted">{v.talked_back_pct != null ? `${v.talked_back_pct}% ${t("wrote back")}` : "N/A"} - {v.liked_pct != null ? `${v.liked_pct}% ${t("liked back")}` : "N/A"} - n={v.n}{v.removed ? `, ${v.removed} ${t("deleted")}` : ""}</span>
                   </div>
-                  <Meter height={7} parts={[{ value: v.liked_pct || 0, tone: best === k ? "best" : enough ? "ok" : "muted" }, { value: 100 - (v.liked_pct || 0), tone: "muted" }]} />
-                  {!enough && <div className="mt-0.5 text-[12px] text-muted">{t("Needs {n} more replies with like data before it is compared").replace("{n}", String(d.min_sample - v.with_like_data))}</div>}
+                  <Meter height={7} parts={[{ value: v.talked_back_pct || 0, tone: best === k ? "best" : v.n >= d.min_sample ? "ok" : "muted" }, { value: Math.max(0, 25 - (v.talked_back_pct || 0)), tone: "muted" }]} />
+                  {v.n < d.min_sample && <div className="mt-0.5 text-[12px] text-muted">{t("Needs {n} more replies before it is compared").replace("{n}", String(d.min_sample - v.n))}</div>}
                 </div>
               );
             })}
           </div>
         )}
-        <p className="mt-3 text-[12px] text-muted">{t("Liked back means your reply got a like. Counted from the likes Instagram reports on your replies; replies posted before this version have no like data yet.")}</p>
+        <p className="mt-3 text-[12px] text-muted">{t("Wrote back means the person answered your reply in the same thread. Liked back means your reply got a like.")}</p>
+        {noLikes && <p className="mt-1.5 text-[12px] text-warn">{t("Instagram reports 0 likes on all {n} replies read so far: either people do not like replies, or Instagram does not report likes on them. Until that changes, the brain only learns from who wrote back.").replace("{n}", String(d.overall.with_like_data))}</p>}
       </Card>
     </div>
   );
@@ -286,7 +289,7 @@ export default function BrainPage() {
           <Stat label={t("Waiting to be taught")} value={d.gaps.comments} sub={t("{n} topics").replace("{n}", String(d.gaps.groups))} accent={!!d.gaps.comments} />
           <Stat label={t("Lessons to approve")} value={d.lessons.pending} accent={!!d.lessons.pending} />
           <Stat label={t("Rules in use")} value={d.lessons.approved} />
-          <Stat label={t("Replies liked back")} value={d.learning.overall?.liked_pct != null ? `${d.learning.overall.liked_pct}%` : "N/A"} sub={t("last {d} days").replace("{d}", String(d.learning.days))} />
+          <Stat label={t("They wrote back")} value={d.learning.overall?.talked_back_pct != null ? `${d.learning.overall.talked_back_pct}%` : "N/A"} sub={t("of automatic replies, last {d} days").replace("{d}", String(d.learning.days))} />
           <Stat label={t("Like speed now")} value={`${d.pacing.per_hour_now}/h`} sub={d.pacing.learned_pace ? t("slowed after a block") : t("one every {s}s").replace("{s}", String(d.pacing.spacing_seconds))} />
         </div>
         <Switches sw={d.switches} reload={ov.reload} />

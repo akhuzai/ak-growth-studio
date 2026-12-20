@@ -124,21 +124,39 @@ STYLE_WORDS = {"emoji": "emoji-only replies", "short": "short text replies", "qu
                "long": "longer replies"}
 
 
+MIN_GAP_PCT = 5.0  # a difference smaller than this (percentage points) is not reported as "what works"
+
+
+def _best_vs_worst(table: dict, metric: str, need: str) -> tuple | None:
+    rows = sorted(((s, v) for s, v in table.items() if v.get(need, 0) >= MIN_SAMPLE and v.get(metric) is not None),
+                  key=lambda x: -x[1][metric])
+    if len(rows) < 2 or rows[0][1][metric] - rows[-1][1][metric] < MIN_GAP_PCT:
+        return None
+    return rows[0], rows[-1]
+
+
 def what_works(db: Session, intent: str | None) -> list[str]:
-    """Measured, comparable facts about reply styles for this kind of comment - nothing below MIN_SAMPLE."""
+    """Measured, comparable facts about reply styles for this kind of comment - nothing below MIN_SAMPLE and
+    nothing when the styles do not really differ. Likes on replies first; if Instagram reports none (or no
+    difference), whether people wrote back."""
     try:
         st = stats(db)
     except Exception:  # noqa: BLE001 - learning must never stop a reply
         return []
     out = []
     for scope, table in ((intent, (st["by_intent"].get(intent or "") or {})), ("all comments", st["by_style"])):
-        good = sorted(((s, v) for s, v in table.items() if v["with_like_data"] >= MIN_SAMPLE and v["liked_pct"] is not None),
-                      key=lambda x: -x[1]["liked_pct"])
-        if len(good) >= 2:
-            best, worst = good[0], good[-1]
-            out.append(f"{str(scope).replace('_', ' ')}: {STYLE_WORDS[best[0]]} were liked back {best[1]['liked_pct']}% "
-                       f"(n={best[1]['with_like_data']}) vs {STYLE_WORDS[worst[0]]} {worst[1]['liked_pct']}% "
-                       f"(n={worst[1]['with_like_data']}) - measured")
+        name = str(scope).replace("_", " ")
+        liked = _best_vs_worst(table, "liked_pct", "with_like_data")
+        if liked:
+            (b, bv), (w, wv) = liked
+            out.append(f"{name}: {STYLE_WORDS[b]} were liked back {bv['liked_pct']}% (n={bv['with_like_data']}) vs "
+                       f"{STYLE_WORDS[w]} {wv['liked_pct']}% (n={wv['with_like_data']}) - measured")
+        back = _best_vs_worst(table, "talked_back_pct", "n")
+        if back:
+            (b, bv), (w, wv) = back
+            out.append(f"{name}: people wrote back to {STYLE_WORDS[b]} {bv['talked_back_pct']}% of the time (n={bv['n']}) vs "
+                       f"{STYLE_WORDS[w]} {wv['talked_back_pct']}% (n={wv['n']}) - measured")
+        if out:
             break
     return out
 

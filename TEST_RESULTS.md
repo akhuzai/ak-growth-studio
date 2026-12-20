@@ -274,3 +274,6 @@ Hotpatch tests: UI bundle checks (bad types, traversal, messaging API, missing i
   new components - no page errors.
 - Not tested live yet: the brain on real comments after the owner approves the update.
 - Live check after the owner approved (2.0.45.16, 15:09 Bahrain): new interface served and loaded, Brain API answers, 0 failures and 0 health problems since the restart, first learning pass wrote 5 lessons for approval, the brain's view of a real comment is correct (first-time commenter, post mood, what the audience asks). Fix + test for replies that vanished with their deleted comment: 182 passed.
+- Page-by-page check on the owner's app (built-in browser, 20 Dec 17:20-17:50 Bahrain): 37 pages, 51 tabs pressed, details opened, the two preview buttons (catch-up and like scan, dry runs only), a profile drawer; 0 crashes, 0 failed requests, 0 broken values (NaN/undefined/[object Object]), 0 script errors. Detail endpoints with real items all 200. Static: 162 interface calls all exist on the backend (185 routes); 43 settings fields all save (test copy). Buttons that publish, delete, send, approve or change settings were not pressed; their endpoints were checked to exist.
+- Fixes from that check: 184 passed (new: no lesson from zero likes / wrote back counts; a reply gone with its deleted comment is not blamed on the owner).
+

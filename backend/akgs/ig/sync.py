@@ -307,8 +307,12 @@ def sync_comments_for(db: Session, m: Media, client: GraphClient, max_pages: int
                 if c.from_owner:
                     rr = db.query(ReplyRecord).filter_by(ig_comment_id=c.ig_comment_id).first()
                     if rr and rr.provenance == "ai" and not rr.removed_at:
-                        rr.provenance, rr.removed_at = "ai_removed", utcnow()
-                        _lesson_ai_removed(db, rr)
+                        if c.parent_ig_id and c.parent_ig_id not in seen:
+                            # the commenter deleted their comment and our reply went with it - not the owner's doing
+                            rr.provenance, rr.removed_at = "ai_parent_deleted", utcnow()
+                        else:
+                            rr.provenance, rr.removed_at = "ai_removed", utcnow()
+                            _lesson_ai_removed(db, rr)
                 cengine.mark_deleted(db, c)
                 deleted += 1
     feats = dict(m.features or {})

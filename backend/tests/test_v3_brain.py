@@ -278,3 +278,45 @@ def test_a_reply_gone_with_its_deleted_comment_is_not_counted_as_removed(db):
     out = learning.outcomes(db)
     assert sorted(r["removed"] for r in out) == [False, True]
 
+
+def test_no_lesson_from_zero_likes_but_wrote_back_counts(db):
+    """Instagram may report 0 likes on every reply: that is not a lesson. Whether people wrote back still is."""
+    m = _media(db)
+    for style, text, n, back in (("long", "That pull was unreal, thanks for watching bro", 25, 8), ("emoji", "🔥🔥", 25, 0)):
+        for i in range(n):
+            p = _c(db, f"z-{style}-{i}", "fire", m, user=f"z{style}{i}", intent="compliment", timestamp=utcnow() - timedelta(hours=5))
+            _c(db, f"zr-{style}-{i}", text, m, user="akhuzai", from_owner=True, parent_ig_id=p.ig_comment_id, understanding={"like_count": 0})
+            db.add(ReplyRecord(ig_comment_id=f"zr-{style}-{i}", parent_ig_id=p.ig_comment_id, text=text, provenance="ai",
+                               created_at=utcnow() - timedelta(hours=4)))
+            if i < back:
+                _c(db, f"zb-{style}-{i}", "haha thanks", m, user=f"z{style}{i}", parent_ig_id=p.ig_comment_id, sentiment="positive",
+                   timestamp=utcnow() - timedelta(hours=3))
+    db.flush()
+    learning._STATS.update(t=0.0, v=None)
+    ww = learning.what_works(db, "compliment")
+    learning._STATS.update(t=0.0, v=None)
+    assert not any("liked back" in w for w in ww)
+    assert ww and "people wrote back to longer replies 32.0% of the time (n=25)" in ww[0]
+
+
+def test_a_reply_that_vanished_with_its_comment_is_not_blamed_on_the_owner(db):
+    from akgs.ig import sync
+    from akgs.models import Lesson as L
+    m = _media(db)
+    p1 = _c(db, "vp1", "nice", m, user="v1")
+    _c(db, "vr1", "🔥", m, user="akhuzai", from_owner=True, parent_ig_id="vp1")
+    _c(db, "vp2", "cool", m, user="v2")
+    _c(db, "vr2", "🙏", m, user="akhuzai", from_owner=True, parent_ig_id="vp2")
+    for rid, pid in (("vr1", "vp1"), ("vr2", "vp2")):
+        db.add(ReplyRecord(ig_comment_id=rid, parent_ig_id=pid, text="x", provenance="ai"))
+    db.commit()
+
+    class Stub:
+        def list_comments(self, media_id):
+            yield [{"id": "vp2", "text": "cool", "timestamp": "2026-12-20T10:00:00+0000", "username": "v2", "replies": {"data": []}}], None
+    sync.sync_comments_for(db, m, Stub())
+    rr = {r.ig_comment_id: r.provenance for r in db.query(ReplyRecord)}
+    assert rr == {"vr1": "ai_parent_deleted", "vr2": "ai_removed"}
+    assert db.query(Notification).filter(Notification.kind == "reply_removed").count() == 1
+    assert db.query(L).filter(L.kind == "reply_removed").count() == 1
+

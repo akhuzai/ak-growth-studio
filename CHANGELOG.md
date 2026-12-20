@@ -1,6 +1,11 @@
 # Changelog
 
 ## v3 (on 2.0.45, through the Developer page) - 2026-12-20
+- Page-by-page check (20 Dec, after approval): all 37 pages and their 51 tabs open with no crash, no failed request and no broken value; 162 interface calls all exist on the backend; all 43 settings fields save. Fixed:
+  - Activity page reloaded 200 rows for every streamed line, and with a filter on it streamed old lines again (149 requests in 10 s). Now the stream starts at the newest line and a burst causes one reload, at most every 2 s.
+  - A reply that vanished because the commenter deleted their comment raised "You removed an AI reply" and a removal lesson. Now it is recorded as `ai_parent_deleted`, without a notification or lesson.
+  - "What works" no longer reports "0% vs 0%": Instagram has reported 0 likes on all 681 replies read so far, so styles are compared on whether people wrote back (longer replies 10.9 % vs emoji-only 1.1 %); a difference under 5 points is not reported.
+  - Long text values in number tiles (e.g. reply provenance on Brand voice) use a smaller size.
 - Fix (after the live check): a reply that vanished because the commenter deleted their comment was counted as "removed by the owner" and shown to the lesson writer as "DELETED BY OWNER". Those are now excluded; other vanished replies are described as "deleted by the owner or removed by Instagram", and the lesson writer may not write one fact for every video (track, car, camera).
 Owner: "rebuild the app, professional in everything; the comments must understand and learn before replying, and
 understand everything that happens across all the content; research features and add them".

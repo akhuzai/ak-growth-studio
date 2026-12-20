@@ -55,7 +55,7 @@ export function Stat({ label, value, sub, def, accent, digits = 0 }: { label: st
         {label}
         {def && <span title={def} className="cursor-help"><Info size={12} /></span>}
       </div>
-      <div className={`num mt-0.5 text-[30px] font-semibold leading-tight ${v === "N/A" ? "text-muted" : ""}`}><Flash v={v}><bdi>{v}</bdi></Flash></div>
+      <div className={`num mt-0.5 font-semibold ${String(v).length > 12 ? "text-[17px] leading-snug" : "text-[30px] leading-tight"} ${v === "N/A" ? "text-muted" : ""}`}><Flash v={v}><bdi>{v}</bdi></Flash></div>
       {sub && <div className="mt-0.5 text-[12px] text-muted">{sub}</div>}
     </div>
   );
