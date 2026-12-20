@@ -1,6 +1,10 @@
 # Changelog
 
 ## v3 (on 2.0.45, through the Developer page) - 2026-12-20
+- Like guard (owner 2026-12-21: "every few likes check it works and whether a block happened; if a block happens stop at once"):
+  - The first like Instagram refuses as abusive / disallowed / blocked stops automatic likes at once (was: after 5 failures in a row). They stay stopped until the owner presses Resume likes (Live or Inbox); queued likes are kept, nothing is cancelled; notification "Likes stopped".
+  - Every 10 likes (setting `comments.like_guard_every`, Automation page; 3 after a start or resume) the app reads like_count on Instagram for the last liked comments. 1+ = likes land. 0 on two of them while a comment liked a day ago shows its likes = likes are not landing -> stop. 0 everywhere = like counts prove nothing: no false stop, the guard keeps stopping on Instagram's error messages.
+  - Live page: red banner + Resume when stopped, guard line under Like speed (last check, Check now). API: GET /api/comments/like-guard, POST .../resume, POST .../check-now (read only).
 - Page-by-page check (20 Dec, after approval): all 37 pages and their 51 tabs open with no crash, no failed request and no broken value; 162 interface calls all exist on the backend; all 43 settings fields save. Fixed:
   - Activity page reloaded 200 rows for every streamed line, and with a filter on it streamed old lines again (149 requests in 10 s). Now the stream starts at the newest line and a burst causes one reload, at most every 2 s.
   - A reply that vanished because the commenter deleted their comment raised "You removed an AI reply" and a removal lesson. Now it is recorded as `ai_parent_deleted`, without a notification or lesson.

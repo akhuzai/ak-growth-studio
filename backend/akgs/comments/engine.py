@@ -776,6 +776,152 @@ def _slow_down_likes(db: Session) -> int:
     return new
 
 
+# --------------------------------------------------------------------------- like guard
+# Owner 2026-12-20/21: "every few likes, check it is working and whether a block happened; if a block happens,
+# stop at once". Before, likes stopped only after 5 failures in a row, and nothing checked that likes landed.
+BLOCK_PATTERNS = ("abusive", "disallowed", "action block", "action was blocked", "temporarily blocked", "try again later",
+                  "we restrict certain activity", "limit how often", "spam")
+BLOCK_CODES = {368}
+GUARD_STOP_DAYS = 30      # a block stops likes until the owner presses Resume (the queue is kept)
+GUARD_FIRST_CHECK = 3     # after a start or a resume, check sooner
+
+
+def is_block_error(text: str, code: int | None = None) -> bool:
+    t = (text or "").lower()
+    return (code in BLOCK_CODES) or any(w in t for w in BLOCK_PATTERNS)
+
+
+def likes_stopped(db: Session) -> dict | None:
+    return settings.get(db, "comments.like_guard_stopped")
+
+
+def stop_likes(db: Session, reason: str, evidence: dict | None = None) -> None:
+    """Stop automatic likes at once and keep them stopped until the owner resumes. Queued likes stay queued."""
+    if likes_stopped(db):
+        return
+    now = utcnow()
+    settings.set_(db, "breaker.like", (now + timedelta(days=GUARD_STOP_DAYS)).isoformat())
+    settings.set_(db, "comments.like_guard_stopped", {"at": now.isoformat(), "reason": reason, "evidence": evidence or {}})
+    if settings.get(db, "comments.smart_like_pacing", True):
+        _slow_down_likes(db)
+    activity.notify(db, "likes_stopped", "Likes stopped - Instagram may be blocking them",
+                    f"{reason}. Nothing else is liked until you press Resume (Live or Inbox). Queued likes are kept.",
+                    level="action", dedupe_key="likes_stopped", dedupe_hours=6)
+    activity.log(db, "account_health", "Like guard stopped automatic likes", "warn", result=reason, evidence=evidence or {})
+
+
+def resume_likes(db: Session) -> None:
+    settings.set_(db, "breaker.like", None)
+    settings.set_(db, "comments.like_guard_stopped", None)
+    settings.set_(db, "comments.like_guard_checked_at", None)  # check again after the first few likes
+    activity.log(db, "account_health", "Owner resumed automatic likes", "ok")
+
+
+GUARD_WINDOW_MIN = 30     # before the first check, count the likes of the last 30 minutes
+GUARD_FRESH_HOURS = 2     # only likes younger than this are read back (older ones prove nothing about now)
+
+
+def _check_since(db: Session, fresh_only: bool = False):
+    now = utcnow()
+    checked = settings.get(db, "comments.like_guard_checked_at")
+    since = now - timedelta(minutes=GUARD_WINDOW_MIN)
+    if checked:
+        try:
+            since = datetime.fromisoformat(checked)
+        except ValueError:
+            pass
+    return max(since, now - timedelta(hours=GUARD_FRESH_HOURS)) if fresh_only else since
+
+
+def _likes_since_check(db: Session) -> int:
+    return db.query(CommentAction).filter(CommentAction.action == "like", CommentAction.status == "done",
+                                          CommentAction.executed_at > _check_since(db)).count()
+
+
+def _like_count(client, ig_comment_id: str):
+    data = client.get(ig_comment_id, fields="like_count") or {}
+    v = data.get("like_count")
+    return int(v) if isinstance(v, (int, float)) else None
+
+
+def verify_likes(db: Session, client, force: bool = False) -> dict:
+    """Do the likes really land? Read like_count of the likes sent since the last check (not the very last one -
+    counters can lag a few seconds). 1+ = working. 0 on two of them = look at a comment liked a day ago: if Instagram
+    shows likes there, new likes are not landing -> stop. If it shows 0 there too, like counts cannot prove anything
+    and the guard relies on Instagram's error messages only (no false stop). Fewer than two new likes = wait."""
+    now = utcnow()
+    recent = (db.query(CommentAction, Comment).join(Comment, Comment.id == CommentAction.comment_id)
+              .filter(CommentAction.action == "like", CommentAction.status == "done", Comment.deleted.is_(False),
+                      CommentAction.executed_at > (now - timedelta(hours=GUARD_FRESH_HOURS) if force else _check_since(db, fresh_only=True)))
+              .order_by(CommentAction.executed_at.desc()).limit(4).all())
+    candidates = recent[1:4]
+    if len(candidates) < 2:
+        return {"at": now.isoformat(), "ok": None, "note": "waiting for more new likes to check", "checked": 0}
+    zeros, checked = [], 0
+    result: dict = {"at": now.isoformat()}
+    for a, c in candidates:
+        try:
+            lc = _like_count(client, c.ig_comment_id)
+        except GraphError as e:
+            if is_block_error(str(e), e.code):
+                stop_likes(db, f"Instagram refused a check: {str(e)[:160]}", {"comment_id": c.ig_comment_id})
+                return {**result, "ok": False, "stopped": True, "checked": checked}
+            continue  # deleted comment or a passing error: try the next one
+        checked += 1
+        if lc is None:
+            result.update(ok=None, note="Instagram did not return like counts")
+            break
+        if lc >= 1:
+            result.update(ok=True, note=f"like landed (comment shows {lc} like{'s' if lc != 1 else ''})")
+            break
+        zeros.append(c.ig_comment_id)
+        if len(zeros) >= 2:
+            break
+    if "ok" not in result and len(zeros) >= 2:
+        old = (db.query(CommentAction, Comment).join(Comment, Comment.id == CommentAction.comment_id)
+               .filter(CommentAction.action == "like", CommentAction.status == "done", Comment.deleted.is_(False),
+                       CommentAction.executed_at <= now - timedelta(days=1))
+               .order_by(CommentAction.executed_at.desc()).first())
+        control = None
+        if old:
+            try:
+                control = _like_count(client, old[1].ig_comment_id)
+            except GraphError:
+                control = None
+        if control and control >= 1:
+            stop_likes(db, "The last likes are not landing on Instagram (0 likes on comments just liked, while older "
+                           "liked comments show their likes)", {"zero": zeros, "control": old[1].ig_comment_id})
+            result.update(ok=False, stopped=True)
+        else:
+            result.update(ok=None, note="Instagram shows 0 likes even on comments liked earlier - like counts cannot "
+                                        "confirm likes; stopping on Instagram's error messages only")
+    if "ok" not in result:
+        result.update(ok=None, note="the comments checked were deleted - will check the next likes")
+    result["checked"] = checked
+    settings.set_(db, "comments.like_guard_checked_at", now.isoformat())
+    settings.set_(db, "comments.like_guard_last", result)
+    return result
+
+
+def _guard_after_like(db: Session, client) -> None:
+    if not settings.get(db, "comments.like_guard", True) or likes_stopped(db):
+        return
+    every = max(1, int(settings.get(db, "comments.like_guard_every") or 10))
+    first = settings.get(db, "comments.like_guard_checked_at") is None
+    if _likes_since_check(db) >= (min(every, GUARD_FIRST_CHECK) if first else every):
+        try:
+            verify_likes(db, client)
+        except Exception as e:  # noqa: BLE001 - a failed check never stops likes by itself
+            activity.log(db, "account_health", "Like check could not run", "warn", error=str(e)[:200])
+
+
+def guard_status(db: Session) -> dict:
+    every = max(1, int(settings.get(db, "comments.like_guard_every") or 10))
+    return {"enabled": bool(settings.get(db, "comments.like_guard", True)), "every": every,
+            "stopped": likes_stopped(db), "checked_at": settings.get(db, "comments.like_guard_checked_at"),
+            "last": settings.get(db, "comments.like_guard_last"), "since_check": _likes_since_check(db)}
+
+
 def breaker_open(db: Session, action: str) -> bool:
     until = settings.get(db, f"breaker.{action}")
     return bool(until and datetime.fromisoformat(until) > utcnow())
@@ -852,6 +998,9 @@ def waiting_reasons(db: Session) -> list[str]:
                 out.append(f"{n} replies: daily limit reached ({done_day} sent in the last 24 h, limit {daily}) - "
                            "raise 'Max AI replies / day' on Automation or wait")
                 continue
+        if action == "like" and likes_stopped(db):
+            out.append(f"{n} likes: STOPPED by the like guard - {likes_stopped(db).get('reason', '')[:120]} - press Resume")
+            continue
         if action == "like":
             done_day_l = db.query(CommentAction).filter(CommentAction.action == "like", CommentAction.status == "done",
                                                         CommentAction.executed_at >= now - timedelta(days=1)).count()
@@ -1094,6 +1243,8 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
                           "unlike": "Comment unliked (owner request)", "hide": "Spam comment hidden"}[a.action],
                          "ok", source="instagram_graph_api", external_write=True,
                          evidence={"comment_id": c.ig_comment_id, "action_id": a.id, "text": a.payload.get("text")})
+            if a.action == "like":
+                _guard_after_like(db, client)  # every few likes: do they really land?
         except GraphError as e:
             a.attempts += 1
             a.executed_at = utcnow()
@@ -1116,6 +1267,15 @@ def execute_due(db: Session, agent_actions: set[str], limit: int = 25, client_fa
                 continue
             if a.action == "like" and e.kind == "permission":
                 igacct.set_cap(db, "comment_likes", "requires_app_review", f"probe: {e}")
+            if a.action == "like" and is_block_error(str(e), e.code):
+                # the first sign of a block stops likes at once (was: only after 5 failures in a row)
+                a.status = "failed"
+                stats["failed"] += 1
+                _sync_status(c, a)
+                activity.log(db, "community_engagement", "like refused by Instagram", "failed", source="instagram_graph_api",
+                             error=str(e), external_write=True, evidence={"comment_id": c.ig_comment_id})
+                stop_likes(db, f"Instagram refused a like: {str(e)[:160]}", {"comment_id": c.ig_comment_id, "code": e.code})
+                continue
             if e.kind in ("throttled", "network", "transient") and a.attempts < 5:
                 a.not_before = utcnow() + timedelta(minutes=2 * a.attempts)
                 stats["deferred"] += 1

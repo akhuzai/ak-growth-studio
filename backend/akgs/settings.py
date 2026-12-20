@@ -97,6 +97,11 @@ DEFAULTS: dict[str, Any] = {
     "comments.like_pace": None,  # learned safe likes/hour after a block (None = the owner's own hourly limit)
     "comments.like_pace_changed_at": None,
     "comments.pause_on_negative_spike": True,  # many negative comments on one post -> no automatic replies there for 6 h
+    "comments.like_guard": True,  # stop likes at the first sign of a block, and check every few likes that they land
+    "comments.like_guard_every": 10,  # check after this many likes
+    "comments.like_guard_stopped": None,  # set when the guard stopped likes: {"at", "reason", "evidence"}; owner resumes
+    "comments.like_guard_checked_at": None,
+    "comments.like_guard_last": None,
     "ai.allow_cloud_media": False,  # never send frames/thumbnails to cloud AI without consent
     "ai.allow_cloud_text": True,
     "ai.daily_budget_usd": 2.0,

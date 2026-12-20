@@ -50,6 +50,7 @@ export default function Automation() {
               {num("comments.max_ai_replies_per_hour", "Max AI replies / hour")}{num("comments.max_ai_replies_per_day", "Max AI replies / day")}
               {num("comments.max_likes_per_hour", "Max likes / hour")}{num("comments.max_likes_per_day", "Max likes / day", "Hard daily ceiling for likes")}{num("comments.live_window_hours", "Live window (h)", "Older comments = learning only")}
               {num("comments.old_share", "Old comments' share of the hour (0-1)", "1 = full speed on the old backlog")}
+              {num("comments.like_guard_every", "Check likes every (likes)", "Like guard: reads Instagram to confirm likes land; a block stops likes at once")}
             </div>
           </div>
         </Card>

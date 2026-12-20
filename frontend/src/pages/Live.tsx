@@ -4,6 +4,7 @@ import { RefreshCw } from "lucide-react";
 import { post, useApi } from "../api";
 import { Badge, Button, Card, Flag, Flash, Gauge, Meter, Page, Thumb } from "../components/ui";
 import { useI18n } from "../i18n";
+import { LikeGuardBanner, LikeGuardLine } from "../components/LikeGuard";
 
 const n = (v: any) => (v == null ? "–" : Number(v).toLocaleString("en"));
 const bhTime = (ts?: string) => (ts ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(ts) ? ts : ts + "Z").toLocaleTimeString("en-GB", { timeZone: "Asia/Bahrain", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
@@ -102,10 +103,11 @@ export default function Live() {
           <RefreshCw size={14} /> {t("Refresh now")}
         </Button>
       </div>}>
+      <LikeGuardBanner g={p.data?.like_guard} onChange={p.reload} />
       <div className="grid gap-4 md:grid-cols-3">
         <QueueGauge title={t("Likes")} P={L} verb="done" />
         <QueueGauge title={t("Replies")} P={R} verb="sent" />
-        <Card title={t("Like speed")} right={pace?.learned_pace ? <Badge tone="warn">{t("slowed after a block")}</Badge> : pace?.enabled ? <Badge tone="ok">{t("smart pacing")}</Badge> : null}>
+        <Card title={t("Like speed")} right={p.data?.like_guard?.stopped ? <Badge tone="bad">{t("stopped")}</Badge> : pace?.learned_pace ? <Badge tone="warn">{t("slowed after a block")}</Badge> : pace?.enabled ? <Badge tone="ok">{t("smart pacing")}</Badge> : null}>
           <Gauge value={L?.rate_per_hour || 0} max={scale} redline={limit ? limit / scale : undefined} label={t("per hour")}
             main={n(L?.rate_per_hour)} sub={t("limit {n}/h").replace("{n}", n(limit))}
             foot={<span className="text-muted">{limit ? `${Math.round((100 * (L?.rate_per_hour || 0)) / limit)}% ${t("of limit")}` : ""}</span>}
@@ -115,6 +117,7 @@ export default function Live() {
             <Row k={t("Daily cap")} v={n(pace?.per_day)} />
             <Row k={t("Failed this hour")} v={n(L?.failed_1h)} tone={L?.failed_1h ? "text-bad" : ""} />
           </div>
+          <div className="mt-2 border-t border-line pt-2"><LikeGuardLine g={p.data?.like_guard} onChange={p.reload} /></div>
         </Card>
       </div>
 

@@ -4,6 +4,7 @@ import { Brain, ExternalLink, Heart, HeartOff, Search, Send, SlidersHorizontal }
 import { bh, patch, post, useApi } from "../api";
 import { Badge, Button, Card, Drawer, Empty, ErrorBox, Flag, JsonView, Loading, Meter, Page, Stat, statusTone, Tabs, Thumb, Toggle } from "../components/ui";
 import { useI18n } from "../i18n";
+import { LikeGuardBanner } from "../components/LikeGuard";
 
 const FILTERS: [string, string][] = [["all", "All"], ["new", "New"], ["attention", "Needs me"], ["questions", "Questions"], ["business", "Business"],
   ["replied", "Auto-replied"], ["liked", "Auto-liked"], ["drafted", "Drafts"], ["positive", "Positive"], ["negative", "Negative"], ["spam", "Spam"],
@@ -253,6 +254,7 @@ export default function Comments() {
   // "All" includes older comments the app only learns from (it never likes/replies to those automatically)
   const list = useApi<any>(`/api/comments?limit=100${f !== "all" ? `&filter=${f}` : "&live_only=false"}`, [f], 20000);
   const stats = useApi<any>("/api/comments/stats", [], 20000);
+  const guard = useApi<any>("/api/comments/like-guard", [], 15000);
   const items = useMemo(() => {
     const s = q.trim().toLowerCase();
     const all = list.data?.items || [];
@@ -270,6 +272,7 @@ export default function Comments() {
         <Stat label={t("Replied 24h")} value={stats.data.last_24h.replied} /><Stat label={t("Queued")} value={stats.data.queued} />
         <Stat label={t("Needs you")} value={stats.data.needs_attention} accent={!!stats.data.needs_attention} />
       </div>}
+      <LikeGuardBanner g={guard.data} onChange={guard.reload} />
       {showControls && <Controls onQueued={changed} />}
       <Tabs tabs={FILTERS.map(([k, l]) => ({ key: k, label: <>{t(l)}{stats.data?.counts?.[k] ? <span className="num ms-1.5 text-[11px] opacity-60">{stats.data.counts[k]}</span> : null}</> }))} value={f} onChange={(k) => { setF(k); setSel(null); }} />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">

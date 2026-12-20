@@ -176,8 +176,35 @@ def comment_progress(db: Session = Depends(get_db)):
         out[action] = {"queued": queued, "done_total": total_done, "done_10m": d10, "done_1h": d60, "failed_1h": failed,
                        "rate_per_hour": rate, "eta_hours": round(queued / rate, 1) if rate and queued else None,
                        "limit_per_hour": cengine.hourly_limit(db, action)}
+    out["like_guard"] = cengine.guard_status(db)
     out["at"] = now.isoformat()
     return out
+
+
+@router.get("/comments/like-guard")
+def like_guard(db: Session = Depends(get_db)):
+    """Like guard: stops likes at the first sign of a block and checks every few likes that they land."""
+    return cengine.guard_status(db)
+
+
+@router.post("/comments/like-guard/resume")
+def like_guard_resume(db: Session = Depends(get_db)):
+    """Owner action: start likes again after the guard stopped them (the next likes are checked sooner)."""
+    cengine.resume_likes(db)
+    db.commit()
+    return cengine.guard_status(db)
+
+
+@router.post("/comments/like-guard/check-now")
+def like_guard_check(db: Session = Depends(get_db)):
+    """Read like counts on Instagram now (no write): do the latest likes really land?"""
+    from ..ig import account as igacct
+    acct = igacct.active_account(db)
+    if not acct:
+        raise HTTPException(400, "Instagram is not connected")
+    r = cengine.verify_likes(db, igacct.client_for(db, acct), force=True)
+    db.commit()
+    return {**cengine.guard_status(db), "result": r}
 
 
 @router.get("/comments/stats")
