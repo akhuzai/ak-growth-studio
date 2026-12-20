@@ -1,6 +1,7 @@
 # Changelog
 
 ## v3 (on 2.0.45, through the Developer page) - 2026-12-20
+- Fix (after the live check): a reply that vanished because the commenter deleted their comment was counted as "removed by the owner" and shown to the lesson writer as "DELETED BY OWNER". Those are now excluded; other vanished replies are described as "deleted by the owner or removed by Instagram", and the lesson writer may not write one fact for every video (track, car, camera).
 Owner: "rebuild the app, professional in everything; the comments must understand and learn before replying, and
 understand everything that happens across all the content; research features and add them".
 

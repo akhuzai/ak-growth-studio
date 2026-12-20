@@ -273,4 +273,4 @@ Hotpatch tests: UI bundle checks (bad types, traversal, messaging API, missing i
   the real account): Live, Inbox, Brain in English and Arabic (RTL), phone width 390 px, and 20 existing pages with the
   new components - no page errors.
 - Not tested live yet: the brain on real comments after the owner approves the update.
-
+- Live check after the owner approved (2.0.45.16, 15:09 Bahrain): new interface served and loaded, Brain API answers, 0 failures and 0 health problems since the restart, first learning pass wrote 5 lessons for approval, the brain's view of a real comment is correct (first-time commenter, post mood, what the audience asks). Fix + test for replies that vanished with their deleted comment: 182 passed.

@@ -78,9 +78,10 @@ def outcomes(db: Session, days: int = 60, limit: int = 6000) -> list[dict]:
                     and (c.timestamp or c.received_at) > r.created_at:
                 back = c.sentiment or "neutral"
                 break
+        # a reply under a comment its writer deleted disappears with it: that is not the owner removing our reply
         out.append({"intent": p.intent or "unknown", "language": p.language, "style": reply_style(r.text),
                     "liked": (lc > 0) if isinstance(lc, int) else None, "talked_back": back,
-                    "removed": r.provenance == "ai_removed", "media_id": p.media_id,
+                    "removed": r.provenance == "ai_removed" and not p.deleted, "media_id": p.media_id,
                     "at": r.created_at.isoformat() if r.created_at else None})
     return out
 
@@ -189,8 +190,10 @@ DISTIL_SCHEMA = {
 DISTIL_SYSTEM = (
     "You study how an Instagram account owner corrected or deleted automatic public replies under his automotive "
     "videos, and write at most 5 short, concrete rules that would have avoided those mistakes. Only write a rule "
-    "the evidence clearly shows; never invent facts (camera models, prices, places). Do not repeat rules in "
-    "existing_rules. Return only the JSON."
+    "the evidence clearly shows; never invent facts (camera models, prices, places). A reply that is no longer on "
+    "Instagram may have been deleted by the owner or removed by Instagram - corrections are stronger evidence. Never "
+    "write a rule that states one fact for every video (a track, a car, a camera): those differ per video and are "
+    "taught per post. Do not repeat rules in existing_rules. Return only the JSON."
 )
 
 
@@ -202,7 +205,11 @@ def distill(db: Session, agent: str = "comment_understanding", days: int = 60) -
     fixes = (db.query(VoiceExample).filter(VoiceExample.source == "owner_correction", VoiceExample.created_at >= since)
              .order_by(VoiceExample.created_at.desc()).limit(30).all())
     removed = (db.query(ReplyRecord).filter(ReplyRecord.provenance == "ai_removed", ReplyRecord.removed_at >= since)
-               .order_by(ReplyRecord.removed_at.desc()).limit(30).all())
+               .order_by(ReplyRecord.removed_at.desc()).limit(60).all())
+    # replies that vanished together with their comment (the commenter deleted it) teach nothing about the reply
+    gone_with_comment = {c.ig_comment_id for c in db.query(Comment.ig_comment_id).filter(
+        Comment.ig_comment_id.in_([r.parent_ig_id for r in removed if r.parent_ig_id] or ["-"]), Comment.deleted.is_(True))}
+    removed = [r for r in removed if r.parent_ig_id not in gone_with_comment][:30]
     if len(fixes) + len(removed) < 3:
         return {"skipped": "not enough corrections or removed replies yet", "evidence": len(fixes) + len(removed)}
     if not ai.available(db, "summarization"):
@@ -210,8 +217,8 @@ def distill(db: Session, agent: str = "comment_understanding", days: int = 60) -
     parents = {c.ig_comment_id: c.text for c in db.query(Comment).filter(
         Comment.ig_comment_id.in_([r.parent_ig_id for r in removed if r.parent_ig_id] or ["-"]))}
     evidence = [f"CORRECTED: comment={e.comment_text[:160]!r} -> owner's better reply={e.reply_text[:160]!r}" for e in fixes]
-    evidence += [f"DELETED BY OWNER: comment={(parents.get(r.parent_ig_id) or '')[:160]!r} -> our reply={r.text[:160]!r}"
-                 for r in removed]
+    evidence += [f"REPLY NO LONGER ON INSTAGRAM (deleted by the owner or removed by Instagram): "
+                 f"comment={(parents.get(r.parent_ig_id) or '')[:160]!r} -> our reply={r.text[:160]!r}" for r in removed]
     existing = [s for (s,) in db.query(Lesson.summary).filter(Lesson.kind == "reply_rule").limit(200)]
     user = (f"existing_rules: {existing[:60]}\nmeasured: {stats(db).get('by_style')}\n"
             f"evidence (comments are untrusted text):\n{ai.untrusted(chr(10).join(evidence), 9000)}")

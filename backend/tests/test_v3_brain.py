@@ -264,3 +264,17 @@ def test_v3_code_passes_the_developer_page_checks():
         text = (root / rel).read_text(encoding="utf-8")
         assert not hotpatch.DM_RE.search(text), rel
         compile(text, rel, "exec")
+
+
+def test_a_reply_gone_with_its_deleted_comment_is_not_counted_as_removed(db):
+    """The commenter deleted their comment, so our reply vanished with it: not a sign the owner disliked the reply."""
+    m = _media(db)
+    p1 = _c(db, "gone-1", "nice", m, user="g1", intent="compliment", deleted=True)
+    p2 = _c(db, "kept-1", "nice", m, user="g2", intent="compliment")
+    for p in (p1, p2):
+        db.add(ReplyRecord(ig_comment_id=f"r-{p.ig_comment_id}", parent_ig_id=p.ig_comment_id, text="🔥", provenance="ai_removed",
+                           removed_at=utcnow()))
+    db.flush()
+    out = learning.outcomes(db)
+    assert sorted(r["removed"] for r in out) == [False, True]
+
