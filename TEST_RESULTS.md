@@ -11,7 +11,8 @@
   - the upload job runs through the job system as the Cross-poster agent and ends published;
   - Upload-Post: Idempotency-Key, fields, async -> looked up later instead of uploading again;
   - API: settings validation, a forged OAuth state is refused, secrets never appear in GET /api/crosspost, login required; no DM path in the new code.
-- Full suite: **207 passed** (190 before + 17). `npx tsc -b --noEmit` clean, `npm run build` ok.
+- Full suite: **207 passed** (190 before + 17).
+- Live (owner's Mac, 21 Dec, 06:05-06:20): YouTube connected (owner's Google Cloud project "ak-growth-studio", OAuth client Desktop app, consent screen in Testing with his account as test user). 10 of the last two weeks' Reels uploaded as public Shorts and checked on youtube.com (first one: youtube.com/shorts/vMJ8-3xSVcA, title "R35 🔥"). 4 Reels failed on "Unsupported get request ... does not exist" (Instagram already reports them deleted) -> fixed above; 2 new tests -> **209 passed**. `npx tsc -b --noEmit` clean, `npm run build` ok.
 
 ## 2.0.10 — 2026-11-30 (GitHub Actions CI run 46415239780: success on Linux, macOS and Windows plus the frontend)
 - New tests in `tests/test_v2010.py`:

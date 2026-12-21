@@ -70,6 +70,9 @@ class NotConnected(Exception):
     pass
 
 
+GONE = "This Reel no longer exists on Instagram (deleted or archived)"
+
+
 class PublishError(Exception):
     def __init__(self, msg: str, *, retry: bool = False, delay_s: int = 900):
         super().__init__(msg)
@@ -165,6 +168,10 @@ def _stale(ps: dict, hours: float) -> bool:
 
 
 # --------------------------------------------------------------------------- what qualifies
+def deleted(m: Media) -> bool:
+    return bool((m.features or {}).get("deleted_on_instagram"))
+
+
 def is_reel(m: Media) -> bool:
     return (m.media_type == "VIDEO" and not m.is_story
             and (m.media_product_type or "REELS") in ("REELS", "FEED"))
@@ -174,7 +181,7 @@ def eligible(db: Session, m: Media, now: datetime | None = None) -> tuple[bool, 
     now = now or utcnow()
     if not is_reel(m):
         return False, "not a Reel"
-    if (m.features or {}).get("deleted_on_instagram"):
+    if deleted(m):
         return False, "deleted on Instagram"
     if m.is_trial and not settings.get(db, K_TRIALS):
         return False, "trial reel"
@@ -263,7 +270,13 @@ def source_file(db: Session, m: Media, *, client=None, transport=None, allow_lib
     if m.local_cache_path and Path(m.local_cache_path).is_file():
         ig_path = Path(m.local_cache_path)
     else:
-        url = _fresh_media_url(db, m, client)
+        from ..ig.graph import GraphError
+        try:
+            url = _fresh_media_url(db, m, client)
+        except GraphError as e:
+            if re.search(r"does not exist|Unsupported get request", str(e), re.I):
+                raise NoFile(GONE) from e
+            raise PublishError(f"Instagram did not give the file right now ({e})", retry=True, delay_s=900) from e
         if url:
             ig_path = _download(url, get_config().sub("media_cache") / f"media_{m.id}.mp4", transport)
             m.local_cache_path = str(ig_path)
@@ -340,6 +353,9 @@ def upload(db: Session, media_id: int, p: str, *, force: bool = False, client=No
     m = db.get(Media, media_id)
     if not m:
         return {"skipped": "post not found"}
+    if deleted(m) and get_ps(m, p).get("status") not in DONE:
+        set_ps(db, m, p, status="skipped", note=GONE, error=None)
+        return {"skipped": GONE}
     ps = get_ps(m, p)
     st = ps.get("status")
     pub = publisher(db, p)
@@ -363,6 +379,9 @@ def upload(db: Session, media_id: int, p: str, *, force: bool = False, client=No
     try:
         path, source, src_note = source_file(db, m, client=client, transport=transport, allow_library_only=force)
     except NoFile as e:
+        if str(e) == GONE:
+            set_ps(db, m, p, status="skipped", note=GONE, error=None, attempts=attempts)
+            return {"skipped": GONE}
         set_ps(db, m, p, status="held" if "Library" in str(e) else "failed", error=str(e), attempts=attempts)
         activity.log(db, "crossposter", f"{LABEL[p]}: no file for the Reel", "failed", error=str(e),
                      evidence={"media_id": m.id, "permalink": m.permalink})
@@ -418,6 +437,8 @@ def send_now(db: Session, media_id: int, p: str) -> dict:
     m = db.get(Media, media_id)
     if not m or not is_reel(m):
         raise ValueError("Not a Reel")
+    if deleted(m):
+        raise ValueError(GONE)
     ps = get_ps(m, p)
     if ps.get("status") in DONE or ps.get("status") in BUSY:
         return {"already": ps.get("status"), "url": ps.get("url")}
@@ -442,6 +463,7 @@ def item(db: Session, m: Media) -> dict:
     ok, why = eligible(db, m)
     return {"id": m.id, "caption": (m.caption or "")[:200], "permalink": m.permalink, "thumbnail_url": m.thumbnail_url,
             "timestamp": iso(m.timestamp), "music": (m.audio_type or "").upper() == "MUSIC", "trial": bool(m.is_trial),
+            "deleted": deleted(m),
             "has_library_original": library_original(db, m) is not None, "auto": ok, "why_not_auto": why,
             "platforms": {p: get_ps(m, p) for p in PLATFORMS}}
 

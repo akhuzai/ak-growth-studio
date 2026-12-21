@@ -109,6 +109,7 @@ const AR: Record<string, string> = {
   "camera": "الكاميرا", "car": "السيارة", "location": "المكان", "mount": "الماونت", "editing": "المونتاج", "race": "السباق",
   "price": "السعر", "booking": "الحجز", "safety": "السلامة", "other": "غيره",
   // 2.0.46 cross-post
+  "This Reel no longer exists on Instagram (deleted or archived)": "هالريل ما عاد موجود في انستا (انمسح أو انأرشف)",
   "Cross-post": "النشر في المنصات",
   "Instagram to YouTube and TikTok": "من انستا إلى يوتيوب وتيك توك",
   "Every Reel you post on Instagram also goes to your YouTube (as a Short) and TikTok.": "أي ريل تنشره في انستا يروح بعد ليوتيوب (شورتس) وتيك توك.",

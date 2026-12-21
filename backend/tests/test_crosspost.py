@@ -394,3 +394,42 @@ def test_crosspost_code_has_no_dm_paths():
     files = list(root.glob("*.py")) + [root.parent / "api" / "routes_crosspost.py"]
     for f in files:
         assert not DM_RE.search(f.read_text()), f.name
+
+
+def test_reel_deleted_on_instagram_is_never_uploaded(db, tmp_path):
+    _switch_on(db, tiktok_on=False)
+    _yt_connected(db)
+    m = _reel(db, tmp_path, ig="m-gone")
+    m.features = {**m.features, "deleted_on_instagram": True}
+    db.commit()
+    with pytest.raises(ValueError, match="no longer exists"):
+        xp.send_now(db, m.id, "youtube")
+    net = Net({})
+    res = xp.upload(db, m.id, "youtube", force=True, transport=net.transport())
+    assert "skipped" in res and xp.get_ps(m, "youtube")["status"] == "skipped" and not net.calls
+    assert xp.item(db, m)["deleted"] is True
+
+
+def test_instagram_says_reel_is_gone_marks_skipped_not_retry(db, tmp_path):
+    from akgs.ig.graph import GraphError
+    _switch_on(db, tiktok_on=False)
+    _yt_connected(db)
+    m = _reel(db, tmp_path, ig="m-gone2", cached=False)
+    db.commit()
+
+    class GoneClient:
+        def get_media(self, mid, fields=None):
+            raise GraphError("Unsupported get request. Object with ID '1' does not exist, cannot be loaded due to missing permissions")
+
+    res = xp.upload(db, m.id, "youtube", force=True, client=GoneClient(), transport=Net({}).transport())
+    assert "skipped" in res and xp.get_ps(m, "youtube")["status"] == "skipped"
+
+    class FlakyClient:
+        def get_media(self, mid, fields=None):
+            raise GraphError("Service temporarily unavailable", status=503)
+
+    m2 = _reel(db, tmp_path, ig="m-flaky", cached=False)
+    db.commit()
+    with pytest.raises(xp.PublishError) as e:
+        xp.upload(db, m2.id, "youtube", force=True, client=FlakyClient(), transport=Net({}).transport())
+    assert e.value.retry

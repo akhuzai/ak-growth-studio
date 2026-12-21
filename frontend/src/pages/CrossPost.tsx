@@ -203,7 +203,7 @@ function PlatformCell({ m, p, connected, reload }: { m: any; p: "youtube" | "tik
   const ps: PS = m.platforms[p] || {};
   const { busy, err, run } = useAct(reload);
   const s = ps.status;
-  const canSend = connected && (!s || ["held", "failed", "skipped"].includes(s));
+  const canSend = connected && !m.deleted && (!s || ["held", "failed", "skipped"].includes(s));
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -300,8 +300,9 @@ export default function CrossPost() {
                     <span>{ago(m.timestamp)}</span>
                     {m.music && <Badge tone="warn">{t("Instagram music")}</Badge>}
                     {m.trial && <Badge>{t("Trial")}</Badge>}
+                    {m.deleted && <Badge tone="bad">{t("deleted on Instagram")}</Badge>}
                     {m.has_library_original && <Badge tone="best" title={t("Your original file is in the Library")}>{t("Original file")}</Badge>}
-                    {!m.auto && m.why_not_auto && <span>· {t(m.why_not_auto)}</span>}
+                    {!m.auto && m.why_not_auto && !m.deleted && <span>· {t(m.why_not_auto)}</span>}
                     {m.permalink && <a href={m.permalink} target="_blank" rel="noreferrer" className="underline">Instagram</a>}
                   </div>
                 </div>
