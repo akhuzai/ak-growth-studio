@@ -516,48 +516,6 @@ def test_backfill_sends_most_liked_older_reels_quietly_each_day(db, tmp_path):
     assert seen["q"]["notifySubscribers"] == ["false"]
 
 
-def test_long_video_from_most_liked_reels_with_chapters(db, tmp_path):
-    from akgs.config import get_config
-    from akgs.crosspost import compile as xc
-    from akgs.media import probe as P
-    from .conftest import make_video
-    _switch_on(db, tiktok_on=False)
-    _yt_connected(db)
-    for i, likes in enumerate([500, 900, 100]):
-        m = _reel(db, tmp_path, ig=f"m-c{i}", hours=24 * (i + 1), caption=f"Car {i} 🔥\n@insta360\n#Car{i} #insta360x6")
-        m.local_cache_path = str(make_video(tmp_path / f"c{i}.mp4", seconds=4, size="320x568"))
-        m.like_count = likes
-    gone = _reel(db, tmp_path, ig="m-gone3", hours=30)
-    gone.local_cache_path = str(make_video(tmp_path / "g.mp4", seconds=4, size="320x568"))
-    gone.features = {"deleted_on_instagram": True}
-    gone.like_count = 99999
-    mus = _reel(db, tmp_path, ig="m-mus3", hours=30, music=True)
-    mus.local_cache_path = str(make_video(tmp_path / "mu.mp4", seconds=4, size="320x568", tone=False))
-    mus.like_count = 99998
-    db.commit()
-    seen = {}
-
-    def init(req):
-        seen["meta"] = json.loads(req.content)
-        seen["q"] = parse_qs(urlparse(str(req.url)).query)
-        return httpx.Response(200, headers={"location": "https://upload.example/long"})
-
-    net = Net({("POST", r"upload/youtube/v3/videos"): init,
-               ("PUT", r"upload\.example/long"): lambda r: httpx.Response(200, json={"id": "LONG1"})})
-    rec = xc.make(db, days=30, target=60, min_seconds=5, transport=net.transport())
-    assert rec["clips"] == 3 and rec["url"] == "https://youtu.be/LONG1"
-    desc = seen["meta"]["snippet"]["description"]
-    assert "00:00 Car 1 🔥" in desc and "00:04 Car 0 🔥" in desc and "00:08 Car 2 🔥" in desc   # most liked first
-    assert "@" not in desc.split("Instagram:")[0] and "#insta360x6" not in desc
-    assert seen["q"]["notifySubscribers"] == ["true"]
-    out = get_config().sub("compilations") / "compilation_latest.mp4"
-    pr = P.summarize_probe(P.ffprobe(out))
-    assert abs(pr["duration"] - 12) < 0.6 and pr["width"] == 1080 and pr["height"] == 1920
-    assert settings.get(db, xc.K_COMPILES)[0]["video_id"] == "LONG1"
-    short = xc.make(db, days=30, target=60, transport=net.transport())     # 12 s is too short for a long video
-    assert "skipped" in short
-
-
 def test_titles_readable_tags_and_emoji_only_captions(db, tmp_path):
     from akgs.crosspost.core import _pretty_tag
     assert _pretty_tag("PorscheGT2rs") == "Porsche GT2 RS" and _pretty_tag("BMWM2") == "BMW M2"

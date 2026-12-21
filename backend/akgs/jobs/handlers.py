@@ -254,17 +254,23 @@ def h_crosspost_upload(ctx: JobContext):
 
 @handler("crosspost_compile")
 def h_crosspost_compile(ctx: JobContext):
-    """One long YouTube video from the owner's most liked recent Reels (watch hours). Only when he presses it."""
+    """One long themed YouTube video from the owner's own Reels (watch hours; crosspost/compile.py). Runs when he
+    presses it, or on his Tue/Fri schedule - the scheduled run needs Autopilot, Cross-post and YouTube switched on."""
     from ..crosspost import compile as xc
     from ..crosspost import core as xp
+    p = ctx.payload
+    auto = bool(p.get("auto"))
     try:
-        xp.gate(ctx.db, "youtube", manual=True)
+        xp.gate(ctx.db, "youtube", manual=not auto)
     except xp.Gate as e:
         raise Blocked(str(e), until_s=1800) from e
     ctx.require("publish_approved", owner_approved=True)
-    days = max(7, min(90, int(ctx.payload.get("days") or 30)))
+    days = max(7, min(3650, int(p["days"]))) if p.get("days") else None
     try:
-        return xc.make(ctx.db, days, ctx.payload.get("title"))
+        return xc.make(ctx.db, p.get("theme"), days=days, title=p.get("title"), run=p.get("run"), auto=auto,
+                       slot=p.get("slot"))
+    except xc.Busy as e:
+        raise Retry(str(e), delay_s=600) from e
     except xp.NotConnected as e:
         raise Blocked(str(e), until_s=3600) from e
     except xp.PublishError as e:

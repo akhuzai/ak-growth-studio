@@ -5,6 +5,16 @@
 - `tests/test_youtube_revive.py` (6): visual check (same footage letterboxed vs another scene), proposals only from his own words (the Ferrari Reel outside the footage is left out), order long -> Full-session links -> Shorts, apply with the daily cap, playlists created once, nothing re-sent when up to date, rollback (incl. keeping a line he added later), never re-applied after rollback, no edit permission -> nothing sent, job waits for Apply.
 - `tests/test_crosspost.py`: the backfill test now reads the channel first (older Reels wait for the inventory).
 - Full suite: **231 passed** (215 before + 16), 3 min 39 s. Network always mocked; no real API was called.
+## Long-video factory v2 - 2026-12-21 (sandbox, branch agent/factory)
+- `tests/test_compile.py`: 10 tests (replaces the v1 long-video test in test_crosspost.py), network mocked (YouTube upload, thumbnails.set, playlistItems):
+  - themes from his hashtags and captions; car labels ("Porsche GT2 RS", "Porsche 911 GT3 RS", "Ferrari 488 Challenge"; none when nothing names the car); deleted/music/trial/story Reels never used; child hold only when switched on; ranking by views then likes; hook-build-best order; 60-day no-reuse except best-of-year; title and thumbnail words;
+  - the real FFmpeg render at 320x180 from 6 generated vertical clips: landscape, exactly 36.0 s, AAC stereo 48 kHz, 30 fps, 5 labels (the clip with no car name has none), chapters 00:00/00:12/00:24 from his captions, Insta360 line, Reel links, 3 hashtags, notifySubscribers, category 2; thumbnail 1280x720 JPEG sent and refused (403) -> video kept, reason recorded; the same run never uploads twice;
+  - QC refusal (wrong length, frame size, no audio) -> nothing sent to YouTube, status qc_failed + notification; QC checks for '@', a car name his clips never mention, chapters;
+  - an interrupted upload is found by its title and not uploaded again, the rendered file is reused; not-enough-clips skips move the rotation; a scheduled run more than 24 h late is dropped;
+  - schedule: Tuesday/Friday Bahrain slots, once per slot, the Bahrain day (not the UTC day) decides, nothing while Autopilot is off, slot passed after 6 h; core.scan reports it;
+  - the scheduled job is blocked by the emergency stop, the owner's press is not; API shapes and validation.
+- Full suite: **227 passed** (218 on main - 1 moved + 10 new), 4 min 20 s on 2 shared CPUs.
+- Manual check of a real-size 1920x1080 frame and a thumbnail (looked at the images): vertical clip centred over its blurred cover, label lower-left; thumbnail frame on the right, outlined words on the left.
 
 ## Cross-post - 2026-12-21 (sandbox, before the owner's approval)
 - `tests/test_crosspost.py`: 17 new tests, all network mocked:

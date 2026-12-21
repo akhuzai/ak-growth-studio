@@ -63,6 +63,10 @@ DEFAULTS: dict[str, Any] = {
     "publishing.crosspost_include_trials": False,
     "publishing.crosspost_uploadpost_user": None,
     "publishing.crosspost_youtube_channel": {},
+    # long-video factory (crosspost/compile.py): themed long YouTube videos from his Reels on these Bahrain days/hour
+    "publishing.youtube_long_schedule": {"days": ["tue", "fri"], "hour_bh": 18},
+    "publishing.youtube_long_state": {},                 # internal: rotation position + slots already queued
+    "publishing.crosspost_compilations": [],             # long-video history, newest first (last 50)
     "publishing.crosspost_tiktok_account": {},
     # 2.0.47 YouTube channel inventory + Content Resurrection (crosspost/inventory.py, revive.py)
     "publishing.youtube_revive_auto": False,          # the daily job applies proposals by itself (else: owner presses Apply)
