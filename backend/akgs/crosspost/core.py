@@ -55,6 +55,8 @@ K_MUSIC = "publishing.crosspost_music"              # hold | skip | post
 K_TRIALS = "publishing.crosspost_include_trials"
 K_UP_USER = "publishing.crosspost_uploadpost_user"
 K_YT_CHANNEL = "publishing.crosspost_youtube_channel"
+K_BACKFILL = "publishing.crosspost_backfill_per_day"   # older Reels (most liked first) sent to YouTube each day
+K_BACKFILL_DAY = "publishing.crosspost_backfill_day"
 K_TT_ACCOUNT = "publishing.crosspost_tiktok_account"
 
 
@@ -205,24 +207,78 @@ def _username(db: Session, m: Media) -> str:
     return (getattr(acct, "username", None) or "").strip()
 
 
+# hashtags about gear/programs/reach say nothing about the video itself: kept in tags, never in the title
+_NOT_TITLE_TAGS = {"insta360", "insta360x6", "insta360x5", "insta360x4", "insta360x3", "theghostmount", "ghostmount",
+                   "risingtalents", "reels", "reel", "reelsinstagram", "explore", "explorepage", "viral", "fyp", "foryou",
+                   "foryoupage", "trending", "instagood", "shorts", "youtubeshorts"}
+K_META = "crosspost_meta"  # Media.features[K_META]["youtube"] = {"title", "description"} written by the owner/the team
+
+
+MENTION = re.compile(r"(?<![\w.@])@([A-Za-z0-9_.]{2,30})")
+
+
+def _title_words(tags: list[str], already: str, n: int = 2) -> list[str]:
+    low = already.lower().replace(" ", "")
+    out = []
+    for t in tags:
+        if t.lower() in _NOT_TITLE_TAGS or t.lower() in low:
+            continue
+        out.append(t)
+        if len(out) == n:
+            break
+    return out
+
+
 def captions(db: Session, m: Media) -> dict:
+    """YouTube/TikTok text from the owner's own caption only (nothing invented). YouTube rules (team research,
+    21 Dec): short title with the car/place from his own hashtags as words (no hashtags in the title), caption
+    without the Instagram @-syntax, 3-5 hashtags incl. #Shorts, the Instagram link, 5-8 tags.
+    An owner/team override in features["crosspost_meta"]["youtube"] wins."""
     cap = (m.caption or "").strip()
     tags = list(dict.fromkeys(t for t in HASHTAG.findall(cap)))[:15]
-    body = HASHTAG.sub("", cap)
-    first = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
-    title = re.sub(r"\s+", " ", first).strip(" -|·•").replace("<", "").replace(">", "")
-    if len(title) > 95:
-        title = title[:92].rstrip() + "..."
-    user = _username(db, m)
+    body = MENTION.sub(r"\1", HASHTAG.sub("", cap)).replace("<", "").replace(">", "")
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in body.splitlines()]
+    body = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    first = next((ln for ln in lines if ln), "")
+    base = first.strip(" -|·•")
+    if len(base) > 70:
+        base = base[:67].rstrip() + "..."
+    words = _title_words(tags, base)
+    title = f"{base} | {' · '.join(words)}" if base and words else (base or " · ".join(words))
     if not title:
+        user = _username(db, m)
         title = f"@{user}" if user else "New Reel"
-    desc = cap.replace("<", "").replace(">", "")
+    keep = [t for t in tags if t.lower() not in _NOT_TITLE_TAGS][:4]
+    hashline = " ".join(f"#{t}" for t in keep + ["Shorts"])
+    desc = body + ("\n\n" if body else "") + hashline
     if m.permalink:
         desc += f"\n\nInstagram: {m.permalink}"
-    if "#shorts" not in desc.lower():
-        desc += "\n#Shorts"
-    return {"title": title, "youtube_description": desc.strip()[:4900], "tags": tags,
-            "tiktok": cap[:2200], "marker": m.shortcode or m.ig_media_id}
+    out = {"title": title[:100], "youtube_description": desc.strip()[:4900], "tags": tags[:8],
+           "tiktok": cap[:2200], "marker": m.shortcode or m.ig_media_id}
+    over = ((m.features or {}).get(K_META) or {}).get("youtube") or {}
+    if (over.get("title") or "").strip():
+        out["title"] = over["title"].strip().replace("<", "").replace(">", "")[:100]
+    if (over.get("description") or "").strip():
+        d = over["description"].strip().replace("<", "").replace(">", "")
+        if m.permalink and out["marker"] not in d:  # keep the Instagram link: it is how an interrupted upload is found
+            d += f"\n\nInstagram: {m.permalink}"
+        out["youtube_description"] = d[:4900]
+    return out
+
+
+def set_meta(db: Session, m: Media, title: str | None, description: str | None) -> dict:
+    feats = dict(m.features or {})
+    meta = dict(feats.get(K_META) or {})
+    yt = dict(meta.get("youtube") or {})
+    if title is not None:
+        yt["title"] = title.strip()[:100]
+    if description is not None:
+        yt["description"] = description.strip()[:4900]
+    meta["youtube"] = yt
+    feats[K_META] = meta
+    m.features = feats
+    db.flush()
+    return yt
 
 
 # --------------------------------------------------------------------------- the file
@@ -344,7 +400,44 @@ def scan(db: Session) -> dict:
             enqueue(db, "crosspost_upload", {"media_id": m.id, "platform": p}, priority=4,
                     dedupe_key=f"xpost:{m.id}:{p}", trigger="schedule")
             out["queued"] += 1
+    out["backfill"] = _backfill(db, now)
     return out
+
+
+def _backfill(db: Session, now: datetime) -> int:
+    """YouTube monetization push: each day also send N older Reels (most liked first) that are not on YouTube yet.
+    Quiet uploads (subscribers are not notified); never deleted, trial, story or Instagram-music Reels."""
+    try:
+        per_day = max(0, min(20, int(settings.get(db, K_BACKFILL, 0) or 0)))
+    except (TypeError, ValueError):
+        per_day = 0
+    if not per_day or not platform_on(db, "youtube") or not connected(db, "youtube"):
+        return 0
+    from ..jobs.core import enqueue
+    today = now.date().isoformat()
+    day = dict(settings.get(db, K_BACKFILL_DAY, {}) or {})
+    used = int(day.get("n", 0)) if day.get("date") == today else 0
+    room = per_day - used
+    if room <= 0:
+        return 0
+    since = _since(db) or now
+    picked = 0
+    q = (db.query(Media).filter(Media.media_type == "VIDEO", Media.timestamp < since)
+         .order_by(Media.like_count.desc().nullslast()).limit(400))
+    for m in q:
+        if picked >= room:
+            break
+        if not is_reel(m) or m.is_trial or deleted(m) or (m.audio_type or "").upper() == "MUSIC":
+            continue
+        if get_ps(m, "youtube").get("status"):
+            continue
+        set_ps(db, m, "youtube", status="queued", attempts=0, backfill=True, note="older Reel (most liked first)")
+        enqueue(db, "crosspost_upload", {"media_id": m.id, "platform": "youtube"}, priority=6,
+                dedupe_key=f"xpost:{m.id}:youtube", trigger="schedule")
+        picked += 1
+    if picked:
+        settings.set_(db, K_BACKFILL_DAY, {"date": today, "n": used + picked})
+    return picked
 
 
 # --------------------------------------------------------------------------- upload
@@ -390,6 +483,7 @@ def upload(db: Session, media_id: int, p: str, *, force: bool = False, client=No
     set_ps(db, m, p, status="uploading", attempts=attempts, source=source, error=None, note=src_note)
     db.commit()  # the 'uploading' mark must survive a crash mid-upload (idempotency)
     try:
+        caps["notify"] = not (force or ps.get("backfill"))  # older Reels go out quietly; new Reels notify
         res = pub.publish(db, m, path, caps, platform=p, transport=transport)
     except NotConnected as e:
         set_ps(db, m, p, status="queued", error=str(e), attempts=attempts - 1)
@@ -409,7 +503,8 @@ def upload(db: Session, media_id: int, p: str, *, force: bool = False, client=No
             raise
         return {"failed": str(e)}
     cur = set_ps(db, m, p, status=res.get("status", "published"), remote_id=res.get("id"), url=res.get("url"),
-                 note=res.get("note") or src_note, error=None)
+                 note=res.get("note") or src_note, error=None, title=caps["title"],
+                 meta_sig=f"{caps['title']}\x00{caps['youtube_description']}" if p == "youtube" else None)
     if cur["status"] in DONE:
         _log_done(db, m, p, cur)
     else:
@@ -483,7 +578,45 @@ def overview(db: Session) -> dict:
         "enabled": bool(settings.get(db, K_ENABLED)), "since": since.isoformat() if since else None,
         "autopilot": bool(settings.get(db, "autopilot.enabled")),
         "settings": {k.split(".", 1)[1]: settings.get(db, k) for k in (
-            K_YT, K_TT, K_YT_VIA, K_TT_VIA, K_YT_PRIVACY, K_TT_PRIVACY, K_TT_MODE, K_DELAY, K_MUSIC, K_TRIALS, K_UP_USER)},
+            K_YT, K_TT, K_YT_VIA, K_TT_VIA, K_YT_PRIVACY, K_TT_PRIVACY, K_TT_MODE, K_DELAY, K_MUSIC, K_TRIALS, K_UP_USER, K_BACKFILL)},
         "youtube": youtube.status(db), "tiktok": tiktok.status(db), "upload_post": uploadpost.status(db),
         "items": items, "counts": counts,
     }
+
+
+# --------------------------------------------------------------------------- fix metadata of Shorts already posted
+def refresh_youtube_meta(db: Session, limit: int = 25, transport=None) -> dict:
+    """Re-apply titles/descriptions (current rules + owner/team overrides) to Shorts already on YouTube.
+    Only videos whose text changed are touched; each costs one videos.update."""
+    from . import youtube
+    transport = transport or TRANSPORT
+    done, same, failed = 0, 0, []
+    rows = (db.query(Media).filter(Media.media_type == "VIDEO").order_by(Media.timestamp.desc()).limit(600).all())
+    for m in rows:
+        ps = get_ps(m, "youtube")
+        if ps.get("status") != "published" or not ps.get("remote_id"):
+            continue
+        caps = captions(db, m)
+        sig = f"{caps['title']}\x00{caps['youtube_description']}"
+        if ps.get("meta_sig") == sig:
+            same += 1
+            continue
+        if done >= limit:
+            break
+        try:
+            youtube.update_meta(db, ps["remote_id"], caps, transport=transport)
+        except NotConnected:
+            raise
+        except PublishError as e:
+            failed.append({"media_id": m.id, "error": str(e)[:200]})
+            if e.retry:
+                break
+            continue
+        set_ps(db, m, "youtube", meta_sig=sig, title=caps["title"])
+        done += 1
+    left = sum(1 for m in rows if get_ps(m, "youtube").get("status") == "published"
+               and get_ps(m, "youtube").get("meta_sig") != f"{captions(db, m)['title']}\x00{captions(db, m)['youtube_description']}")
+    if done:
+        activity.log(db, "crossposter", f"Updated the titles of {done} YouTube Shorts", "ok", source="youtube_api",
+                     evidence={"updated": done, "left": left, "failed": failed[:5]}, external_write=True)
+    return {"updated": done, "unchanged": same, "left": left, "failed": failed}

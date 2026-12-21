@@ -145,11 +145,11 @@ def test_youtube_upload_metadata_and_idempotent(db, tmp_path):
     db.commit()
     assert res["status"] == "published" and res["url"] == "https://youtube.com/shorts/vid123"
     sn, st = seen["meta"]["snippet"], seen["meta"]["status"]
-    assert sn["title"] == "Night pull GT3 RS at BIC" and sn["categoryId"] == "2"
+    assert sn["title"] == "Night pull GT3 RS at BIC | porsche"  # gt3rs is already in the title and sn["categoryId"] == "2"
     assert sn["tags"] == ["porsche", "gt3rs"]
     assert "instagram.com/reel/M-YT" in sn["description"] and "#Shorts" in sn["description"]
     assert st == {"privacyStatus": "public", "selfDeclaredMadeForKids": False}
-    assert seen["init_q"]["uploadType"] == ["resumable"]
+    assert seen["init_q"]["uploadType"] == ["resumable"] and seen["init_q"]["notifySubscribers"] == ["true"]
     assert seen["bytes"] == Path(m.local_cache_path).stat().st_size
     n = len(net.calls)
     again = xp.upload(db, m.id, "youtube", transport=net.transport())
@@ -433,3 +433,82 @@ def test_instagram_says_reel_is_gone_marks_skipped_not_retry(db, tmp_path):
     with pytest.raises(xp.PublishError) as e:
         xp.upload(db, m2.id, "youtube", force=True, client=FlakyClient(), transport=Net({}).transport())
     assert e.value.retry
+
+
+def test_titles_follow_youtube_rules_and_overrides_win(db, tmp_path):
+    m = _reel(db, tmp_path, ig="m-cap", caption="R35 🔥\n\nما شاء الله\n\nCamera: @insta360 #insta360x6\nMount: @theghostmount"
+              "\n\n#risingtalents #GTR35 #Bahrain #insta360")
+    c = xp.captions(db, m)
+    assert c["title"] == "R35 🔥 | GTR35 · Bahrain"          # own hashtags as words, gear/program tags left out
+    assert "@" not in c["youtube_description"] and "Camera: insta360" in c["youtube_description"]
+    assert "#GTR35 #Bahrain #Shorts" in c["youtube_description"] and "#risingtalents" not in c["youtube_description"]
+    assert "instagram.com/reel/M-CAP" in c["youtube_description"] and len(c["tags"]) <= 8
+    xp.set_meta(db, m, "Nissan GT-R R35 🔥 | Bahrain International Circuit", None)
+    assert xp.captions(db, m)["title"] == "Nissan GT-R R35 🔥 | Bahrain International Circuit"
+    xp.set_meta(db, m, None, "Owner text only")
+    d = xp.captions(db, m)["youtube_description"]
+    assert d.startswith("Owner text only") and "instagram.com/reel/M-CAP" in d  # the link that finds it again stays
+
+
+def test_backfill_upload_does_not_notify_subscribers(db, tmp_path):
+    _switch_on(db, tiktok_on=False)
+    _yt_connected(db)
+    m = _reel(db, tmp_path, ig="m-old1", hours=200)
+    db.commit()
+    seen = {}
+    net = Net({("POST", r"upload/youtube/v3/videos"): lambda r: (seen.setdefault("q", parse_qs(urlparse(str(r.url)).query)),
+                                                                  httpx.Response(200, headers={"location": "https://upload.example/b"}))[1],
+               ("PUT", r"upload\.example/b"): lambda r: httpx.Response(200, json={"id": "vb"})})
+    xp.upload(db, m.id, "youtube", force=True, transport=net.transport())
+    assert seen["q"]["notifySubscribers"] == ["false"]
+
+
+def test_refresh_titles_of_posted_shorts(db, tmp_path):
+    _switch_on(db, tiktok_on=False)
+    _yt_connected(db)
+    m = _reel(db, tmp_path, ig="m-ref", caption="R35 🔥\n#GTR35 #Bahrain")
+    xp.set_ps(db, m, "youtube", status="published", remote_id="vr1", url="https://youtube.com/shorts/vr1")
+    db.commit()
+    with pytest.raises(xp.NotConnected):          # connected before the edit permission existed
+        xp.refresh_youtube_meta(db, transport=Net({}).transport())
+    ch = dict(settings.get(db, xp.K_YT_CHANNEL))
+    ch["scopes"] = list(youtube.SCOPES)
+    settings.set_(db, xp.K_YT_CHANNEL, ch)
+    sent = []
+
+    def upd(req):
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json={"id": "vr1"})
+
+    net = Net({("PUT", r"youtube/v3/videos\?part=snippet"): upd})
+    out = xp.refresh_youtube_meta(db, transport=net.transport())
+    assert out["updated"] == 1 and sent[0]["id"] == "vr1" and sent[0]["snippet"]["title"] == "R35 🔥 | GTR35 · Bahrain"
+    assert sent[0]["snippet"]["categoryId"] == "2"
+    again = xp.refresh_youtube_meta(db, transport=net.transport())
+    assert again["updated"] == 0 and again["unchanged"] == 1 and len(sent) == 1   # unchanged text is not sent again
+
+
+def test_backfill_sends_most_liked_older_reels_quietly_each_day(db, tmp_path):
+    _switch_on(db, tiktok_on=False)
+    _yt_connected(db)
+    ch = dict(settings.get(db, xp.K_YT_CHANNEL)); ch["stats"] = {"subscribers": 1, "at": time.time()}
+    settings.set_(db, xp.K_YT_CHANNEL, ch)
+    settings.set_(db, xp.K_BACKFILL, 2)
+    a = _reel(db, tmp_path, ig="m-a", hours=400); a.like_count = 900
+    b = _reel(db, tmp_path, ig="m-b", hours=500); b.like_count = 5000
+    c = _reel(db, tmp_path, ig="m-c", hours=600); c.like_count = 100
+    d = _reel(db, tmp_path, ig="m-d", hours=700, music=True); d.like_count = 99999
+    e = _reel(db, tmp_path, ig="m-e", hours=800); e.like_count = 80000
+    e.features = {**e.features, "deleted_on_instagram": True}
+    db.commit()
+    out = xp.scan(db)
+    assert out["backfill"] == 2
+    assert xp.get_ps(b, "youtube")["status"] == "queued" and xp.get_ps(a, "youtube")["status"] == "queued"
+    assert xp.get_ps(c, "youtube") == {} and xp.get_ps(d, "youtube") == {} and xp.get_ps(e, "youtube") == {}
+    assert xp.scan(db)["backfill"] == 0          # today's 2 are used
+    seen = {}
+    net = Net({("POST", r"upload/youtube/v3/videos"): lambda r: (seen.setdefault("q", parse_qs(urlparse(str(r.url)).query)),
+                                                                  httpx.Response(200, headers={"location": "https://upload.example/f"}))[1],
+               ("PUT", r"upload\.example/f"): lambda r: httpx.Response(200, json={"id": "vf"})})
+    xp.upload(db, b.id, "youtube", transport=net.transport())
+    assert seen["q"]["notifySubscribers"] == ["false"]

@@ -50,6 +50,7 @@ function YouTubeCard({ d, reload }: { d: any; reload: () => void }) {
   const yt = d.youtube;
   const { busy, err, run } = useAct(reload);
   const [id, setId] = useState(""); const [sec, setSec] = useState("");
+  const [note, setNote] = useState("");
   const save = (k: string, v: any) => run(k, () => post("/api/crosspost/settings", { [k]: v }));
   const viaUP = d.settings.crosspost_youtube_via === "upload_post";
   return (
@@ -98,8 +99,36 @@ function YouTubeCard({ d, reload }: { d: any; reload: () => void }) {
             </details>
           </div>
         )}
+        {!viaUP && yt.connected && yt.stats && (
+          <div className="rounded-[8px] border border-line p-2.5 text-[12.5px]">
+            <div className="mb-1 font-medium">{t("Road to YouTube money")}</div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted">
+              <span>{t("Subscribers")}: <b className="text-ink"><bdi>{(yt.stats.subscribers ?? 0).toLocaleString()}</bdi></b> / 500 · 1,000</span>
+              <span>{t("Videos")}: <b className="text-ink"><bdi>{yt.stats.videos ?? 0}</bdi></b></span>
+              <span>{t("All-time views")}: <b className="text-ink"><bdi>{(yt.stats.views ?? 0).toLocaleString()}</bdi></b></span>
+            </div>
+            <div className="mt-1 text-[11.5px] text-muted">{t("Fan funding: 500 subscribers + 3M Shorts views in 90 days. Ads: 1,000 subscribers + 10M Shorts views in 90 days.")}</div>
+          </div>
+        )}
         {!viaUP && yt.connected && (
-          <Button small kind="ghost" disabled={busy === "dis"} onClick={() => run("dis", () => post("/api/crosspost/youtube/disconnect"))}>{t("Disconnect")}</Button>
+          <div className="space-y-2">
+            {yt.can_edit ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button small disabled={busy === "ref"} onClick={() => run("ref", async () => {
+                  const r = await post("/api/crosspost/youtube/refresh", { limit: 60 }); setNote(`${t("Updated")}: ${r.updated} · ${t("left")}: ${r.left}`); })}>
+                  {t("Update titles on YouTube")}
+                </Button>
+                {note && <span className="text-[12px] text-muted">{note}</span>}
+              </div>
+            ) : (
+              <div className="rounded-[8px] border border-line p-2 text-[12.5px] text-muted">
+                {t("Connect YouTube once more to let the app fix the titles of Shorts already posted.")}
+                <div className="mt-1.5"><Button small kind="primary" disabled={busy === "con"}
+                  onClick={() => run("con", async () => { const r = await post("/api/crosspost/youtube/connect"); window.open(r.url, "_blank"); })}>{t("Connect YouTube")}</Button></div>
+              </div>
+            )}
+            <Button small kind="ghost" disabled={busy === "dis"} onClick={() => run("dis", () => post("/api/crosspost/youtube/disconnect"))}>{t("Disconnect")}</Button>
+          </div>
         )}
         {err && <div className="text-bad">{err}</div>}
       </div>
@@ -267,7 +296,7 @@ export default function CrossPost() {
       <UploadPostCard d={d} reload={reload} />
 
       <Section title={t("Rules")}>
-        <div className="grid gap-px overflow-hidden rounded-[10px] border border-line bg-line md:grid-cols-3">
+        <div className="grid gap-px overflow-hidden rounded-[10px] border border-line bg-line md:grid-cols-2 xl:grid-cols-4">
           <div className="space-y-1 bg-surface px-4 py-3">
             <div className="text-[13.5px] font-medium">{t("Wait after you post")}</div>
             <div className="text-[12.5px] text-muted">{t("Time to delete a mistake before it goes out.")}</div>
@@ -279,6 +308,12 @@ export default function CrossPost() {
             <div className="text-[12.5px] text-muted">{t("Instagram gives no file for them, and that music is not licensed for YouTube/TikTok.")}</div>
             <Select value={d.settings.crosspost_music || "hold"} onChange={(v) => save("music", v)}
               options={[["hold", "Wait for me"], ["skip", "Skip them"], ["post", "Send anyway"]]} />
+          </div>
+          <div className="space-y-1 bg-surface px-4 py-3">
+            <div className="text-[13.5px] font-medium">{t("Older Reels to YouTube each day")}</div>
+            <div className="text-[12.5px] text-muted">{t("Most liked first, quietly (no notification to subscribers).")}</div>
+            <Select value={String(d.settings.crosspost_backfill_per_day ?? 0)} onChange={(v) => save("backfill_per_day", Number(v))}
+              options={[["0", "Off"], ["5", "5 a day"], ["10", "10 a day"], ["15", "15 a day"], ["20", "20 a day"]]} />
           </div>
           <div className="flex items-start justify-between gap-3 bg-surface px-4 py-3">
             <div><div className="text-[13.5px] font-medium">{t("Trial reels too")}</div>

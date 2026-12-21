@@ -30,7 +30,8 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 API = "https://www.googleapis.com/youtube/v3"
 UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
-SCOPES = ("https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly")
+SCOPE_EDIT = "https://www.googleapis.com/auth/youtube.force-ssl"  # videos.update: fix titles of Shorts already posted
+SCOPES = ("https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly", SCOPE_EDIT)
 S_ID, S_SECRET, S_REFRESH, S_ACCESS, S_PENDING = (
     "youtube.client_id", "youtube.client_secret", "youtube.refresh_token", "youtube.access_token", "youtube.oauth_pending")
 CHUNK = 8 * 1024 * 1024
@@ -119,8 +120,13 @@ def finish(db: Session, code: str, state: str, transport=None) -> dict:
     _save_access(db, tok)
     secret_store.delete(db, S_PENDING)
     ch = channel(db, transport)
+    ch["scopes"] = str(tok.get("scope") or " ".join(SCOPES)).split()
     settings.set_(db, K_YT_CHANNEL, ch)
     return ch
+
+
+def can_edit(db: Session) -> bool:
+    return SCOPE_EDIT in ((settings.get(db, K_YT_CHANNEL) or {}).get("scopes") or [])
 
 
 def access_token(db: Session, transport=None, force_refresh: bool = False) -> str:
@@ -150,12 +156,31 @@ def connected(db: Session) -> bool:
     return has_client(db) and secret_store.has(db, S_REFRESH) and not ch.get("expired")
 
 
+def stats(db: Session, transport=None) -> dict:
+    """Subscribers / views / videos of the channel (YouTube monetization progress), cached for 10 minutes."""
+    ch = dict(settings.get(db, K_YT_CHANNEL) or {})
+    st = ch.get("stats") or {}
+    if st and time.time() - float(st.get("at", 0)) < 600:
+        return st
+    try:
+        j = _get(db, "channels", {"part": "statistics", "mine": "true"}, transport)
+        s_ = ((j.get("items") or [{}])[0].get("statistics") or {})
+        st = {"subscribers": int(s_.get("subscriberCount", 0)), "views": int(s_.get("viewCount", 0)),
+              "videos": int(s_.get("videoCount", 0)), "hidden_subs": bool(s_.get("hiddenSubscriberCount")), "at": time.time()}
+        ch["stats"] = st
+        settings.set_(db, K_YT_CHANNEL, ch)
+    except Exception:  # noqa: BLE001 - progress is informational
+        pass
+    return st
+
+
 def status(db: Session) -> dict:
     ch = settings.get(db, K_YT_CHANNEL) or {}
     f = find_client_file()
-    return {"connected": connected(db), "has_client": has_client(db), "channel": ch.get("title"),
+    return {"connected": connected(db), "has_client": has_client(db), "channel": ch.get("title"), "can_edit": can_edit(db),
             "channel_id": ch.get("id"), "expired": bool(ch.get("expired")), "redirect_uri": redirect_uri(),
-            "client_file_in_downloads": f.name if f else None}
+            "client_file_in_downloads": f.name if f else None,
+            "stats": stats(db) if connected(db) else None}
 
 
 def disconnect(db: Session, transport=None) -> None:
@@ -251,7 +276,8 @@ def publish(db: Session, m, path: Path, caps: dict, *, platform: str = "youtube"
     for attempt in (0, 1):
         tok = access_token(db, transport, force_refresh=attempt == 1)
         with _http(transport) as http:
-            r = http.post(UPLOAD_URL, params={"uploadType": "resumable", "part": "snippet,status"}, json=meta,
+            r = http.post(UPLOAD_URL, params={"uploadType": "resumable", "part": "snippet,status",
+                                              "notifySubscribers": "true" if caps.get("notify", True) else "false"}, json=meta,
                           headers={"Authorization": f"Bearer {tok}", "X-Upload-Content-Type": "video/mp4",
                                    "X-Upload-Content-Length": str(size)})
         if r.status_code == 401 and attempt == 0:
@@ -298,3 +324,27 @@ def publish(db: Session, m, path: Path, caps: dict, *, platform: str = "youtube"
     ch = settings.get(db, K_YT_CHANNEL) or {}
     return {"status": "published", "id": vid, "url": f"https://youtube.com/shorts/{vid}",
             "note": f"{privacy} on {ch.get('title') or 'your channel'}"}
+
+
+# --------------------------------------------------------------------------- fix titles of Shorts already posted
+def update_meta(db: Session, video_id: str, caps: dict, transport=None) -> dict:
+    """videos.update (snippet): title, description, tags, category. Needs the edit permission (youtube.force-ssl)."""
+    if not can_edit(db):
+        raise NotConnected("Reconnect YouTube once to allow editing titles (Connect YouTube)")
+    body = {"id": video_id, "snippet": {"title": caps["title"][:100], "description": caps["youtube_description"],
+                                        "tags": caps["tags"], "categoryId": "2"}}
+    for attempt in (0, 1):
+        with _http(transport) as http:
+            r = http.put(f"{API}/videos", params={"part": "snippet"}, json=body,
+                         headers={"Authorization": f"Bearer {access_token(db, transport, force_refresh=attempt == 1)}"})
+        if r.status_code == 401 and attempt == 0:
+            continue
+        if r.status_code == 403 and "insufficient" in r.text.lower():
+            ch = dict(settings.get(db, K_YT_CHANNEL) or {})
+            ch["scopes"] = [x for x in (ch.get("scopes") or []) if x != SCOPE_EDIT]
+            settings.set_(db, K_YT_CHANNEL, ch)
+            raise NotConnected("Reconnect YouTube once to allow editing titles (Connect YouTube)")
+        if r.status_code != 200:
+            raise _error(r)
+        return {"id": video_id, "title": body["snippet"]["title"]}
+    raise PublishError("YouTube refused the token", retry=False)

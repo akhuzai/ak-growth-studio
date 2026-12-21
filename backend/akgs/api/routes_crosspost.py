@@ -49,6 +49,10 @@ def save_settings(body: dict, db: Session = Depends(get_db)):
             if v not in _CHOICES[k]:
                 raise HTTPException(400, f"'{v}' is not a valid choice for {k}")
             settings.set_(db, f"publishing.crosspost_{k}", v)
+        elif k == "backfill_per_day":
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 20:
+                raise HTTPException(400, "Older Reels per day must be 0 to 20")
+            settings.set_(db, xp.K_BACKFILL, int(v))
         elif k == "delay_min":
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 240:
                 raise HTTPException(400, "Wait time must be 0 to 240 minutes")
@@ -198,6 +202,45 @@ def skip(media_id: int, platform: str, db: Session = Depends(get_db)):
         raise HTTPException(404, str(e)) from e
     db.commit()
     return out
+
+
+@router.post("/youtube/refresh")
+def youtube_refresh(body: dict | None = None, db: Session = Depends(get_db)):
+    """Apply the current title rules (and the team's titles) to Shorts already on YouTube."""
+    limit = int((body or {}).get("limit") or 25)
+    try:
+        out = xp.refresh_youtube_meta(db, limit=max(1, min(60, limit)))
+    except xp.NotConnected as e:
+        db.rollback()
+        raise HTTPException(400, str(e)) from e
+    db.commit()
+    return out
+
+
+class MetaItem(BaseModel):
+    media_id: int
+    title: str | None = None
+    description: str | None = None
+
+
+class MetaBody(BaseModel):
+    items: list[MetaItem]
+
+
+@router.post("/meta")
+def set_meta(body: MetaBody, db: Session = Depends(get_db)):
+    """Owner/team titles and descriptions for YouTube (used for new uploads and by /youtube/refresh)."""
+    from ..models import Media
+    n = 0
+    for it in body.items[:200]:
+        m = db.get(Media, it.media_id)
+        if not m:
+            continue
+        xp.set_meta(db, m, it.title, it.description)
+        n += 1
+    activity.log(db, "crossposter", f"YouTube titles set for {n} Reels", "ok")
+    db.commit()
+    return {"saved": n}
 
 
 @router.post("/scan-now")
