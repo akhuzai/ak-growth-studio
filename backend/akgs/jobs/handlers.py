@@ -271,6 +271,75 @@ def h_crosspost_compile(ctx: JobContext):
         raise Retry(str(e), delay_s=e.delay_s) from e
 
 
+@handler("youtube_inventory")
+def h_youtube_inventory(ctx: JobContext):
+    """2.0.47: read every video on the owner's YouTube channel (read only; crosspost/inventory.py)."""
+    from ..crosspost import core as xp
+    from ..crosspost import inventory, youtube
+    ctx.require("sync_media")
+    if not youtube.connected(ctx.db):
+        return {"skipped": "YouTube not connected"}
+    ctx.db.commit()  # no write lock held while YouTube is read
+    try:
+        r = inventory.refresh(ctx.db, recent_only=bool(ctx.payload.get("recent_only")), force=bool(ctx.payload.get("force")))
+    except xp.NotConnected as e:
+        raise Blocked(str(e), until_s=3600) from e
+    except xp.PublishError as e:
+        raise Retry(str(e), delay_s=e.delay_s if e.retry else 3600) from e
+    except ValueError as e:
+        return {"skipped": str(e)}
+    if r.get("read"):
+        ctx.log("YouTube channel read", result=f"{r['videos']} videos, {r.get('matched_reels', 0)} Reels already on YouTube",
+                source="youtube_data_api")
+    return r
+
+
+@handler("youtube_analytics")
+def h_youtube_analytics(ctx: JobContext):
+    """2.0.47: newest uploads (for the 24h/72h/7d/30d snapshots) + YouTube Analytics reports (watch hours)."""
+    from ..crosspost import analytics, inventory, youtube
+    ctx.require("read_analytics")
+    if not youtube.connected(ctx.db):
+        return {"skipped": "YouTube not connected"}
+    ctx.db.commit()
+    out = {}
+    if inventory.exists():
+        try:
+            out["inventory"] = inventory.refresh(ctx.db, recent_only=True)
+        except Exception as e:  # noqa: BLE001 - the reports below still run
+            out["inventory_error"] = str(e)[:200]
+    rep = analytics.fetch(ctx.db)
+    out["analytics"] = {"available": bool(rep.get("available")), "reason": rep.get("reason")}
+    return out
+
+
+@handler("youtube_revive")
+def h_youtube_revive(ctx: JobContext):
+    """2.0.47 Content Resurrection: proposals for old raw videos every day; written (videos.update, playlists)
+    only when the owner pressed Apply, or his auto switch + Autopilot are on. Never deletes anything."""
+    from ..crosspost import core as xp
+    from ..crosspost import inventory, revive, youtube
+    manual = bool(ctx.payload.get("manual"))
+    if not youtube.connected(ctx.db):
+        return {"skipped": "YouTube not connected"}
+    if not inventory.exists():
+        raise Blocked("waiting for the YouTube channel list (youtube_inventory)", until_s=1800)
+    ctx.db.commit()
+    auto = bool(settings.get(ctx.db, "autopilot.enabled")) and bool(settings.get(ctx.db, revive.K_AUTO, False))
+    if not (manual or auto) or not youtube.can_edit(ctx.db):
+        ctx.require("sync_media")
+        props = revive.plan(ctx.db)
+        return {"proposals": len(props), "applied": False,
+                "why": "Reconnect YouTube to allow editing" if not youtube.can_edit(ctx.db) else "waiting for Apply"}
+    ctx.require("publish_approved", owner_approved=True)
+    try:
+        return revive.apply(ctx.db, limit=ctx.payload.get("limit"), by="owner" if manual else "auto")
+    except xp.NotConnected as e:
+        raise Blocked(str(e), until_s=3600) from e
+    except xp.PublishError as e:
+        raise Retry(str(e), delay_s=e.delay_s) from e
+
+
 @handler("brain_learn")
 def h_brain_learn(ctx: JobContext):
     """Daily: raise the like speed again after clean days, and turn corrections/removals into lessons to approve."""

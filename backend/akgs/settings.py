@@ -63,6 +63,12 @@ DEFAULTS: dict[str, Any] = {
     "publishing.crosspost_uploadpost_user": None,
     "publishing.crosspost_youtube_channel": {},
     "publishing.crosspost_tiktok_account": {},
+    # 2.0.47 YouTube channel inventory + Content Resurrection (crosspost/inventory.py, revive.py)
+    "publishing.youtube_revive_auto": False,          # the daily job applies proposals by itself (else: owner presses Apply)
+    "publishing.youtube_revive_per_day": 20,          # videos.update per day (50 quota units each)
+    "publishing.youtube_revive_min_confidence": 0.75, # only proposals with at least this evidence are written
+    "publishing.youtube_playlists": True,             # one playlist per session date (long video + its Shorts)
+    "publishing.youtube_playlist_ops_per_day": 60,    # playlists.insert + playlistItems.insert per day (50 units each)
     "publishing.autopilot_policy": {
         "categories": [],
         "max_per_day": 1,

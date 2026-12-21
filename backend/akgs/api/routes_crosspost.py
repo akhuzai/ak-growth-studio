@@ -267,6 +267,101 @@ def scan_now(db: Session = Depends(get_db)):
     return {"queued": True}
 
 
+# --------------------------------------------------------------------------- 2.0.47 channel inventory / analytics / revive
+@router.get("/youtube/inventory")
+def youtube_inventory(page: int = 1, per_page: int = 50, kind: str = "all", raw: bool | None = None,
+                      db: Session = Depends(get_db)):
+    from ..crosspost import inventory
+    if kind not in ("all", "short", "long"):
+        raise HTTPException(400, "kind must be all, short or long")
+    return {"summary": inventory.summary(db), **inventory.page(db, page, per_page, kind, raw)}
+
+
+class InventoryRefresh(BaseModel):
+    recent_only: bool = False
+
+
+@router.post("/youtube/inventory/refresh")
+def youtube_inventory_refresh(body: InventoryRefresh | None = None, db: Session = Depends(get_db)):
+    from ..crosspost import inventory
+    if not youtube.connected(db):
+        raise HTTPException(400, "Connect YouTube first")
+    recent = bool(body and body.recent_only)
+    if inventory._age_s(inventory.load(db).get("recent_at" if recent else "full_at")) < 120:
+        return {"result": {"skipped": "read less than 2 minutes ago"}, "summary": inventory.summary(db)}
+    db.commit()
+    try:
+        r = inventory.refresh(db, recent_only=recent, force=True)
+    except (xp.NotConnected, xp.PublishError, ValueError) as e:
+        db.rollback()
+        raise HTTPException(400, str(e)) from e
+    activity.log(db, "crossposter", "YouTube channel read (owner)", "ok", source="youtube_data_api",
+                 result=f"{r.get('videos')} videos")
+    db.commit()
+    return {"result": r, "summary": inventory.summary(db)}
+
+
+@router.get("/youtube/analytics")
+def youtube_analytics(refresh: bool = False, db: Session = Depends(get_db)):
+    from ..crosspost import analytics
+    rep = analytics.fetch(db, force=refresh) if youtube.connected(db) else {"available": False,
+                                                                          "reason": "YouTube not connected"}
+    rep = {k: v for k, v in rep.items() if k != "ts"}
+    db.commit()
+    return {"can_read": analytics.can_read(db), "analytics": rep, "ypp": analytics.ypp(db)}
+
+
+@router.get("/youtube/revive")
+def youtube_revive(page: int = 1, per_page: int = 20, kind: str = "all", compute: bool = True,
+                   db: Session = Depends(get_db)):
+    from ..crosspost import revive
+    if kind not in ("all", "short", "long"):
+        raise HTTPException(400, "kind must be all, short or long")
+    return revive.overview(db, page, per_page, kind, compute=compute)
+
+
+class ReviveApply(BaseModel):
+    limit: int = 20
+
+
+@router.post("/youtube/revive/apply")
+def youtube_revive_apply(body: ReviveApply, db: Session = Depends(get_db)):
+    """The owner pressed Apply: proposals above the confidence threshold are written by the Cross-poster's
+    youtube_revive job (policy publish_approved, daily cap, history for rollback)."""
+    if not youtube.connected(db):
+        raise HTTPException(400, "Connect YouTube first")
+    if not youtube.can_edit(db):
+        raise HTTPException(400, "Reconnect YouTube once to allow editing titles (Connect YouTube)")
+    limit = max(1, min(200, int(body.limit)))
+    j = enqueue(db, "youtube_revive", {"manual": True, "limit": limit}, priority=4, dedupe_key="youtube_revive:owner",
+                trigger="owner")
+    activity.log(db, "crossposter", "Owner pressed Apply for old YouTube videos", "ok", evidence={"limit": limit})
+    db.commit()
+    return {"queued": True, "job_id": j.id if j else None, "limit": limit}
+
+
+class ReviveRollback(BaseModel):
+    video_id: str | None = None
+    playlist_id: str | None = None
+
+
+@router.post("/youtube/revive/rollback")
+def youtube_revive_rollback(body: ReviveRollback, db: Session = Depends(get_db)):
+    from ..crosspost import revive
+    if not (body.video_id or body.playlist_id):
+        raise HTTPException(400, "Send video_id or playlist_id")
+    db.commit()
+    try:
+        out = revive.rollback(db, video_id=body.video_id, playlist_id=body.playlist_id)
+    except revive.Refused as e:
+        raise HTTPException(404, str(e)) from e
+    except (xp.NotConnected, xp.PublishError) as e:
+        db.rollback()
+        raise HTTPException(400, str(e)) from e
+    db.commit()
+    return out
+
+
 # --------------------------------------------------------------------------- OAuth callbacks (public, state-checked)
 def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
     back = f"http://127.0.0.1:{get_config().boot.port}/#/crosspost"
