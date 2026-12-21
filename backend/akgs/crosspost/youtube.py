@@ -30,6 +30,7 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 API = "https://www.googleapis.com/youtube/v3"
 UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
+THUMB_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
 SCOPE_EDIT = "https://www.googleapis.com/auth/youtube.force-ssl"  # videos.update: fix titles of Shorts already posted
 SCOPES = ("https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly", SCOPE_EDIT)
 S_ID, S_SECRET, S_REFRESH, S_ACCESS, S_PENDING = (
@@ -324,6 +325,30 @@ def publish(db: Session, m, path: Path, caps: dict, *, platform: str = "youtube"
     ch = settings.get(db, K_YT_CHANNEL) or {}
     return {"status": "published", "id": vid, "url": f"https://youtube.com/shorts/{vid}",
             "note": f"{privacy} on {ch.get('title') or 'your channel'}"}
+
+
+# --------------------------------------------------------------------------- custom thumbnail (long videos)
+def set_thumbnail(db: Session, video_id: str, path: Path, transport=None) -> dict:
+    """thumbnails.set (JPEG < 2 MB). YouTube refuses it e.g. when the channel is not verified for custom thumbnails:
+    the answer is returned as {"status": "refused", "reason": ...}, never raised - the video itself is already up."""
+    data = path.read_bytes()
+    for attempt in (0, 1):
+        with _http(transport) as http:
+            r = http.post(THUMB_URL, params={"videoId": video_id, "uploadType": "media"}, content=data,
+                          headers={"Authorization": f"Bearer {access_token(db, transport, force_refresh=attempt == 1)}",
+                                   "Content-Type": "image/jpeg"})
+        if r.status_code == 401 and attempt == 0:
+            continue
+        if r.status_code == 200:
+            return {"status": "set"}
+        try:
+            err = r.json().get("error") or {}
+            reason = ((err.get("errors") or [{}])[0]).get("reason") or err.get("status") or ""
+            msg = err.get("message") or r.text[:200]
+        except ValueError:
+            reason, msg = "", r.text[:200]
+        return {"status": "refused", "code": r.status_code, "reason": f"{msg} ({reason or r.status_code})"[:300]}
+    return {"status": "refused", "code": 401, "reason": "YouTube refused the token"}
 
 
 # --------------------------------------------------------------------------- fix titles of Shorts already posted

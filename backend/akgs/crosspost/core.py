@@ -479,6 +479,7 @@ def scan(db: Session) -> dict:
                     dedupe_key=f"xpost:{m.id}:{p}", trigger="schedule")
             out["queued"] += 1
     out["backfill"] = _backfill(db, now)
+    from .compile import schedule_tick; out["long_video"] = schedule_tick(db, now)  # noqa: E702 - long-video slots
     return out
 
 

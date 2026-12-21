@@ -218,20 +218,57 @@ def youtube_refresh(body: dict | None = None, db: Session = Depends(get_db)):
 
 
 class CompileBody(BaseModel):
-    days: int = 30
-    title: str | None = None
+    theme: str | None = None      # a theme key (GET /youtube/long "themes"), "next" = the rotation; none + days = recent
+    days: int | None = None       # only clips posted in the last N days
+    title: str | None = None      # the owner's own title (else built from his clips' captions/hashtags)
 
 
 @router.post("/youtube/compilation")
 def youtube_compilation(body: CompileBody, db: Session = Depends(get_db)):
-    """The owner pressed "Make a long video": his most liked Reels of the last N days -> one long YouTube video."""
+    """The owner pressed "Make a long video now": one themed long YouTube video from his own Reels."""
+    from ..crosspost import compile as xc
+    from ..models import utcnow
     if not xp.connected(db, "youtube"):
         raise HTTPException(400, "Connect YouTube first")
-    enqueue(db, "crosspost_compile", {"days": max(7, min(90, body.days)), "title": (body.title or None)}, priority=4,
-            dedupe_key="xpost_compile", trigger="owner")
-    activity.log(db, "crossposter", "Owner asked for a long YouTube video", "ok", evidence={"days": body.days})
+    theme = (body.theme or "").strip().lower() or None
+    if theme and theme != "next" and not xc.valid_key(theme):
+        raise HTTPException(400, f"Unknown theme '{body.theme}'")
+    if body.days is not None and not 7 <= body.days <= 3650:
+        raise HTTPException(400, "days must be 7 to 3650")
+    if body.title is not None and "@" in body.title:
+        raise HTTPException(400, "No '@' in a YouTube title")
+    run = f"owner:{utcnow().isoformat(timespec='seconds')}"
+    payload = {"theme": theme, "days": body.days, "title": (body.title or "").strip() or None, "run": run}
+    j = enqueue(db, "crosspost_compile", payload, priority=4, dedupe_key="xpost_compile", trigger="owner")
+    activity.log(db, "crossposter", "Owner asked for a long YouTube video", "ok",
+                 evidence={"theme": theme, "days": body.days, "queued": j is not None})
     db.commit()
-    return {"queued": True}
+    if j is None:
+        return {"queued": False, "already_queued": True}
+    return {"queued": True, "run": run, "theme": theme or "next", "job_id": j.id}
+
+
+@router.get("/youtube/long")
+def youtube_long(theme: str | None = None, db: Session = Depends(get_db)):
+    """Long-video factory: schedule, next slot, next theme preview (clips + estimated length), history."""
+    from ..crosspost import compile as xc
+    if theme and not xc.valid_key(theme.strip().lower()):
+        raise HTTPException(400, f"Unknown theme '{theme}'")
+    return xc.overview(db, theme.strip().lower() if theme else None)
+
+
+@router.post("/youtube/long/settings")
+def youtube_long_settings(body: dict, db: Session = Depends(get_db)):
+    """{days?: ["tue","fri"], hour_bh?: 0-23 (Bahrain), enabled?: bool, rotation?: [theme keys]}"""
+    from ..crosspost import compile as xc
+    try:
+        saved = xc.save_schedule(db, body)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(400, str(e)) from e
+    activity.log(db, "crossposter", "Long-video schedule changed by the owner", "ok", evidence=saved)
+    db.commit()
+    return xc.overview(db)
 
 
 class MetaItem(BaseModel):
