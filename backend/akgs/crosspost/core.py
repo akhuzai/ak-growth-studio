@@ -480,14 +480,25 @@ def _backfill(db: Session, now: datetime) -> int:
         return 0
     since = _since(db) or now
     picked = 0
-    q = (db.query(Media).filter(Media.media_type == "VIDEO", Media.timestamp < since)
-         .order_by(Media.like_count.desc().nullslast()).limit(400))
-    for m in q:
+    from . import inventory
+    data = inventory.load(db)
+    if inventory._age_s(data.get("full_at")) > (inventory.FULL_EVERY_H + 6) * 3600:
+        # 2.0.47: older Reels only go out once the whole channel was read (duplicate protection)
+        enqueue(db, "youtube_inventory", {}, priority=4, dedupe_key="youtube_inventory:backfill", trigger="schedule")
+        return 0
+    from ..intel.perf import latest
+    rows = db.query(Media).filter(Media.media_type == "VIDEO", Media.timestamp < since).limit(2000).all()
+    rows = [m for m in rows if is_reel(m) and not m.is_trial and not deleted(m)
+            and (m.audio_type or "").upper() != "MUSIC" and not get_ps(m, "youtube").get("status")]
+    views = {m.id: latest(db, m.id, "views") for m in rows}   # most viewed on Instagram first (likes if no views)
+    rows.sort(key=lambda m: views[m.id] if views[m.id] is not None else float(m.like_count or 0), reverse=True)
+    for m in rows:
         if picked >= room:
             break
-        if not is_reel(m) or m.is_trial or deleted(m) or (m.audio_type or "").upper() == "MUSIC":
-            continue
-        if get_ps(m, "youtube").get("status"):
+        dup = inventory.match_media(db, m, inv=data)
+        if dup:   # marked once, so it is not checked again every day
+            set_ps(db, m, "youtube", status="skipped", note=f"Already on YouTube: {dup.get('url')}",
+                   existing_video_id=dup.get("id"), match_reason=dup.get("match_reason"))
             continue
         set_ps(db, m, "youtube", status="queued", attempts=0, backfill=True, note="older Reel (most liked first)")
         enqueue(db, "crosspost_upload", {"media_id": m.id, "platform": "youtube"}, priority=6,
@@ -496,6 +507,35 @@ def _backfill(db: Session, now: datetime) -> int:
     if picked:
         settings.set_(db, K_BACKFILL_DAY, {"date": today, "n": used + picked})
     return picked
+
+
+def already_on_youtube(db: Session, m: Media, path: Path, transport=None) -> dict | None:
+    """2.0.47: the channel's video that already is this Reel (inventory.match_media), or None. Once the channel
+    was read (youtube_inventory job), the newest uploads are read again first when that list is over 15 min old;
+    if YouTube cannot be read then, the upload waits instead of risking a second copy."""
+    from . import inventory, youtube
+    if inventory.exists() and youtube.connected(db):
+        try:
+            inventory.ensure_fresh(db, transport)
+        except NotConnected as e:
+            raise Gate(str(e)) from e
+        except (PublishError, ValueError) as e:
+            raise PublishError(f"Could not check your YouTube channel for this Reel ({e}); trying again later",
+                               retry=True, delay_s=1800) from e
+    dur = ((m.features or {}).get("probe") or {}).get("duration") or _probe_duration(path)
+    return inventory.match_media(db, m, dur)
+
+
+def _yt_extra(db: Session) -> dict:
+    """2.0.47: channel inventory summary and approximate YouTube Partner Program progress for overview()."""
+    from . import analytics, inventory
+    out = {}
+    for key, fn in (("inventory", inventory.summary), ("ypp", analytics.ypp)):
+        try:
+            out[key] = fn(db)
+        except Exception as e:  # noqa: BLE001 - the page must load even if a file is unreadable
+            out[key] = {"available": False, "reason": str(e)[:200]}
+    return out
 
 
 # --------------------------------------------------------------------------- upload
@@ -537,6 +577,14 @@ def upload(db: Session, media_id: int, p: str, *, force: bool = False, client=No
         activity.log(db, "crossposter", f"{LABEL[p]}: no file for the Reel", "failed", error=str(e),
                      evidence={"media_id": m.id, "permalink": m.permalink})
         return {"failed": str(e)}
+    if p == "youtube":   # 2.0.47 duplicate protection: never upload a Reel that already is on the channel
+        dup = already_on_youtube(db, m, path, transport)
+        if dup:
+            set_ps(db, m, p, status="skipped", note=f"Already on YouTube: {dup.get('url')}", existing_video_id=dup.get("id"),
+                   match_reason=dup.get("match_reason"), error=None, attempts=attempts - 1)
+            activity.log(db, "crossposter", "Reel already on YouTube - not uploaded again", "ok", result=dup.get("url"),
+                         evidence={"media_id": m.id, "video_id": dup.get("id"), "reason": dup.get("match_reason")})
+            return {"skipped": f"Already on YouTube: {dup.get('url')}", "existing_video_id": dup.get("id")}
     caps = captions(db, m)
     set_ps(db, m, p, status="uploading", attempts=attempts, source=source, error=None, note=src_note)
     db.commit()  # the 'uploading' mark must survive a crash mid-upload (idempotency)
@@ -640,6 +688,7 @@ def overview(db: Session) -> dict:
         "youtube": youtube.status(db), "tiktok": tiktok.status(db), "upload_post": uploadpost.status(db),
         "compilations": list(settings.get(db, "publishing.crosspost_compilations", []) or [])[:3],
         "items": items, "counts": counts,
+        **_yt_extra(db),
     }
 
 
