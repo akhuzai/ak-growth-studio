@@ -580,6 +580,7 @@ def test_child_safety_hold_until_owner_checks(db, tmp_path):
     _yt_connected(db)
     m = _reel(db, tmp_path, ig="m-kid", hours=1, caption="My son's first track day 🔥\n#GTR35 #Bahrain")
     m2 = _reel(db, tmp_path, ig="m-kid2", hours=1, caption="ياهل يسوق 😂 #drift")
+    settings.set_(db, xp.K_CHILD_HOLD, True)          # off by default (owner's rule); this checks the switch
     db.commit()
     for x in (m, m2):
         assert xp.child_hold(x)
@@ -594,3 +595,14 @@ def test_titles_skip_affiliate_code_program_tags_and_accents(db, tmp_path):
     assert xp.captions(db, m)["title"] == "🔥"
     m2 = _reel(db, tmp_path, ig="m-t6", caption="Bat Huracán 🦇\n#Huracan #Bahrain")
     assert xp.captions(db, m2)["title"] == "Bat Huracán 🦇 | Bahrain"
+
+
+def test_child_caption_uploads_by_default_owner_rule(db, tmp_path):
+    _switch_on(db, tiktok_on=False)
+    _yt_connected(db)
+    m = _reel(db, tmp_path, ig="m-kid3", hours=1, caption="Kids love the GT-R 🔥 #GTR35")
+    db.commit()
+    import pytest
+    with pytest.raises(xp.PublishError):  # not held: it went on to upload (the mocked YouTube answered 503)
+        xp.upload(db, m.id, "youtube", transport=httpx.MockTransport(lambda r: httpx.Response(503)))
+    assert xp.get_ps(m, "youtube")["status"] != "held"

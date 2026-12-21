@@ -44,7 +44,7 @@ def pick(db: Session, days: int = 30, target: float = TARGET_SECONDS, *, client=
             .order_by(Media.like_count.desc().nullslast()).limit(200).all())
     out, total = [], 0.0
     for m in rows:
-        if not xp.is_reel(m) or m.is_trial or xp.deleted(m) or (m.audio_type or "").upper() == "MUSIC" or xp.child_hold(m):
+        if not xp.is_reel(m) or m.is_trial or xp.deleted(m) or (m.audio_type or "").upper() == "MUSIC" or (xp.child_hold(m) and settings.get(db, xp.K_CHILD_HOLD, False)):
             continue
         try:
             path, _src, _ = xp.source_file(db, m, client=client, transport=transport)

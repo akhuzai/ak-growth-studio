@@ -58,6 +58,7 @@ DEFAULTS: dict[str, Any] = {
     "publishing.crosspost_tiktok_privacy": None,         # Upload-Post only; None = the account default
     "publishing.crosspost_tiktok_mode": "direct",        # Upload-Post only: direct | draft
     "publishing.crosspost_delay_min": 15,                # wait after the Instagram post (a chance to delete a mistake)
+    "publishing.crosspost_child_hold": False,            # owner (21 Dec): upload everything; True = possible child waits for him
     "publishing.crosspost_music": "hold",                # Reels with Instagram music: hold | skip | post
     "publishing.crosspost_include_trials": False,
     "publishing.crosspost_uploadpost_user": None,

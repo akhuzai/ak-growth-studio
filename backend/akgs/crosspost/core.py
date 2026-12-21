@@ -55,6 +55,7 @@ K_MUSIC = "publishing.crosspost_music"              # hold | skip | post
 K_TRIALS = "publishing.crosspost_include_trials"
 K_UP_USER = "publishing.crosspost_uploadpost_user"
 K_YT_CHANNEL = "publishing.crosspost_youtube_channel"
+K_CHILD_HOLD = "publishing.crosspost_child_hold"   # off by the owner's choice: a possible child is only logged
 K_BACKFILL = "publishing.crosspost_backfill_per_day"   # older Reels (most liked first) sent to YouTube each day
 K_BACKFILL_DAY = "publishing.crosspost_backfill_day"
 K_TT_ACCOUNT = "publishing.crosspost_tiktok_account"
@@ -547,11 +548,14 @@ def upload(db: Session, media_id: int, p: str, *, force: bool = False, client=No
         set_ps(db, m, p, status="failed", error=ps.get("error") or "too many attempts")
         return {"failed": "too many attempts"}
     why = None if force else child_hold(m)
-    if why:
+    if why and settings.get(db, K_CHILD_HOLD, False):
         set_ps(db, m, p, status="held", note=why, error=None)
         activity.log(db, "crossposter", f"{LABEL[p]}: held for the owner (child safety)", "ok",
                      evidence={"media_id": m.id, "permalink": m.permalink})
         return {"held": why}
+    if why:  # the owner chose to upload everything: kept on record only
+        activity.log(db, "crossposter", f"{LABEL[p]}: caption may show a child - uploaded by the owner's rule", "ok",
+                     evidence={"media_id": m.id, "permalink": m.permalink})
     try:
         path, source, src_note = source_file(db, m, client=client, transport=transport, allow_library_only=force)
     except NoFile as e:
