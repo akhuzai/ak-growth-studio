@@ -1,5 +1,11 @@
 # Test results
 
+## YouTube inventory / duplicate protection / analytics / revive - 2026-12-21 (sandbox, branch agent/inventory)
+- `tests/test_youtube_inventory.py` (10): paging + parsing (durations, Shorts by size/length, raw titles, hidden likes N/A, fileDetails refused), 20 h / 15 min freshness, recent-only merge, the four match rules incl. the Bahrain date, upload skipped when the Reel is already on the channel (also Post now) after a re-read of a stale list, backfill waits for a full read, goes by Instagram views and marks matches; analytics N/A without the scope, report parsing, 1 h cache, YPP thresholds before/after 1 Feb 2027, scope loss; snapshots on time vs late; routes; no DM paths.
+- `tests/test_youtube_revive.py` (6): visual check (same footage letterboxed vs another scene), proposals only from his own words (the Ferrari Reel outside the footage is left out), order long -> Full-session links -> Shorts, apply with the daily cap, playlists created once, nothing re-sent when up to date, rollback (incl. keeping a line he added later), never re-applied after rollback, no edit permission -> nothing sent, job waits for Apply.
+- `tests/test_crosspost.py`: the backfill test now reads the channel first (older Reels wait for the inventory).
+- Full suite: **231 passed** (215 before + 16), 3 min 39 s. Network always mocked; no real API was called.
+
 ## Cross-post - 2026-12-21 (sandbox, before the owner's approval)
 - `tests/test_crosspost.py`: 17 new tests, all network mocked:
   - the scan queues only Reels posted after the switch and past the wait; stories, trial reels and older Reels are left alone; Reels with Instagram music are held with a notification; a second scan queues nothing;

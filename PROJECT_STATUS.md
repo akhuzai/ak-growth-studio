@@ -120,3 +120,8 @@ See CLAUDE.md → Commands.
   Later: caption polls / comment prompts and the paid-partnership label (Facebook login only), outcome-weighted
   example retrieval.
 
+- 2026-12-21 branch agent/inventory: YouTube channel inventory + duplicate protection (backfill can be switched back on
+  after the first full channel read), YouTube Analytics / YPP progress (owner must reconnect YouTube once for the
+  analytics scope), Content Resurrection v1 for the 266 long raw sessions first (Apply button; auto switch off by
+  default), playlists per session date, "Full session" links on Shorts. 231 tests. Waiting for the integrator's merge
+  and a UI (endpoints listed in CHANGELOG / the branch report).

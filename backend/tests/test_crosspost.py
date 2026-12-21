@@ -494,6 +494,8 @@ def test_backfill_sends_most_liked_older_reels_quietly_each_day(db, tmp_path):
     ch = dict(settings.get(db, xp.K_YT_CHANNEL)); ch["stats"] = {"subscribers": 1, "at": time.time()}
     settings.set_(db, xp.K_YT_CHANNEL, ch)
     settings.set_(db, xp.K_BACKFILL, 2)
+    from akgs.crosspost import inventory as yinv   # 2.0.47: older Reels go out only after the channel was read
+    yinv.save({"at": yinv.iso_utc(utcnow()), "full_at": yinv.iso_utc(utcnow()), "recent_at": yinv.iso_utc(utcnow()), "videos": []})
     a = _reel(db, tmp_path, ig="m-a", hours=400); a.like_count = 900
     b = _reel(db, tmp_path, ig="m-b", hours=500); b.like_count = 5000
     c = _reel(db, tmp_path, ig="m-c", hours=600); c.like_count = 100

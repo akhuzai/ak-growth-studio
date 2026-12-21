@@ -31,7 +31,9 @@ REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 API = "https://www.googleapis.com/youtube/v3"
 UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
 SCOPE_EDIT = "https://www.googleapis.com/auth/youtube.force-ssl"  # videos.update: fix titles of Shorts already posted
-SCOPES = ("https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly", SCOPE_EDIT)
+SCOPE_ANALYTICS = "https://www.googleapis.com/auth/yt-analytics.readonly"  # watch hours / Shorts views (analytics.py)
+SCOPES = ("https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly", SCOPE_EDIT,
+          SCOPE_ANALYTICS)
 S_ID, S_SECRET, S_REFRESH, S_ACCESS, S_PENDING = (
     "youtube.client_id", "youtube.client_secret", "youtube.refresh_token", "youtube.access_token", "youtube.oauth_pending")
 CHUNK = 8 * 1024 * 1024
