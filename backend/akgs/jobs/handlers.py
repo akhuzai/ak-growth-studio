@@ -776,3 +776,71 @@ def h_recover(ctx: JobContext):
     ctx.require("recover_jobs")
     from .core import recover
     return {"recovered": recover(ctx.db)}
+
+
+# --------------------------------------------------------------------------- video editor (studio/)
+@handler("studio_analyze")
+def h_studio_analyze(ctx: JobContext):
+    """A small batch: most-viewed Reels first, unchanged files never analysed twice."""
+    ctx.require("analyze_published")
+    from ..studio import service as studio
+    if ctx.db.query(Job.id).filter(Job.status == "queued", Job.priority >= 8, Job.run_after <= utcnow()).count() > 5:
+        raise Blocked("comment queue busy - deferring video analysis", until_s=300)
+    n = max(1, min(10, int(ctx.payload.get("limit") or 3)))
+    r = studio.analyze_batch(ctx.db, n)
+    if r["analysed"]:
+        ctx.log("Moments analysed", result=f"{r['analysed']} video(s), {r['left']} left", source="local_file")
+    return r
+
+
+@handler("studio_recut")
+def h_studio_recut(ctx: JobContext):
+    """Up to K new drafts per run (series in turn); QC-passed ones are published only when the owner switched it on."""
+    ctx.require("recommend")
+    from ..studio import recut, score
+    if ctx.payload.get("series"):
+        side = recut.make(ctx.db, ctx.payload["series"], ctx.payload.get("car"))
+        made = [side] if "id" in side else []
+        out = {"made": len(made), "result": {k: side.get(k) for k in ("id", "status", "skipped", "title")}}
+    else:
+        score.recalibrate(ctx.db)
+        k = max(0, min(10, int(settings.get(ctx.db, "studio.recuts_per_run") or 2)))
+        made, skipped = [], {}
+        for series in ("engine_sound", "launches", "flames"):
+            if len(made) >= k:
+                break
+            side = recut.make(ctx.db, series)
+            if "id" in side and not side.get("existing"):
+                made.append(side)
+            else:
+                skipped[series] = side.get("skipped") or "already made"
+            ctx.db.commit()
+        out = {"made": len(made), "skipped": skipped}
+    for s in recut.auto_due(ctx.db):
+        recut.request_publish(ctx.db, s["id"], owner=False)
+    return out
+
+
+@handler("studio_publish")
+def h_studio_publish(ctx: JobContext):
+    """Upload one QC-passed recut to YouTube (quiet: subscribers not notified). Runs when the owner pressed Publish,
+    or when his studio.auto_publish_recuts switch (his standing approval for exactly this) and Autopilot are on."""
+    from ..crosspost import core as xp
+    from ..crosspost import youtube
+    from ..studio import recut
+    owner = bool(ctx.payload.get("owner"))
+    if not owner and (not settings.get(ctx.db, recut.K_AUTO) or not settings.get(ctx.db, "autopilot.enabled")):
+        return {"skipped": "automatic recut publishing is off"}
+    if not youtube.connected(ctx.db):
+        raise Blocked("YouTube is not connected", until_s=3600)
+    ctx.require("publish_approved", owner_approved=True)
+    try:
+        return recut.publish(ctx.db, str(ctx.payload.get("recut_id")))
+    except ValueError as e:
+        return {"skipped": str(e)}
+    except xp.NotConnected as e:
+        raise Blocked(str(e), until_s=3600) from e
+    except xp.PublishError as e:
+        if e.retry:
+            raise Retry(str(e), delay_s=e.delay_s) from e
+        return {"failed": str(e)}

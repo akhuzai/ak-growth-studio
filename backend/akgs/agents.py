@@ -68,6 +68,8 @@ AGENTS: dict[str, AgentSpec] = {a.key: a for a in [
     _a("crossposter", "Cross-poster", "Posts the Reels you publish on Instagram to your YouTube (Shorts) and TikTok.",
        ["crosspost_scan", "crosspost_upload", "crosspost_compile", "youtube_inventory", "youtube_analytics", "youtube_revive"],
        ["publish_approved", "sync_media", "read_analytics"], 0.0, runtime=3600),
+    _a("editor", "Video editor", "Studies every shot of your Reels (sound peaks, launches, flybys, flames, quality) and engineers NEW vertical Shorts from the best moments of several Reels. Original sound only; publishes only QC-passed recuts when you switch it on or press Publish.",
+       ["studio_analyze", "studio_recut", "studio_publish"], ["analyze_published", "recommend", "publish_approved"], 0.0, runtime=3600),
     _a("viral_detection", "Viral Detection Agent", "Viral radar and second-wave detection with adaptive polling.",
        ["viral_radar", "video_doctor"], ["read_analytics", "recommend"], 0.0),
     _a("experimentation", "Experimentation Agent", "Proposes and evaluates experiments; separates controlled vs observational.",

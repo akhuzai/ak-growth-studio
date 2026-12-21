@@ -1,5 +1,20 @@
 # Changelog
 
+## Video editor (studio/) - agent/editor, 21 Dec 2026
+- New package `backend/akgs/studio/`: `moments.py` (loudness per 0.25 s, onsets, motion, sharpness, exposure,
+  stability, cuts on ~320 px frames at 6 fps; kinds launch/rev/flyby/possible_flames/calm, heuristic documented;
+  cached in `Media.features["moments"]` / `LocalAsset.analysis["studio_moments"]` by version + size/mtime),
+  `score.py` (0-100 viral-potential ESTIMATE with components hook/quality/sound/motion/rarity/past/fit,
+  `recalibrate()` from real Reel views), `recut.py` (new 1080x1920 Shorts 15-45 s from several Reels: series
+  engine_sound/launches/flames/car; strongest first, second strongest last, loudnorm, original sound only, car label
+  only from verified fact or his own caption via crosspost/cars.py; never one Reel >= 80 %), `qc.py`, `service.py`.
+- Agent `editor` (Video editor): jobs studio_analyze (every 30 min, 3 Reels, most viewed first), studio_recut
+  (daily, `studio.recuts_per_run` drafts), studio_publish (YouTube via crosspost.youtube.publish, notifySubscribers
+  false, policy publish_approved owner_approved=True, idempotent sidecar status).
+- Settings: `studio.auto_publish_recuts` False, `studio.recuts_per_day` 2, `studio.recuts_per_run` 2, `studio.weights`.
+- API `/api/studio`: GET status, GET moments, GET recuts, POST recuts/make, POST recuts/{id}/publish,
+  POST recuts/{id}/discard, POST settings. Tests in tests/test_studio.py (7 new).
+
 ## YouTube inventory, duplicate protection, analytics, Content Resurrection (branch agent/inventory) - 2026-12-21
 - **Channel inventory** (crosspost/inventory.py): every video on the channel read with the YouTube Data API (about 45 quota units for ~1,050 videos), stored in `<data>/youtube/inventory.json`; daily job `youtube_inventory`; Shorts vs long, raw titles (Insta360 file names, dates, empty), missing descriptions, views/likes/comments (hidden = N/A, never 0).
 - **Duplicate protection**: before any YouTube upload (also "Post now") the channel's newest uploads are re-read when older than 15 min and the Reel is matched (his Instagram link, same length +-1 s within -1/+3 days, date title = Bahrain posting date, same first line >= 0.85). A match ends "skipped - Already on YouTube: <url>". Older-Reel uploads (backfill) run only after a full channel read and go most viewed first.

@@ -209,6 +209,8 @@ DEFAULT_SCHEDULES = [
     ("youtube_revive", "youtube_revive", 24 * 3600, 2),        # 2.0.47: better text + playlists for old videos
     ("brain_learn", "brain_learn", 24 * 3600, 3),  # v3: outcomes -> lessons for approval, like speed recovery
     ("plan_generate", "plan_generate", 24 * 3600, 2),
+    ("studio_analyze", "studio_analyze", 30 * 60, 2),  # video editor: a few Reels per run, cached ones skipped
+    ("studio_recut", "studio_recut", 24 * 3600, 2),    # video editor: new Shorts drafts once a day
     ("monthly_report", "report_generate", 30 * 24 * 3600, 1),
 ]
 

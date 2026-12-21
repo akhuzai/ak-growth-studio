@@ -2,6 +2,7 @@
 owner approval -> upload of exactly the chosen file (MOCKED Meta API)."""
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -94,3 +95,202 @@ def test_cuts_are_lossless_and_caption_ends_with_the_owner_block(db, cfg, tmp_pa
         assert footer.split("\n")[0] in c["text"] and c["text"].count("@insta360") == 1
     out = company.with_footer(db, "Sound on 🔥\n.\nCamera: @Insta360 #insta360\n#porsche #gt3rs #bahrain")
     assert out.startswith("Sound on 🔥") and out.endswith("#risingtalents #Bahrain #porsche #gt3rs")
+
+
+# =========================================================================== video editor (akgs/studio): moments,
+# viral-potential estimate, recuts from several Reels, QC, publishing off by default. Tiny clips; network MOCKED.
+def _clip(path, kind="launch", seconds=9, at=2.5):
+    """loud burst + motion from `at` s (launch), a static quiet clip, or a short orange burst (flames)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    s, d = "160x284", seconds
+    if kind == "launch":
+        v = (f"color=c=gray:s={s}:r=15:d={d}[bg];testsrc2=s={s}:r=15:d={d}[fg];"
+             f"[bg][fg]overlay=enable='gte(t,{at})'")
+        a = f"aevalsrc='if(gte(t,{at}),0.6,0.01)*sin(2*PI*90*t)':s=44100:d={d}"
+    elif kind == "flames":
+        v = (f"color=c=0x101018:s={s}:r=15:d={d}[bg];color=c=0xff9010:s=80x80:r=15:d={d}[fl];"
+             f"[bg][fl]overlay=40:150:enable='between(t,{at},{at + 0.5})'")
+        a = f"aevalsrc='if(between(t,{at},{at + 0.6}),0.7,0.02)*sin(2*PI*70*t)':s=44100:d={d}"
+    else:
+        v = f"color=c=gray:s={s}:r=15:d={d}"
+        a = f"aevalsrc='0.004*sin(2*PI*90*t)':s=44100:d={d}"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", v, "-f", "lavfi", "-i", a, "-c:v", "libx264",
+                    "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)], check=True)
+    return path
+
+
+def _reel(db, path, ig, caption):
+    from akgs.models import IGAccount, Media, utcnow
+    acct = db.query(IGAccount).first() or IGAccount(ig_user_id="u-s", username="akhuzai", login_type="facebook",
+                                                    token_secret_name="t")
+    db.add(acct)
+    db.flush()
+    m = Media(ig_media_id=ig, account_id=acct.id, media_type="VIDEO", media_product_type="REELS", caption=caption,
+              timestamp=utcnow(), permalink=f"https://www.instagram.com/reel/{ig}/", shortcode=ig,
+              local_cache_path=str(path), audio_type="ORIGINAL_SOUND")
+    db.add(m)
+    db.flush()
+    return m
+
+
+def test_loud_burst_with_motion_is_a_launch_and_a_static_quiet_clip_scores_low(tmp_path):
+    from akgs.studio import moments, score
+    loud = moments.analyze_file(_clip(tmp_path / "l.mp4"), width=160)
+    quiet = moments.analyze_file(_clip(tmp_path / "q.mp4", "quiet"), width=160)
+    fl = moments.analyze_file(_clip(tmp_path / "f.mp4", "flames", seconds=6, at=3), width=160)
+    kinds = [m["kind"] for m in loud["moments"]]
+    assert "launch" in kinds or "rev" in kinds
+    top = next(m for m in loud["moments"] if m["kind"] in ("launch", "rev"))
+    assert 1.5 <= top["peak"] <= 3.5
+    assert [m["kind"] for m in quiet["moments"]] in ([], ["calm"])
+    assert any(m["kind"] == "possible_flames" for m in fl["moments"])
+    w = score.DEFAULT_WEIGHTS
+    sl = score.combine(score.video_components(loud, car=None, ctx=None), w)
+    sq = score.combine(score.video_components(quiet, car=None, ctx=None), w)
+    assert sq < 30 and sl > sq + 15
+    assert score.moment_score(top, car=None, ctx=None, w=w)["components"]["rarity"] is None  # unknown car: N/A
+
+
+def test_moments_are_cached_until_the_file_changes(db, cfg, tmp_path):
+    import os
+    from akgs.studio import moments, service
+    p = _clip(tmp_path / "r.mp4", seconds=6)
+    m = _reel(db, p, "S1", "Launch 🚀 #GTR35")
+    r = service.analyze_batch(db, 3, width=160)
+    assert r["analysed"] == 1 and m.features["moments"]["version"] == moments.VERSION
+    assert service.analyze_batch(db, 3, width=160)["analysed"] == 0          # cached: never re-analysed
+    _e, again = moments.for_media(db, m, path=p, width=160)
+    assert again is False
+    os.utime(p, (1, 1))                                                    # the file changed -> analysed once more
+    assert moments.for_media(db, m, path=p, width=160)[1] is True
+
+
+def test_recut_from_several_reels_label_texts_qc_and_near_duplicate_rule(db, cfg, tmp_path):
+    from akgs.models import Fact
+    from akgs.studio import qc, recut, service
+    caps = ["GTR35 laying down 4.335s @someone\n#GTR35 #DragRace #Bahrain", "Rocket launching 🚀🔥\n#revuelto",
+            "ما شاء الله 🔥\n#insta360x6 #risingtalents"]
+    ms = [_reel(db, _clip(tmp_path / f"c{i}.mp4", at=2.0 + i * 0.3), f"R{i}", c) for i, c in enumerate(caps)]
+    db.add(Fact(key="car", value="Ferrari 488 Pista", scope="media", media_id=ms[2].id, verified=True))
+    service.analyze_batch(db, 5, width=160)
+    side = recut.make(db, "launches", width=108, height=192)
+    assert "id" in side, side
+    assert 15 <= side["duration"] <= 45 and len({s["key"] for s in side["sources"]}) == 3
+    labels = {s["media_id"]: s["label"] for s in side["sources"]}
+    assert labels[ms[2].id] == "Ferrari 488 Pista" and labels[ms[0].id] == "GTR35"
+    assert "@" not in side["title"] + side["description"] and side["description"].rstrip().endswith("#Shorts")
+    assert side["qc"]["passed"], side["qc"]["reasons"]
+    assert side["status"] == "ready" and Path(side["file"]).is_file()
+    assert recut.make(db, "launches", width=108, height=192).get("existing")     # same selection = same recut
+    # near-duplicate rule: one Reel can never be a recut, and 85 % of one source fails QC
+    one = [c for c in recut.library(db) if c["media_id"] == ms[0].id]
+    assert "skipped" in recut.plan(one, "launches")
+    assert not qc.diversity_ok([{"key": "a", "in": 0, "out": 17}, {"key": "b", "in": 0, "out": 3}])
+    assert qc.diversity_ok([{"key": "a", "in": 0, "out": 10}, {"key": "b", "in": 0, "out": 8}])
+
+
+def test_qc_failures_keep_a_draft_with_reasons(tmp_path):
+    from akgs.studio import qc
+    short = _clip(tmp_path / "s.mp4", seconds=6)
+    side = {"title": "Best launches @brand", "description": "x #a #b #c #d",
+            "sources": [{"key": "media:1", "in": 0, "out": 6, "label": "Bugatti Chiron"}]}
+    r = qc.check(short, side, width=108, height=192, known_cars={"media:1": None})
+    names = {c["name"] for c in r["checks"] if not c["ok"]}
+    assert not r["passed"]
+    assert {"resolution", "duration", "labels", "source_diversity", "title", "hashtags"} <= names
+
+
+def _yt(db):
+    import json as _j
+    import time as _t
+    from akgs.crosspost import core as xp
+    from akgs.crosspost import youtube
+    from akgs.security.core import secret_store
+    secret_store.put(db, youtube.S_ID, "123-abc.apps.googleusercontent.com")
+    secret_store.put(db, youtube.S_SECRET, "GOCSPX-secretsecret")
+    secret_store.put(db, youtube.S_REFRESH, "1//refresh")
+    secret_store.put(db, youtube.S_ACCESS, _j.dumps({"token": "ya29.t", "exp": _t.time() + 3000}))
+    settings.set_(db, xp.K_YT_CHANNEL, {"id": "UC1", "title": "AKHUZAI", "uploads": "UU1"})
+
+
+def _ready_recut(rid="0123456789abcdef", tmp=None):
+    from akgs.studio import recut
+    f = recut.recuts_dir() / f"{rid}.mp4"
+    f.write_bytes(b"\x00" * 3000)
+    return recut.save({"id": rid, "series": "launches", "file": str(f), "title": "Best launches 🚀",
+                       "description": "Moments\n\n#GTR35 #Shorts", "tags": ["GTR35"], "status": "ready",
+                       "qc": {"passed": True, "reasons": []}, "created_at": "2026-12-21T10:00:00", "estimate": 60})
+
+
+def test_publishing_is_off_by_default(db, cfg):
+    from akgs.jobs import handlers  # noqa: F401
+    from akgs.jobs.core import enqueue, run_job
+    from akgs.studio import recut
+    assert settings.get(db, recut.K_AUTO) is False and settings.get(db, recut.K_PER_DAY) == 2
+    _ready_recut()
+    assert recut.auto_due(db) == []
+    j = enqueue(db, "studio_publish", {"recut_id": "0123456789abcdef", "owner": False})
+    db.commit()
+    assert j.agent == "editor" and run_job(j.id) == "done"
+    db.expire_all()
+    assert db.get(type(j), j.id).result == {"skipped": "automatic recut publishing is off"}
+    assert recut.load("0123456789abcdef")["status"] == "ready"
+
+
+def test_publish_goes_through_policy_quietly_and_only_once(db, cfg):
+    import httpx
+    from urllib.parse import parse_qs, urlparse
+    from akgs import policy
+    from akgs.agents import AGENTS
+    from akgs.jobs import handlers  # noqa: F401
+    from akgs.jobs.core import JobContext, enqueue, run_job
+    from akgs.studio import recut
+    _yt(db)
+    _ready_recut()
+    settings.set_(db, recut.K_AUTO, True)
+    settings.set_(db, "autopilot.enabled", True)
+    db.commit()
+    assert [s["id"] for s in recut.auto_due(db)] == ["0123456789abcdef"]
+    seen = []
+
+    def net(req):
+        seen.append(req)
+        if req.method == "POST":
+            return httpx.Response(200, headers={"location": "https://upload.example/s1"})
+        return httpx.Response(200, json={"id": "SHORT1"})
+
+    recut.TRANSPORT = httpx.MockTransport(net)
+    try:
+        j = enqueue(db, "studio_publish", {"recut_id": "0123456789abcdef", "owner": False})
+        db.commit()
+        assert run_job(j.id) == "done"
+        side = recut.load("0123456789abcdef")
+        assert side["status"] == "published" and side["video_id"] == "SHORT1"
+        assert parse_qs(urlparse(str(seen[0].url)).query)["notifySubscribers"] == ["false"]
+        n = len(seen)
+        assert recut.publish(db, "0123456789abcdef")["already"] and len(seen) == n     # idempotent
+    finally:
+        recut.TRANSPORT = None
+    # the editor may only publish, never reply/like; the analysis job cannot publish
+    ctx = JobContext(1, "studio_analyze", AGENTS["editor"], {}, db)
+    with pytest.raises(policy.PolicyViolation):
+        ctx.require("reply_comment")
+
+
+def test_studio_api_and_no_dm_paths(client):
+    from pathlib import Path as _P
+    from akgs.hotpatch import DM_RE
+    from akgs.studio import moments
+    from .conftest import login
+    assert client.get("/api/studio/status").status_code == 401
+    login(client)
+    st = client.get("/api/studio/status").json()
+    assert st["analyzed"] == 0 and st["auto_publish"] is False and "launches" in st["series"]
+    assert client.get("/api/studio/moments", params={"series": "flames"}).json()["items"] == []
+    assert client.post("/api/studio/settings", json={"dm": True}).status_code == 400
+    assert client.post("/api/studio/settings", json={"recuts_per_day": 3}).json()["recuts_per_day"] == 3
+    assert client.post("/api/studio/recuts/make", json={"series": "car"}).status_code == 400
+    assert client.post("/api/studio/recuts/zz/discard").status_code == 400
+    root = _P(moments.__file__).parent
+    for f in list(root.glob("*.py")) + [root.parent / "api" / "routes_studio.py"]:
+        assert not DM_RE.search(f.read_text()), f.name

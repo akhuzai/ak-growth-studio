@@ -150,6 +150,11 @@ DEFAULTS: dict[str, Any] = {
     "retention.comment_days": 365,
     "retention.activity_days": 180,
     "notifications.min_level": "action",
+    # video editor (studio/): new Shorts from his best moments; publishing OFF unless he turns it on
+    "studio.auto_publish_recuts": False,
+    "studio.recuts_per_day": 2,
+    "studio.recuts_per_run": 2,
+    "studio.weights": None,
 }
 
 

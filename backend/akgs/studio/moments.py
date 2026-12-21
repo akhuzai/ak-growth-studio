@@ -1,0 +1,229 @@
+"""Moments: measured features of a video file -> moments [{start, end, kind, scores}].
+
+All numbers are measured from decoded pixels/samples (downscaled frames ~320 px at 4-8 fps, 16 kHz mono audio):
+  loudness  RMS dBFS per 0.25 s bin          onset   rise of loudness vs the previous 0.5 s (dB)
+  motion    mean abs frame difference        sharp   Laplacian variance
+  exposure  mean brightness, clipped share   stability  1 - global-motion jitter (phase correlation)
+  cuts      histogram jumps (media.analyze.detect_cuts)
+Kinds (signal heuristics, not a trained classifier - labelled as such):
+  launch           a sudden loudness rise (>= 8 dB) followed within 1.5 s by more motion than before
+  rev              a loud peak (>= median + 6 dB) with little motion (car standing / revving)
+  flyby            a loud peak together with high motion (car passing the camera)
+  possible_flames  a clear bright orange/yellow burst: >= 1.5 % of pixels bright (V>=200), orange-yellow hue
+                   (R>=200, B<=120, R>G>B, G-B>=40), at least 4x the clip's median share and >= 2 % absolute,
+                   lasting <= 1.5 s, together with a loudness peak OR rise. Only "possible": never claimed as fact.
+  calm             the quietest, steadiest stretch (used as a contrast / never as a hook)
+Cache: Media.features["moments"] / LocalAsset.analysis["studio_moments"], keyed by VERSION + file size/mtime, so an
+unchanged file is never analysed again.
+"""
+from __future__ import annotations
+
+import math
+import os
+import time
+from pathlib import Path
+
+import numpy as np
+
+from ..media.analyze import _decode_audio, _decode_frames, detect_cuts, frame_metrics
+from ..media import probe as P
+
+VERSION = 1
+BIN = 0.25
+SR = 16000
+
+
+def _sig(path: Path) -> dict:
+    st = path.stat()
+    return {"size": st.st_size, "mtime": int(st.st_mtime)}
+
+
+def _dims(pr: dict, width: int) -> tuple[int, int]:
+    w, h = pr.get("width") or 9, pr.get("height") or 16
+    if w >= h:
+        return width, max(2, int(round(width * h / w / 2)) * 2)
+    return max(2, int(round(width * w / h / 2)) * 2), width
+
+
+def _flame_share(frames: np.ndarray) -> np.ndarray:
+    f = frames.astype(np.int16)
+    r, g, b = f[..., 0], f[..., 1], f[..., 2]
+    mask = (r >= 200) & (b <= 120) & (r > g) & (g > b) & (g - b >= 40)
+    return mask.mean(axis=(1, 2)) if len(frames) else np.zeros(0)
+
+
+def _bins(arr: np.ndarray, fps: float, n: int, how=np.mean) -> np.ndarray:
+    out = np.zeros(n)
+    for i in range(n):
+        a, b = int(i * BIN * fps), max(int(i * BIN * fps) + 1, int((i + 1) * BIN * fps))
+        seg = arr[a:b] if a < len(arr) else arr[-1:]
+        out[i] = float(how(seg)) if len(seg) else 0.0
+    return out
+
+
+def features(path: Path, *, fps: float = 6.0, width: int = 320) -> dict:
+    """Per-0.25 s measured curves of one file."""
+    pr = P.summarize_probe(P.ffprobe(path))
+    dur = float(pr.get("duration") or 0)
+    fw, fh = _dims(pr, width)
+    frames = _decode_frames(path, fps, fw, fh, max_seconds=min(dur, 600) if dur else 600)
+    if not len(frames):
+        raise RuntimeError("no decodable frames")
+    fm = frame_metrics(frames)
+    dur = dur or len(frames) / fps
+    n = max(1, int(math.ceil(dur / BIN)))
+    y = _decode_audio(path, SR) if pr.get("has_audio") else None
+    if y is not None and y.size >= SR // 4:
+        hop = int(SR * BIN)
+        k = y.size // hop
+        rms = np.sqrt((y[: k * hop].reshape(k, hop) ** 2).mean(axis=1) + 1e-12)
+        db = 20 * np.log10(rms + 1e-9)
+        db = np.r_[db, np.full(max(0, n - k), -90.0)][:n]
+        peak = float(np.abs(y).max())
+        clip = float((np.abs(y) >= 0.989).mean())
+        audio = True
+    else:
+        db, peak, clip, audio = np.full(n, -90.0), 0.0, 0.0, False
+    shift = fm["shift"]
+    jit = np.r_[0.0, np.abs(np.diff(shift))] if len(shift) > 1 else np.zeros(len(shift))
+    return {
+        "probe": pr, "n": n, "dur": dur, "fps": fps, "audio": audio, "peak": peak, "clip_ratio": clip,
+        "db": db, "motion": _bins(fm["motion"], fps, n), "sharp": _bins(fm["sharpness"], fps, n),
+        "bright": _bins(fm["brightness"], fps, n), "hi": _bins(fm["highlights"], fps, n),
+        "jitter": _bins(jit, fps, n), "flame": _bins(_flame_share(frames), fps, n, np.max),
+        "cuts": [round(c / fps, 2) for c in detect_cuts(fm["hist_diff"], fps)],
+    }
+
+
+def _clip01(x: float) -> float:
+    return float(max(0.0, min(1.0, x)))
+
+
+def _window_scores(f: dict, a: int, b: int) -> dict:
+    db, mo = f["db"][a:b], f["motion"][a:b]
+    med_mo = float(np.median(f["motion"])) + 1e-6
+    br = float(f["bright"][a:b].mean())
+    return {
+        "loudness_db": round(float(db.max()), 1) if f["audio"] else None,
+        "sound": round(_clip01((float(db.max()) + 50) / 45), 3) if f["audio"] else None,
+        "onset_db": round(float(_onset(f["db"])[a:b].max()), 1) if f["audio"] else None,
+        "motion": round(_clip01(float(mo.mean()) / 25), 3),
+        "motion_rel": round(float(mo.mean()) / med_mo, 2),
+        "sharpness": round(_clip01(math.log1p(float(f["sharp"][a:b].mean())) / 7), 3),
+        "exposure": round(_clip01(1 - abs(br - 115) / 115 - 2 * float(f["hi"][a:b].mean())), 3),
+        "stability": round(_clip01(1 - float(f["jitter"][a:b].mean()) / 4), 3),
+        "flame_share": round(float(f["flame"][a:b].max()), 4),
+    }
+
+
+def _onset(db: np.ndarray) -> np.ndarray:
+    prev = np.array([db[max(0, i - 2):i].mean() if i else db[0] for i in range(len(db))])
+    return db - prev
+
+
+def detect(f: dict) -> list[dict]:
+    n, db, mo, fl = f["n"], f["db"], f["motion"], f["flame"]
+    med_db = float(np.median(db))
+    med_mo = float(np.median(mo)) + 1e-6
+    on = _onset(db)
+    events: list[tuple[int, str, float]] = []
+    if f["audio"]:
+        for i in range(n):
+            loud_peak = db[i] >= med_db + 6 and db[i] >= -40 and db[i] == db[max(0, i - 2):i + 3].max()
+            after = float(mo[i:i + 6].mean()) if i < n else 0
+            before = float(mo[max(0, i - 4):i].mean()) if i else float(mo[0])
+            if on[i] >= 8 and db[i] >= -40 and after > max(1.3 * before, 1.1 * med_mo) and after > 1.0:
+                events.append((i, "launch", float(on[i])))
+            elif loud_peak:
+                kind = "flyby" if mo[max(0, i - 2):i + 3].mean() >= 1.5 * med_mo and mo[i] > 3 else "rev"
+                events.append((i, kind, float(db[i] - med_db)))
+    med_fl = float(np.median(fl))
+    for i in range(n):
+        if fl[i] >= 0.02 and fl[i] >= 4 * med_fl and fl[i] == fl[max(0, i - 2):i + 3].max():
+            j = i
+            while j < n and fl[j] >= 0.015:
+                j += 1
+            k = i
+            while k > 0 and fl[k - 1] >= 0.015:
+                k -= 1
+            sound_hit = f["audio"] and (db[k:j + 2].max() >= med_db + 4 or on[k:j + 2].max() >= 6)
+            if (j - k) * BIN <= 1.5 and sound_hit:
+                events.append((i, "possible_flames", float(fl[i]) * 100))
+    events.sort(key=lambda e: -e[2])
+    out: list[dict] = []
+    for i, kind, strength in events:
+        t = i * BIN
+        if any(m["kind"] == kind and abs(m["peak"] - t) < 2.0 for m in out):
+            continue
+        a, b = max(0, i - 4), min(n, i + 10)
+        out.append({"start": round(a * BIN, 2), "end": round(min(f["dur"], b * BIN), 2), "peak": round(t, 2),
+                    "kind": kind, "strength": round(strength, 2), "scores": _window_scores(f, a, b)})
+        if len(out) >= 12:
+            break
+    # one calm stretch (quiet + steady) for contrast
+    w = min(n, 12)
+    if n >= w and w >= 4:
+        energy = np.convolve((db - db.min()) / 45 + mo / (med_mo * 4), np.ones(w) / w, mode="valid")
+        i = int(np.argmin(energy))
+        if not any(m["start"] < (i + w) * BIN and m["end"] > i * BIN for m in out):
+            out.append({"start": round(i * BIN, 2), "end": round((i + w) * BIN, 2), "peak": round((i + w / 2) * BIN, 2),
+                        "kind": "calm", "strength": 0.0, "scores": _window_scores(f, i, i + w)})
+    out.sort(key=lambda m: m["start"])
+    return out
+
+
+def analyze_file(path: Path, *, fps: float = 6.0, width: int = 320) -> dict:
+    t0 = time.process_time()
+    f = features(path, fps=fps, width=width)
+    first = max(1, int(2 / BIN))
+    return {
+        "version": VERSION, "file": _sig(path), "path": str(path), "duration": round(f["dur"], 2),
+        "width": f["probe"].get("width"), "height": f["probe"].get("height"), "has_audio": f["audio"],
+        "audio_peak": round(f["peak"], 4), "clipping": f["clip_ratio"] > 0.0005, "cuts": f["cuts"][:40],
+        "hook": _window_scores(f, 0, first), "video": _window_scores(f, 0, f["n"]),
+        "loudness_db_025": [round(float(x), 1) for x in f["db"][:2400]],
+        "moments": detect(f), "method": "signal heuristics on downscaled frames + RMS audio (not a trained classifier)",
+        "cpu_s": round(time.process_time() - t0, 2), "analysed_at": int(time.time()),
+    }
+
+
+def cached(entry: dict | None, path: Path) -> bool:
+    try:
+        return bool(entry) and entry.get("version") == VERSION and entry.get("file") == _sig(path)
+    except OSError:
+        return False
+
+
+def for_media(db, m, *, path: Path | None = None, source: str = "", fps: float = 6.0, width: int = 320) -> tuple[dict, bool]:
+    """(moments entry, analysed_now). The file comes from crosspost.core.source_file unless given."""
+    feats = dict(m.features or {})
+    if path is None:
+        from ..crosspost import core as xp
+        path, source, _ = xp.source_file(db, m)
+    if cached(feats.get("moments"), path):
+        return feats["moments"], False
+    entry = analyze_file(path, fps=fps, width=width)
+    entry["source"] = source or "file"
+    feats = dict(m.features or {})
+    feats["moments"] = entry
+    m.features = feats
+    db.flush()
+    return entry, True
+
+
+def for_asset(db, a, *, fps: float = 6.0, width: int = 320) -> tuple[dict, bool]:
+    path = Path(a.path)
+    an = dict(a.analysis or {})
+    if cached(an.get("studio_moments"), path):
+        return an["studio_moments"], False
+    entry = analyze_file(path, fps=fps, width=width)
+    entry["source"] = "library_original"
+    an = dict(a.analysis or {})
+    an["studio_moments"] = entry
+    a.analysis = an
+    db.flush()
+    return entry, True
+
+
+def cpu_count() -> int:
+    return os.cpu_count() or 1

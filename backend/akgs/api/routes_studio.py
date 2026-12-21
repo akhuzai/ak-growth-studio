@@ -1,0 +1,106 @@
+"""Video editor API (/api/studio): analysis status, the searchable moments library, recut drafts, publish/discard.
+Owner-only (session + CSRF), like the cross-post routes. Publishing only queues the editor's studio_publish job."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from .. import activity, settings
+from ..jobs.core import enqueue
+from ..studio import recut, service
+from .deps import Auth, get_db
+
+router = APIRouter(prefix="/api/studio", dependencies=[Auth])
+
+
+def _public(side: dict) -> dict:
+    out = {k: side.get(k) for k in ("id", "series", "car", "created_at", "updated_at", "width", "height", "duration",
+                                     "sources", "estimate", "estimate_note", "title", "description", "tags", "status",
+                                     "qc", "video_id", "url", "published_at", "error")}
+    out["file_name"] = (side.get("file") or "").rsplit("/", 1)[-1] or None
+    return out
+
+
+@router.get("/status")
+def status(db: Session = Depends(get_db)):
+    return service.status(db)
+
+
+@router.get("/moments")
+def moments(series: str | None = None, car: str | None = None, kind: str | None = None, min_score: int = 0,
+            limit: int = 50, db: Session = Depends(get_db)):
+    rows = recut.library(db)
+    if series:
+        if series not in recut.SERIES:
+            raise HTTPException(400, f"unknown series '{series}'")
+        rows = [r for r in rows if r["kind"] in recut.SERIES[series]["kinds"]]
+    if kind:
+        rows = [r for r in rows if r["kind"] == kind]
+    if car:
+        rows = [r for r in rows if car.lower() in (r["car"] or "").lower()]
+    rows = [r for r in rows if r["score"] >= min_score][:max(1, min(500, limit))]
+    keep = ("key", "media_id", "asset_id", "start", "end", "peak", "kind", "score", "components", "car", "car_source",
+            "caption", "permalink", "views", "video_score")
+    cars = sorted({r["car"] for r in recut.library(db) if r["car"]}) if not car else None
+    return {"items": [{k: r.get(k) for k in keep} for r in rows], "cars": cars,
+            "note": "estimate from measured signals and your past results - not a promise of views"}
+
+
+@router.get("/recuts")
+def recuts():
+    return {"items": [_public(s) for s in recut.all_recuts()]}
+
+
+class MakeBody(BaseModel):
+    series: str
+    car: str | None = None
+
+
+@router.post("/recuts/make")
+def make(body: MakeBody, db: Session = Depends(get_db)):
+    if body.series not in recut.SERIES:
+        raise HTTPException(400, f"unknown series '{body.series}'")
+    if body.series == "car" and not (body.car or "").strip():
+        raise HTTPException(400, "choose a car")
+    enqueue(db, "studio_recut", {"series": body.series, "car": (body.car or "").strip() or None}, priority=4,
+            dedupe_key=f"studio_recut:{body.series}:{(body.car or '').lower()}", trigger="owner")
+    activity.log(db, "editor", "Owner asked for a new recut", "ok", evidence={"series": body.series, "car": body.car})
+    return {"queued": True}
+
+
+@router.post("/recuts/{rid}/publish")
+def publish(rid: str, db: Session = Depends(get_db)):
+    from ..crosspost import youtube
+    if not youtube.connected(db):
+        raise HTTPException(400, "Connect YouTube first (Cross-post page)")
+    try:
+        out = recut.request_publish(db, rid, owner=True)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    activity.log(db, "editor", "Owner pressed Publish on a recut", "ok", evidence={"recut": rid})
+    return out
+
+
+@router.post("/recuts/{rid}/discard")
+def discard(rid: str):
+    try:
+        return _public(recut.discard(rid))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/settings")
+def save_settings(body: dict, db: Session = Depends(get_db)):
+    for k, v in (body or {}).items():
+        if k == "auto_publish_recuts":
+            settings.set_(db, recut.K_AUTO, bool(v))
+        elif k == "recuts_per_day":
+            if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 10:
+                raise HTTPException(400, "Recuts per day must be 0 to 10")
+            settings.set_(db, recut.K_PER_DAY, v)
+        else:
+            raise HTTPException(400, f"Unknown studio setting '{k}'")
+    if body:
+        activity.log(db, "editor", "Video editor settings changed by the owner", "ok", evidence=body)
+    return service.status(db)
