@@ -210,7 +210,8 @@ def _username(db: Session, m: Media) -> str:
 # hashtags about gear/programs/reach say nothing about the video itself: kept in tags, never in the title
 _NOT_TITLE_TAGS = {"insta360", "insta360x6", "insta360x5", "insta360x4", "insta360x3", "theghostmount", "ghostmount",
                    "risingtalents", "reels", "reel", "reelsinstagram", "explore", "explorepage", "viral", "fyp", "foryou",
-                   "foryoupage", "trending", "instagood", "shorts", "youtubeshorts"}
+                   "foryoupage", "trending", "instagood", "shorts", "youtubeshorts", "risingtalent", "insta360go",
+                   "insta360x2", "insta360oner", "insta360ace", "akhuzai", "inruiep"}
 K_META = "crosspost_meta"  # Media.features[K_META]["youtube"] = {"title", "description"} written by the owner/the team
 
 
@@ -252,12 +253,17 @@ def _pretty_tag(t: str) -> str:
     return " ".join(words)
 
 
+def _fold(s: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if not unicodedata.combining(c))
+
+
 def _title_words(tags: list[str], already: str, n: int = 2) -> list[str]:
-    low = already.lower()
+    low = _fold(already)
     flat = low.replace(" ", "")
     out, seen = [], []
     for t in tags:
-        k = t.lower()
+        k = _fold(t)
         if k in _NOT_TITLE_TAGS or k in _GENERIC_TAGS or len(k) < 3 or k in flat:
             continue
         if any(k in s or s in k for s in seen):          # PorscheGT2rs, PorscheGT2, GT2rs: one of them
@@ -270,6 +276,19 @@ def _title_words(tags: list[str], already: str, n: int = 2) -> list[str]:
         if len(out) == n:
             break
     return out
+
+
+# YouTube child-safety warning on the channel (17 May 2026): anything that may show a child waits for the owner's eyes
+_CHILD = re.compile(r"\b(kids?|child|children|toddler|bab(?:y|ies)|my (?:son|daughter|boy|girl)|little (?:boy|girl)|"
+                    r"son'?s|daughter'?s)\b|طفل|أطفال|اطفال|ياهل|يهال|ولدي|بنتي|عيالي|بزر|ولدنا|بنتنا", re.I)
+
+
+def child_hold(m: Media) -> str | None:
+    hit = _CHILD.search(m.caption or "")
+    if not hit:
+        return None
+    return (f"May show a child ('{hit.group(0)}'): the channel has a child-safety warning (May 2026), so this waits "
+            f"for the owner to check it, then Post now")
 
 
 def _weak(base: str) -> bool:
@@ -527,6 +546,12 @@ def upload(db: Session, media_id: int, p: str, *, force: bool = False, client=No
     if attempts > MAX_ATTEMPTS and not force:
         set_ps(db, m, p, status="failed", error=ps.get("error") or "too many attempts")
         return {"failed": "too many attempts"}
+    why = None if force else child_hold(m)
+    if why:
+        set_ps(db, m, p, status="held", note=why, error=None)
+        activity.log(db, "crossposter", f"{LABEL[p]}: held for the owner (child safety)", "ok",
+                     evidence={"media_id": m.id, "permalink": m.permalink})
+        return {"held": why}
     try:
         path, source, src_note = source_file(db, m, client=client, transport=transport, allow_library_only=force)
     except NoFile as e:

@@ -573,3 +573,24 @@ def test_titles_readable_tags_and_emoji_only_captions(db, tmp_path):
     db.add(Fact(key="car", value="Nissan GT-R R35", scope="media", media_id=m4.id, verified=True))
     db.flush()
     assert xp.captions(db, m4)["title"] == "Nissan GT-R R35 🔥🔥"
+
+
+def test_child_safety_hold_until_owner_checks(db, tmp_path):
+    _switch_on(db, tiktok_on=False)
+    _yt_connected(db)
+    m = _reel(db, tmp_path, ig="m-kid", hours=1, caption="My son's first track day 🔥\n#GTR35 #Bahrain")
+    m2 = _reel(db, tmp_path, ig="m-kid2", hours=1, caption="ياهل يسوق 😂 #drift")
+    db.commit()
+    for x in (m, m2):
+        assert xp.child_hold(x)
+        res = xp.upload(db, x.id, "youtube")
+        assert "held" in res and xp.get_ps(x, "youtube")["status"] == "held"
+    ok = _reel(db, tmp_path, ig="m-adult", hours=1, caption="Kidney bean GT3 RS? no, Python green 🔥 #GT3RS")
+    assert xp.child_hold(ok) is None          # 'kidney' is not 'kid'
+
+
+def test_titles_skip_affiliate_code_program_tags_and_accents(db, tmp_path):
+    m = _reel(db, tmp_path, ig="m-t5", caption="🔥\n#INRUIEP #risingtalent #insta360")
+    assert xp.captions(db, m)["title"] == "🔥"
+    m2 = _reel(db, tmp_path, ig="m-t6", caption="Bat Huracán 🦇\n#Huracan #Bahrain")
+    assert xp.captions(db, m2)["title"] == "Bat Huracán 🦇 | Bahrain"
