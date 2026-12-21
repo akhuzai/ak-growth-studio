@@ -252,6 +252,25 @@ def h_crosspost_upload(ctx: JobContext):
         raise Retry(str(e), delay_s=e.delay_s) from e
 
 
+@handler("crosspost_compile")
+def h_crosspost_compile(ctx: JobContext):
+    """One long YouTube video from the owner's most liked recent Reels (watch hours). Only when he presses it."""
+    from ..crosspost import compile as xc
+    from ..crosspost import core as xp
+    try:
+        xp.gate(ctx.db, "youtube", manual=True)
+    except xp.Gate as e:
+        raise Blocked(str(e), until_s=1800) from e
+    ctx.require("publish_approved", owner_approved=True)
+    days = max(7, min(90, int(ctx.payload.get("days") or 30)))
+    try:
+        return xc.make(ctx.db, days, ctx.payload.get("title"))
+    except xp.NotConnected as e:
+        raise Blocked(str(e), until_s=3600) from e
+    except xp.PublishError as e:
+        raise Retry(str(e), delay_s=e.delay_s) from e
+
+
 @handler("brain_learn")
 def h_brain_learn(ctx: JobContext):
     """Daily: raise the like speed again after clean days, and turn corrections/removals into lessons to approve."""

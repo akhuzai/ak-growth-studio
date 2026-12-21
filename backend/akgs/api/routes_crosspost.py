@@ -217,6 +217,23 @@ def youtube_refresh(body: dict | None = None, db: Session = Depends(get_db)):
     return out
 
 
+class CompileBody(BaseModel):
+    days: int = 30
+    title: str | None = None
+
+
+@router.post("/youtube/compilation")
+def youtube_compilation(body: CompileBody, db: Session = Depends(get_db)):
+    """The owner pressed "Make a long video": his most liked Reels of the last N days -> one long YouTube video."""
+    if not xp.connected(db, "youtube"):
+        raise HTTPException(400, "Connect YouTube first")
+    enqueue(db, "crosspost_compile", {"days": max(7, min(90, body.days)), "title": (body.title or None)}, priority=4,
+            dedupe_key="xpost_compile", trigger="owner")
+    activity.log(db, "crossposter", "Owner asked for a long YouTube video", "ok", evidence={"days": body.days})
+    db.commit()
+    return {"queued": True}
+
+
 class MetaItem(BaseModel):
     media_id: int
     title: str | None = None

@@ -145,7 +145,7 @@ def test_youtube_upload_metadata_and_idempotent(db, tmp_path):
     db.commit()
     assert res["status"] == "published" and res["url"] == "https://youtube.com/shorts/vid123"
     sn, st = seen["meta"]["snippet"], seen["meta"]["status"]
-    assert sn["title"] == "Night pull GT3 RS at BIC | porsche"  # gt3rs is already in the title and sn["categoryId"] == "2"
+    assert sn["title"] == "Night pull GT3 RS at BIC | Porsche"  # gt3rs is already in the title and sn["categoryId"] == "2"
     assert sn["tags"] == ["porsche", "gt3rs"]
     assert "instagram.com/reel/M-YT" in sn["description"] and "#Shorts" in sn["description"]
     assert st == {"privacyStatus": "public", "selfDeclaredMadeForKids": False}
@@ -512,3 +512,64 @@ def test_backfill_sends_most_liked_older_reels_quietly_each_day(db, tmp_path):
                ("PUT", r"upload\.example/f"): lambda r: httpx.Response(200, json={"id": "vf"})})
     xp.upload(db, b.id, "youtube", transport=net.transport())
     assert seen["q"]["notifySubscribers"] == ["false"]
+
+
+def test_long_video_from_most_liked_reels_with_chapters(db, tmp_path):
+    from akgs.config import get_config
+    from akgs.crosspost import compile as xc
+    from akgs.media import probe as P
+    from .conftest import make_video
+    _switch_on(db, tiktok_on=False)
+    _yt_connected(db)
+    for i, likes in enumerate([500, 900, 100]):
+        m = _reel(db, tmp_path, ig=f"m-c{i}", hours=24 * (i + 1), caption=f"Car {i} 🔥\n@insta360\n#Car{i} #insta360x6")
+        m.local_cache_path = str(make_video(tmp_path / f"c{i}.mp4", seconds=4, size="320x568"))
+        m.like_count = likes
+    gone = _reel(db, tmp_path, ig="m-gone3", hours=30)
+    gone.local_cache_path = str(make_video(tmp_path / "g.mp4", seconds=4, size="320x568"))
+    gone.features = {"deleted_on_instagram": True}
+    gone.like_count = 99999
+    mus = _reel(db, tmp_path, ig="m-mus3", hours=30, music=True)
+    mus.local_cache_path = str(make_video(tmp_path / "mu.mp4", seconds=4, size="320x568", tone=False))
+    mus.like_count = 99998
+    db.commit()
+    seen = {}
+
+    def init(req):
+        seen["meta"] = json.loads(req.content)
+        seen["q"] = parse_qs(urlparse(str(req.url)).query)
+        return httpx.Response(200, headers={"location": "https://upload.example/long"})
+
+    net = Net({("POST", r"upload/youtube/v3/videos"): init,
+               ("PUT", r"upload\.example/long"): lambda r: httpx.Response(200, json={"id": "LONG1"})})
+    rec = xc.make(db, days=30, target=60, min_seconds=5, transport=net.transport())
+    assert rec["clips"] == 3 and rec["url"] == "https://youtu.be/LONG1"
+    desc = seen["meta"]["snippet"]["description"]
+    assert "00:00 Car 1 🔥" in desc and "00:04 Car 0 🔥" in desc and "00:08 Car 2 🔥" in desc   # most liked first
+    assert "@" not in desc.split("Instagram:")[0] and "#insta360x6" not in desc
+    assert seen["q"]["notifySubscribers"] == ["true"]
+    out = get_config().sub("compilations") / "compilation_latest.mp4"
+    pr = P.summarize_probe(P.ffprobe(out))
+    assert abs(pr["duration"] - 12) < 0.6 and pr["width"] == 1080 and pr["height"] == 1920
+    assert settings.get(db, xc.K_COMPILES)[0]["video_id"] == "LONG1"
+    short = xc.make(db, days=30, target=60, transport=net.transport())     # 12 s is too short for a long video
+    assert "skipped" in short
+
+
+def test_titles_readable_tags_and_emoji_only_captions(db, tmp_path):
+    from akgs.crosspost.core import _pretty_tag
+    assert _pretty_tag("PorscheGT2rs") == "Porsche GT2 RS" and _pretty_tag("BMWM2") == "BMW M2"
+    assert _pretty_tag("porschegt") == "Porsche GT" and _pretty_tag("488Pista") == "488 Pista"
+    assert _pretty_tag("AudiR8") == "Audi R8" and _pretty_tag("Bahrain") == "Bahrain"
+    m = _reel(db, tmp_path, ig="m-t1", caption="GT2 RS, A beast with a fiery soul🔥\n#PorscheGT2rs #GT2rs #PorscheGT2 #GT2")
+    assert xp.captions(db, m)["title"] == "GT2 RS, A beast with a fiery soul🔥 | Porsche GT2 RS"
+    m2 = _reel(db, tmp_path, ig="m-t2", caption="🔥🔥🔥 ما شاء الله\n#AudiR8 #Bahrain #insta360x6 #risingtalents")
+    assert xp.captions(db, m2)["title"] == "Audi R8 · Bahrain 🔥🔥"
+    m3 = _reel(db, tmp_path, ig="m-t3", caption="Volume up to the Titanium 😍🔊\n#gt #porsche #rs #porschegt")
+    assert xp.captions(db, m3)["title"] == "Volume up to the Titanium 😍🔊 | Porsche"
+    m4 = _reel(db, tmp_path, ig="m-t4", caption="🔥🔥")            # nothing to go on: his caption as it is
+    assert xp.captions(db, m4)["title"] == "🔥🔥"
+    from akgs.models import Fact
+    db.add(Fact(key="car", value="Nissan GT-R R35", scope="media", media_id=m4.id, verified=True))
+    db.flush()
+    assert xp.captions(db, m4)["title"] == "Nissan GT-R R35 🔥🔥"

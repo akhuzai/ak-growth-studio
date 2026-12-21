@@ -217,16 +217,65 @@ K_META = "crosspost_meta"  # Media.features[K_META]["youtube"] = {"title", "desc
 MENTION = re.compile(r"(?<![\w.@])@([A-Za-z0-9_.]{2,30})")
 
 
+# reach/feel hashtags: fine as tags, say nothing about which car it is
+_GENERIC_TAGS = {"car", "cars", "carlife", "carlifestyle", "carsofinstagram", "instacars", "carporn", "carculture",
+                 "supercarculture", "luxuryonwheels", "luxury", "supercar", "supercars", "hypercar", "amazingcars",
+                 "carswithoutlimits", "automotive", "carlover", "carlovers", "carspotting", "speed", "fast", "love",
+                 "fun", "trackbeast", "beast", "sound", "exhaust", "masha_allah", "mashallah"}
+_BRANDS = ("porsche", "ferrari", "lamborghini", "nissan", "bmw", "audi", "mercedes", "amg", "toyota", "mclaren", "ford",
+           "chevrolet", "dodge", "lexus", "honda", "mazda", "subaru", "mitsubishi", "bentley", "rollsroyce", "astonmartin",
+           "maserati", "bugatti", "koenigsegg", "pagani", "corvette", "camaro", "mustang", "supra", "jeep", "cadillac",
+           "genesis", "hyundai", "kia", "volkswagen", "tesla", "lotus", "skyline", "silvia")
+_ACRONYMS = {"bmw", "amg", "jdm", "gt", "rs", "gts", "gtr", "svj", "sto", "evo", "sti", "trd", "mk4", "mk5", "v8", "v10",
+             "v12", "awd", "rwd", "pov", "hp", "kmh"}
+_FILLER = re.compile(r"ما\s*شاء\s*الله|ماشاءالله|تبارك\s*الله|masha'?\s*allah|mashallah", re.I)
+_EMOJI = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+
+
+def _pretty_tag(t: str) -> str:
+    """#PorscheGT2rs -> 'Porsche GT2 RS', #BMWM2 -> 'BMW M2', #porschegt -> 'Porsche GT' (his hashtag, only readable)."""
+    if re.search(r"[\u0600-\u06FF]", t):
+        return t.replace("_", " ")
+    s = t.replace("_", " ")
+    if s.islower() or s.isupper():
+        low = s.lower()
+        s = next((b + " " + low[len(b):] for b in _BRANDS if low.startswith(b) and len(low) > len(b)), low)
+    s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", s)
+    s = re.sub(r"(?<=[0-9])(?=[A-Za-z]{2,})", " ", s)
+    words = []
+    for w in s.split():
+        lw = w.lower()
+        if lw in _ACRONYMS or re.fullmatch(r"[a-z]{1,3}[0-9]+[a-z]?|[a-z]{1,2}", lw):
+            words.append(w.upper())
+        else:
+            words.append(w[:1].upper() + w[1:] if w.islower() else w)
+    return " ".join(words)
+
+
 def _title_words(tags: list[str], already: str, n: int = 2) -> list[str]:
-    low = already.lower().replace(" ", "")
-    out = []
+    low = already.lower()
+    flat = low.replace(" ", "")
+    out, seen = [], []
     for t in tags:
-        if t.lower() in _NOT_TITLE_TAGS or t.lower() in low:
+        k = t.lower()
+        if k in _NOT_TITLE_TAGS or k in _GENERIC_TAGS or len(k) < 3 or k in flat:
             continue
-        out.append(t)
+        if any(k in s or s in k for s in seen):          # PorscheGT2rs, PorscheGT2, GT2rs: one of them
+            continue
+        p = _pretty_tag(t)
+        if all(w.lower() in low for w in p.split()):     # every word is already in the title
+            continue
+        out.append(p)
+        seen.append(k)
         if len(out) == n:
             break
     return out
+
+
+def _weak(base: str) -> bool:
+    """A first line with nothing to search for: only emojis, an @name or 'ma sha Allah'."""
+    core = MENTION.sub("", _FILLER.sub("", base))
+    return len(re.findall(r"[A-Za-z0-9\u0600-\u06FF]", core)) < 3
 
 
 def captions(db: Session, m: Media) -> dict:
@@ -243,8 +292,17 @@ def captions(db: Session, m: Media) -> dict:
     base = first.strip(" -|·•")
     if len(base) > 70:
         base = base[:67].rstrip() + "..."
-    words = _title_words(tags, base)
-    title = f"{base} | {' · '.join(words)}" if base and words else (base or " · ".join(words))
+    if _weak(base):
+        # nothing searchable in his first line: the car from a verified fact or his own hashtags, his emojis kept
+        from ..comments.facts import facts_for_media
+        f = facts_for_media(db, m)
+        named = [v for v in (f.get("car"),) if v]
+        words = named + [w for w in _title_words(tags, " ".join(named), 3) if w.lower() not in " ".join(named).lower()]
+        emo = "".join(_EMOJI.findall(base)[:2])
+        title = (" · ".join(words[:3]) + (f" {emo}" if emo else "")) if words else base
+    else:
+        words = _title_words(tags, base)
+        title = f"{base} | {' · '.join(words)}" if words else base
     if not title:
         user = _username(db, m)
         title = f"@{user}" if user else "New Reel"
@@ -580,6 +638,7 @@ def overview(db: Session) -> dict:
         "settings": {k.split(".", 1)[1]: settings.get(db, k) for k in (
             K_YT, K_TT, K_YT_VIA, K_TT_VIA, K_YT_PRIVACY, K_TT_PRIVACY, K_TT_MODE, K_DELAY, K_MUSIC, K_TRIALS, K_UP_USER, K_BACKFILL)},
         "youtube": youtube.status(db), "tiktok": tiktok.status(db), "upload_post": uploadpost.status(db),
+        "compilations": list(settings.get(db, "publishing.crosspost_compilations", []) or [])[:3],
         "items": items, "counts": counts,
     }
 
