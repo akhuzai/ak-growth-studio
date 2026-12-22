@@ -230,3 +230,14 @@ def test_one_setup_at_a_time_and_all_steps_in_one_job(db, pc):
     assert r["models"] >= 2 and r["tested"] == 2 and settings.get(db, local.K_MODEL) == "good:4b"
     with local._setup:
         assert local.work(db) == {"already_running": True}
+
+
+def test_hired_employees_do_not_depend_on_the_comment_model(db, pc):
+    """A model kept away from comments must still run the employees (22 Dec 2026: they stood still for hours)."""
+    from akgs.office import tools
+    _all(db)
+    settings.set_(db, "ai.routing", {"comment_classification": "ollama:off"})
+    tools.hire(db, "x", "Find one strong Reel and plan a series.", ["numbers"], 24, "x", {"metric": "approved", "target": 1})
+    db.commit()
+    r = brain.staff_tick(db)
+    assert r["runs"] == 1 and not r.get("paused")

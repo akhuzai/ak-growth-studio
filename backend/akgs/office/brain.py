@@ -187,7 +187,7 @@ def staff_run(db: Session, e: Employee) -> dict:
     goal = (f"Your goal for 30 days: {e.goal['target']} x {results.METRICS.get(e.goal['metric'])}; so far {results.measure(db, e):g}. " if e.goal else "")
     past = [p.title for p in db.query(Proposal).filter_by(agent=e.title).order_by(Proposal.id.desc()).limit(10)]
     eid = e.id
-    r = think(db, f"Do your round now. Your last summary: {e.last_result or 'none'}. Your earlier proposals: {past}. {goal}What your colleagues found: {results.heard(db, e.title)}", agent="staff", purpose="comment_classification",
+    r = think(db, f"Do your round now. Your last summary: {e.last_result or 'none'}. Your earlier proposals: {past}. {goal}What your colleagues found: {results.heard(db, e.title)}", agent="staff", purpose="strategy",
               allowed=tuple(e.tools), persona=persona, steps=5, max_tokens=1200, effort="low")
     c, e = r["ctx"], db.get(Employee, eid)
     for m in db.query(Memory).filter(Memory.topic == "team", Memory.updated_at > utcnow() - timedelta(minutes=30)):
