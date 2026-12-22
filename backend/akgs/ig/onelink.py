@@ -11,6 +11,7 @@ import platform
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -25,7 +26,8 @@ from ..config import get_config
 
 RELEASE = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
 TRANSPORT: httpx.BaseTransport | None = None      # tests
-DNS = "https://cloudflare-dns.com/dns-query"
+DNS = ("https://dns.google/resolve", "https://cloudflare-dns.com/dns-query", "https://dns.nextdns.io/dns-query")
+FIRST_LOOK, BETWEEN = 20, 30                    # seconds before the first resolver is asked, and between two of them
 PUBLIC = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 
 
@@ -136,7 +138,7 @@ def local(path: Path):
 
 
 @contextlib.contextmanager
-def public(path: Path, wait_s: float = 90):
+def public(path: Path, wait_s: float = 180):
     """The https address of this one file. Checked from outside before it is handed out."""
     exe = binary()
     with local(path) as (port, name):
@@ -156,30 +158,50 @@ def public(path: Path, wait_s: float = 90):
                     p.kill()
 
 
+def _named(c: httpx.Client, i: int, host: str) -> bool:
+    return bool(c.get(DNS[i], params={"name": host, "type": "A"}, headers={"Accept": "application/dns-json"}).json().get("Answer"))
+
+
+def _reaches(c: httpx.Client, host: str, name: str, size: int) -> str | None:
+    """Ask Cloudflare itself for the file, without looking the new name up. None when the file is there, else what came back."""
+    ip = socket.gethostbyname("api.trycloudflare.com")
+    r = c.get(f"https://{ip}/{name}", headers={"Host": host, "Range": "bytes=0-0"}, extensions={"sni_hostname": host})
+    return None if r.status_code == 206 and r.headers.get("content-range", "").endswith(f"/{size}") else f"HTTP {r.status_code}"
+
+
 def _address(p: subprocess.Popen, log: Path, name: str, size: int, wait_s: float) -> str:
-    end, url, why = time.time() + wait_s, None, "no answer"
+    """A resolver that is asked before the name exists remembers "missing" for many minutes. So: first the tunnel itself, then a pause,
+    then every public resolver at most once, far apart."""
+    end, host, edge, asked = time.time() + wait_s, None, "not asked", 0
     while time.time() < end:
         if p.poll() is not None:
             raise NoLink("the tunnel stopped: " + log.read_text(errors="replace")[-200:])
         text = log.read_text(errors="replace")
         m = PUBLIC.search(text)
-        if m and "Registered tunnel connection" in text:
-            url = f"{m[0]}/{name}"
-            try:
-                with httpx.Client(timeout=15, transport=TRANSPORT) as c:
-                    # ask a public resolver first: a name looked up too early is remembered as missing by the computer
-                    if not c.get(DNS, params={"name": m[0][8:], "type": "A"}, headers={"Accept": "application/dns-json"}).json().get("Answer"):
-                        why = "the name does not exist yet"
-                    else:
-                        r = c.get(url, headers={"Range": "bytes=0-0"})
-                        if r.status_code == 206 and r.headers.get("content-range", "").endswith(f"/{size}"):
-                            return url
-                        why = f"HTTP {r.status_code}"
-            except (httpx.HTTPError, ValueError) as e:
-                why = f"{type(e).__name__}: {e}"[:120]
-            time.sleep(2)
-        time.sleep(1)
-    raise NoLink(f"the public address did not answer ({why})" if url else "the tunnel gave no address")
+        if not (m and "Registered tunnel connection" in text):
+            time.sleep(1)
+            continue
+        host = m[0][8:]
+        try:
+            with httpx.Client(timeout=15, transport=TRANSPORT) as c:
+                if edge is not None:
+                    edge = _reaches(c, host, name, size)
+                    time.sleep(3 if edge else FIRST_LOOK)
+                    continue
+                if asked < len(DNS):
+                    asked += 1
+                    if _named(c, asked - 1, host):
+                        return f"https://{host}/{name}"
+                    time.sleep(BETWEEN)
+                    continue
+                break
+        except (httpx.HTTPError, OSError, ValueError) as e:
+            if edge is not None:
+                edge = f"{type(e).__name__}: {e}"[:120]
+            time.sleep(3)
+    if host is None:
+        raise NoLink("the tunnel gave no address")
+    raise NoLink(f"the tunnel did not answer ({edge})" if edge else f"the name was not known to {asked} resolvers")
 
 
 def selftest() -> None:

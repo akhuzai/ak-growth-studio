@@ -148,17 +148,21 @@ def test_the_address_is_read_from_the_tunnel_and_checked_from_outside(tmp_path, 
     log = tmp_path / "l"
     alive = type("P", (), {"poll": lambda self: None})()
     log.write_text("INF |  https://a-b-c.trycloudflare.com  |\nINF Registered tunnel connection connIndex=0")
+    monkeypatch.setattr(onelink.socket, "gethostbyname", lambda h: "104.16.0.1")
+    edge = [httpx.Response(530), httpx.Response(206, headers={"content-range": "bytes 0-0/9"})]
     names = [{}, {"Answer": [{"data": "1.1.1.1"}]}]
     asked = []
 
     def net(r):
-        asked.append(r.url.host)
-        if r.url.host == "cloudflare-dns.com":
-            return httpx.Response(200, json=names.pop(0))
-        return httpx.Response(206, headers={"content-range": "bytes 0-0/9"})
+        asked.append((r.url.host, r.headers["host"]))
+        return edge.pop(0) if r.url.host == "104.16.0.1" else httpx.Response(200, json=names.pop(0))
     monkeypatch.setattr(onelink, "TRANSPORT", httpx.MockTransport(net))
     assert onelink._address(alive, log, "x.mp4", 9, 5) == "https://a-b-c.trycloudflare.com/x.mp4"
-    assert asked == ["cloudflare-dns.com"] * 2 + ["a-b-c.trycloudflare.com"]             # never asked for before the name exists
+    # the tunnel itself first, then each resolver once: one that said "missing" is never asked again
+    assert [h for h, _ in asked] == ["104.16.0.1"] * 2 + ["dns.google", "cloudflare-dns.com"] and asked[0][1] == "a-b-c.trycloudflare.com"
+    names[:], edge[:] = [{}, {}, {}], [httpx.Response(206, headers={"content-range": "bytes 0-0/9"})]
+    with pytest.raises(onelink.NoLink, match="3 resolvers"):
+        onelink._address(alive, log, "x.mp4", 9, 5)
     log.write_text("quick tunnel provisioning failed with status 429:")
     with pytest.raises(onelink.NoLink, match="429"):
         onelink._address(type("P", (), {"poll": lambda self: 1})(), log, "x.mp4", 9, 5)
