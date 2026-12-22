@@ -24,6 +24,9 @@ def office(db):
     return db
 
 
+IDEA = "لقطة قريبة للعادم وقت السحب، من ورا وبدون كلام، لأن الجمهور يطلب صوت العادم في الكومنتات"
+
+
 class Script:
     """A model that answers from a list and remembers what it was shown."""
     def __init__(self):
@@ -140,7 +143,7 @@ def test_tools_cannot_publish_or_leave_the_app(office):
 def test_chat_uses_tools_saves_memory_and_proposes(office, model):
     db = office
     model.answers = [("", [("numbers", {"days": 7}), ("remember", {"topic": "style", "text": "يبي لقطات العادم من قريب"})]),
-                     ("", [("propose", {"kind": "idea", "title": "عادم السوبرا", "text": "لقطة قريبة للعادم وقت السحب"})]), ("جهزت لك فكرة وحدة.", [])]
+                     ("", [("propose", {"kind": "idea", "title": "عادم السوبرا", "text": IDEA})]), ("جهزت لك فكرة وحدة.", [])]
     a, r = talk(db, "أبي لقطات عادم من قريب أكثر")
     assert a.text == "جهزت لك فكرة وحدة." and a.grounding["state"] == "done" and r["saved"] == 1 and len(a.grounding["proposals"]) == 1
     assert "[numbers" in model.seen[1] and "drag973" in model.seen[0]                  # results and memory reach the model
@@ -179,7 +182,7 @@ def test_hired_specialist_works_with_only_its_tools(office, model):
     db = office
     e = tools.hire(db, "مخطط", "Find one strong Reel and plan a series of three from it.", ["numbers", "propose"], 24, "x")
     db.commit()
-    model.answers = [("", [("make_edit", {"id": 1}), ("propose", {"kind": "idea", "title": "سلسلة العادم", "text": "ثلاث أجزاء عن صوت العادم"})]), ("اقترحت سلسلة.", [])]
+    model.answers = [("", [("make_edit", {"id": 1}), ("propose", {"kind": "idea", "title": "سلسلة العادم", "text": IDEA})]), ("اقترحت سلسلة.", [])]
     assert brain.staff_tick(db)["proposals"] == 1
     e = db.get(Employee, e.id)
     assert e.runs == e.useful == 1 and e.next_run_at > utcnow() + timedelta(hours=23) and e.cost_usd > 0
@@ -234,3 +237,13 @@ def test_api(client, db, office):
     r = client.post("/api/office/chat", json={"text": "هلا"}).json()
     assert r["info"]["state"] == "thinking" and db.query(Job).filter_by(kind="office_chat").one().priority == 9
     assert db.query(Schedule).count() >= 0
+
+
+def test_a_proposal_may_only_use_numbers_that_a_tool_gave(office):
+    c = tools.Ctx(office, "central_ai")
+    p = {"kind": "idea", "title": "عادم السوبرا", "text": IDEA + ". الريل جاب 14,200 مشاهدة"}
+    assert "no tool" in tools.run(c, "propose", p)["error"]
+    c.seen.append('{"views": 14200}')
+    assert tools.run(c, "propose", p)["id"]
+    assert "ids" in tools.run(c, "propose", {**p, "title": "ثاني", "text": IDEA + " (ID 639)"})["error"]
+    assert "thin" in tools.run(c, "propose", {**p, "title": "ثالث", "text": "صور شي"})["error"]

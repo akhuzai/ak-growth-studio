@@ -214,7 +214,7 @@ def _local(db: Session, provider: str, model: str, agent: str, purpose: str, sys
             res = impl.complete(model, req)
     except local.Wait as e:
         raise AIUnavailable(f"WAIT: {e}") from e
-    except (AIError, httpx.HTTPError) as e:
+    except (AIError, httpx.HTTPError, ValueError, KeyError) as e:   # ValueError: a small model can return broken JSON
         db.add(ModelUsage(provider=provider, model=model, agent=agent, purpose=purpose, ok=False, error=str(e)[:500]))
         activity.log(db, agent, f"AI call failed ({purpose})", "warn", source=f"{provider}:{model}", error=str(e))
         raise AIUnavailable(str(e) or type(e).__name__) from e

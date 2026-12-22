@@ -3,6 +3,7 @@ Nothing here publishes, messages, spends, signs or changes an account setting: t
 from __future__ import annotations
 
 import json
+import re
 from datetime import timedelta
 from typing import Callable
 
@@ -32,6 +33,7 @@ class Ctx:
         self.jobs: list[dict] = []
         self.made: list[int] = []            # proposals
         self.saved = 0                       # memory lines
+        self.seen: list[str] = []            # what the tools answered in this run: the only source for numbers
 
 
 TOOLS: dict[str, tuple[str, Callable]] = {}
@@ -224,6 +226,14 @@ def forget(c: Ctx, id: int):  # noqa: A002
       "setting payload {action}: a switch name; hire payload {mission, tools:[..], every_hours, goal:{metric:approved|edits_ready|lessons|youtube_ratio, target:number per 30 days}}; collab text is the ready message")
 def propose(c: Ctx, kind: str, title: str, text: str, payload: dict | None = None):
     from . import research
+    if c.agent != "owner" and re.search(r"\bID\b|\(\s*\d{2,4}\s*\)", f"{title} {text}"):
+        return {"error": "no internal ids: name the Reel by its caption and link"}
+    known = re.sub(r"[,٬]", "", " ".join(c.seen))
+    made_up = [n for n in re.findall(r"\d[\d,.]*\d|\d", re.sub(r"https?://\S+", "", text)) if len(re.sub(r"\D", "", n)) >= 3 and re.sub(r"[,.]", "", n) not in known.replace(".", "")]
+    if made_up:
+        return {"error": f"these numbers came from no tool in this round: {made_up[:4]}. Look them up or leave them out"}
+    if kind == "idea" and len(text) < 60:
+        return {"error": "too thin: say what to film or do, and which number proves it is worth it"}
     payload = payload if isinstance(payload, dict) else {}
     if kind not in KINDS:
         return {"error": f"kind must be one of {KINDS}"}
@@ -297,6 +307,8 @@ def run(c: Ctx, name: str, args: str | dict, allowed: tuple[str, ...] | None = N
         if not isinstance(a, dict):
             raise ValueError("args must be an object")
         with c.db.begin_nested():
-            return TOOLS[name][1](c, **a)
+            out = TOOLS[name][1](c, **a)
+        c.seen.append(out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str))
+        return out
     except (TypeError, ValueError, KeyError) as e:
         return {"error": f"{type(e).__name__}: {str(e)[:200]}"}

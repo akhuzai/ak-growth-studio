@@ -71,7 +71,7 @@ def round_(db: Session) -> dict:
             team = results.heard(db, "central_ai", 10)
             r = brain.think(db, "Nobody asked you anything: this is your own round. Look at the real data with two or three tools and find ONE thing that helps Ali and that nobody has prepared yet: "
                             "a falling or rising number and its cause, an old strong Reel worth a new edit, an audience wish, a post that exploded elsewhere and fits his footage. Then finish it: start an edit, or put one "
-                            "proposal in his inbox with the numbers in the text. If nothing is worth his time, do nothing. "
+                            "proposal in his inbox with the numbers in the text. An edit you started needs no proposal of its own: it reaches his approvals when it is ready. Never mix two Reels up: the car and the numbers must belong to the same Reel. If nothing is worth his time, do nothing. "
                             f"Already started today: {json.dumps([a['why'] for a in acts], ensure_ascii=False)}. What colleagues found: {json.dumps(team, ensure_ascii=False)}. "
                             "Final `say`: one short Bahraini Arabic sentence about what you found and what you prepared.",
                             agent="central_ai", purpose="strategy", allowed=tools.READING + ("propose", "make_edit", "make_compilation", "tell_team"), steps=5, max_tokens=1000)

@@ -5,6 +5,7 @@ OpenAI, Gemini or a local Ollama model can all drive it. It runs inside the app 
 from __future__ import annotations
 
 import json
+import re
 from datetime import timedelta
 
 from sqlalchemy.orm import Session
@@ -36,7 +37,7 @@ When something is not known, say so and find out with a tool. When he is about t
 
 How you work: each turn return JSON. `calls` is the list of tools the application runs for you now; args is a JSON object written as a string.
 You get the results and continue. Set done=true with the final `say` when you are finished. Do not announce work you did not start with a tool.
-If he asks for a job, start it in this turn instead of asking whether you should. Ask at most one question, only when a wrong guess would cost him.
+Use as few steps as possible: for a simple question one tool call, then the answer. If he asks for a job, start it in this turn instead of asking whether you should. Ask at most one question, only when a wrong guess would cost him.
 If he tells you something lasting about himself, his taste or a rule, save it with `remember`. Never save passwords, numbers of cards or codes.
 
 Limits you cannot move: you never publish, message anyone, sign, spend or change account settings. For those, `propose` and he decides.
@@ -119,7 +120,7 @@ def answer(db: Session, qid: int, aid: int) -> dict:
     tok = ai.INTERACTIVE.set(True)
     try:
         r = think(db, q.text, agent=AGENT, purpose="chat", allowed=tuple(tools.TOOLS), history=_history(db, qid), owner_spoke=True,
-                  skip={f"chat:{i}" for (i,) in db.query(ChatMessage.id).order_by(ChatMessage.id.desc()).limit(14)}, steps=7)
+                  skip={f"chat:{i}" for (i,) in db.query(ChatMessage.id).order_by(ChatMessage.id.desc()).limit(14)}, steps=4 if re.search(r"[?؟]\s*$", q.text) else 7)
     except (ai.AIUnavailable, ai.BudgetExceeded) as e:
         a = db.get(ChatMessage, aid)
         a.text, a.grounding = f"ما قدرت أفكر الحين: {e}", {"state": "failed", "by": "ai"}
