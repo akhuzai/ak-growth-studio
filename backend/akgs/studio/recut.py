@@ -427,7 +427,7 @@ def _published(db: Session, side: dict, video_id: str, url: str | None) -> dict:
     return {"published": True, "video_id": video_id, "url": side["url"]}
 
 
-def publish(db: Session, rid: str, *, transport=None) -> dict:
+def publish(db: Session, rid: str, *, owner: bool = False, transport=None) -> dict:
     from ..crosspost import core as xp
     from ..crosspost import youtube
     transport = transport or TRANSPORT
@@ -447,8 +447,7 @@ def publish(db: Session, rid: str, *, transport=None) -> dict:
         if side["status"] == "uploading" and left.total_seconds() > 0:
             raise xp.PublishError("an earlier upload was interrupted; checking YouTube again before retrying",
                                   retry=True, delay_s=int(left.total_seconds()) + 60)
-    room = getattr(xp, "upload_room", None)                  # pacing lives in crosspost.core; falsy = wait
-    if room is not None and not room(db, utcnow()):
+    if not xp.upload_room(db, utcnow(), old=not owner):      # pacing (crosspost.core); he presses = only the hard cap
         raise xp.Gate("enough videos went up on YouTube for now - this one waits")
     side["status"], side["upload_started_at"] = "uploading", utcnow().isoformat(timespec="seconds")
     save(side)                                               # survives a crash mid-upload: never uploaded twice

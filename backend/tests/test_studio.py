@@ -237,7 +237,9 @@ def test_publishing_is_off_by_default(db, cfg):
     assert recut.load("0123456789abcdef")["status"] == "ready"
 
 
-def test_publish_goes_through_policy_quietly_and_only_once(db, cfg):
+def test_publish_goes_through_policy_quietly_and_only_once(db, cfg, monkeypatch):
+    from akgs.crosspost import core as xp
+    monkeypatch.setattr(xp, "upload_room", lambda *a, **k: True)
     import httpx
     from urllib.parse import parse_qs, urlparse
     from akgs import policy

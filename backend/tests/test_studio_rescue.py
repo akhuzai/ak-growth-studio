@@ -265,10 +265,10 @@ def test_auto_publish_is_off_and_the_upload_waits_for_room(db, cfg, net, monkeyp
     assert recut.auto_due(db) == []
     st, j = _job(db, False)
     assert st == "done" and j.result == {"skipped": "automatic recut publishing is off"} and not net.calls
-    monkeypatch.setattr(xp, "upload_room", lambda db, now: 0, raising=False)
+    monkeypatch.setattr(xp, "upload_room", lambda *a, **k: 0)
     st, j = _job(db, True)
     assert st == "blocked" and not net.calls and recut.load(RID)["status"] == "ready"
-    monkeypatch.setattr(xp, "upload_room", lambda db, now: 3, raising=False)
+    monkeypatch.setattr(xp, "upload_room", lambda *a, **k: 3)
     st, j = _job(db, True)
     assert st == "done" and recut.load(RID)["video_id"] == "NEW1"
     # the new edit is never mistaken for "the YouTube copy" of a new Reel with the same length and date

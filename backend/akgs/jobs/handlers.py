@@ -857,7 +857,7 @@ def h_studio_publish(ctx: JobContext):
         raise Blocked("YouTube is not connected", until_s=3600)
     ctx.require("publish_approved", owner_approved=True)
     try:
-        return recut.publish(ctx.db, str(ctx.payload.get("recut_id")))
+        return recut.publish(ctx.db, str(ctx.payload.get("recut_id")), owner=owner)
     except xp.Gate as e:
         raise Blocked(str(e), until_s=1800) from e
     except ValueError as e:
