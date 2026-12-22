@@ -191,6 +191,9 @@ def desk(db: Session) -> dict:
     size: dict[int, int] = {}
     for r in group.values():
         size[r] = size.get(r, 0) + 1
+    # new Reels of the last week that need his word before YouTube (Instagram music) or could not go up
+    held = sum(1 for m in rows if m.timestamp and m.timestamp > now - timedelta(days=7) and not xp.deleted(m)
+               and xp.get_ps(m, "youtube").get("status") in ("held", "failed"))
     out = [s for s in recut.all_recuts() if s.get("status") == "published"]
     out.sort(key=lambda s: s.get("published_at") or "", reverse=True)
     ig_line = sorted((s for s in daily.sides("ready") if s.get("approved_at")), key=lambda s: s["goes_up_at"])
@@ -198,5 +201,5 @@ def desk(db: Session) -> dict:
             "waiting": [] if auto else waiting(), "auto": auto, "line": [{**s, "goes_up_at": when[i]} for i, s in enumerate(line)], "published": out[:12],
             "next_free": when[0], "uploads_24h": len(xp.recent_uploads(db, now)), "uploads_max": xp.YT_DAY_OLD,
             "analyzed": st["analyzed"], "total": st["total"], "working": st["queue"],
-            "same_footage": sum(n - 1 for n in size.values() if n > 1),
+            "youtube_needs_you": held, "same_footage": sum(n - 1 for n in size.values() if n > 1),
             "autopilot": bool(settings.get(db, "autopilot.enabled")), "waiting_max": WAITING_MAX}

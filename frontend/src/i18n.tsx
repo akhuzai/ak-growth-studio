@@ -4,6 +4,7 @@ type Lang = "en" | "ar";
 // Arabic for the shell and the v3 pages. Strings with {n}/{a}/{p}/{d}/{s} keep the placeholder; numbers stay Western.
 const AR: Record<string, string> = {
   // approvals desk
+  "App updates": "تحديثات البرنامج", "A new update for the app waits for your approval": "في تحديث للبرنامج ينتظر موافقتك",
   "Today's Reel": "ريل اليوم", "New video for YouTube": "فيديو جديد لليوتيوب", "Goes to Instagram {a}": "ينزل الانستا {a}",
   "Collab invites": "الكولابوريشن", "Tagged in the video": "التاقات على الفيديو", "The Collab invites go out when it is posted.": "دعوات الكولاب تنرسل أول ما ينزل.",
   "Made from a Reel with {n} views": "من ريل جاب {n} مشاهدة", "Approved for Instagram": "وافقت عليها للانستا", "These go up by themselves.": "هذي تنزل بروحها.",

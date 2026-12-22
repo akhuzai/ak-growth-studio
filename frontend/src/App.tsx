@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
-  Activity, BadgeCheck, BarChart3, Bell, Bot, Brain, Building2, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Film, FlaskConical, Gauge,
+  Activity, BadgeCheck, BarChart3, Bell, Bot, Brain, Building2, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Download, Film, FlaskConical, Gauge,
   HardDrive, Home, LayoutGrid, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, RefreshCw, Repeat2, Rocket,
   Search, Settings, Shield, Smartphone, Sparkles, Stethoscope, Sun, Target, TrendingUp, Type, Users, Wand2, Wrench,
 } from "lucide-react";
@@ -77,6 +77,13 @@ const NAV: Place[] = [
     { to: "/network", label: "Network", icon: Network, page: "network" }] },
 ];
 const ALL = NAV.flatMap((g) => g.items);
+// The side list (owner, 22 Dec: "the important things there, so I don't go looking"): what he opens daily, one press away.
+const SIDE: { to: string; label: string; icon: any }[] = [
+  { to: "/", label: "Approvals", icon: BadgeCheck }, { to: "/dev", label: "App updates", icon: Download },
+  { to: "/live", label: "Live", icon: Activity }, { to: "/comments", label: "Comments", icon: MessageCircle },
+  { to: "/reels", label: "Videos", icon: Film }, { to: "/crosspost", label: "YouTube", icon: Repeat2 },
+  { to: "/analytics", label: "Numbers", icon: BarChart3 }, { to: "/automation", label: "Automation", icon: Settings },
+];
 
 function Shell({ mode, onLogout, appName = "AK Growth Studio" }: { mode: string; onLogout: () => void; appName?: string }) {
   const { t, lang, setLang, theme, setTheme } = useI18n();
@@ -93,9 +100,18 @@ function Shell({ mode, onLogout, appName = "AK Growth Studio" }: { mode: string;
   const place = NAV.find((g) => g.items.some((i) => i.to === loc.pathname)) || null;
   const desk = useApi<any>("/api/studio/desk", [], 60000);
   const count = (desk.data?.waiting?.length || 0) + (desk.data?.daily?.length || 0);
+  const dev = useApi<any>("/api/dev/status", [], 30000);      // answers on his computer only
+  const updates = dev.data?.pending?.length || 0;
+  const stats = useApi<any>("/api/comments/stats", [], 30000);
+  const health = useApi<any>("/api/health", [], 60000);
+  // red number = something there needs him to look or decide; no number = nothing to do
+  const needs: Record<string, number> = {
+    "/": count, "/dev": updates, "/comments": stats.data?.needs_attention || 0, "/crosspost": desk.data?.youtube_needs_you || 0,
+    "/live": health.data?.verified_problems?.length || 0, "/automation": status.data && !status.data.autopilot ? 1 : 0,
+  };
   const tab = useRef<HTMLAnchorElement>(null);
   useEffect(() => { tab.current?.scrollIntoView({ block: "nearest", inline: "center" }); }, [loc.pathname]);
-  const dot = (g: Place) => g.key === "desk" && count > 0 && <span className="num heat rounded-full px-1.5 text-[11px] font-semibold leading-[18px] text-[#14100f]">{count}</span>;
+  const dot = (n: number) => n > 0 && <span className="num min-w-[20px] rounded-full bg-[#e5243f] px-1.5 text-center text-[11px] font-semibold leading-[20px] text-white">{n > 99 ? "99+" : n}</span>;
   const needsSetup = status.data && !status.data.completed && !loc.pathname.startsWith("/setup");
   return (
     <div className="flex h-full">
@@ -108,10 +124,10 @@ function Shell({ mode, onLogout, appName = "AK Growth Studio" }: { mode: string;
           </div>
         </div>
         <nav className="space-y-1">
-          {NAV.map((g) => (
-            <NavLink key={g.key} to={g.items[0].to} aria-current={place === g ? "page" : undefined}
-              className={`flex items-center gap-3 rounded-[14px] px-3 py-2.5 text-[14.5px] transition-colors ${place === g ? "bg-surface2 font-semibold text-fg" : "text-muted hover:text-fg"}`}>
-              <g.icon size={19} strokeWidth={place === g ? 2.2 : 1.7} className="shrink-0" /><span className="flex-1">{t(g.label)}</span>{dot(g)}
+          {SIDE.map((i) => (
+            <NavLink key={i.to} to={i.to} end
+              className={({ isActive }) => `flex items-center gap-3 rounded-[14px] px-3 py-2.5 text-[14.5px] transition-colors ${isActive ? "bg-surface2 font-semibold text-fg" : "text-muted hover:text-fg"}`}>
+              <i.icon size={19} strokeWidth={1.9} className="shrink-0" /><span className="flex-1">{t(i.label)}</span>{dot(needs[i.to] || 0)}
             </NavLink>
           ))}
         </nav>
@@ -140,6 +156,11 @@ function Shell({ mode, onLogout, appName = "AK Growth Studio" }: { mode: string;
           </div>
         </header>
         {needsSetup && <NavLink to="/setup" className="block bg-warn/15 px-4 py-2 text-center text-[13px] text-warn">{t("Finish the one-time setup to start autonomous operation")}</NavLink>}
+        {updates > 0 && loc.pathname !== "/dev" && (
+          <NavLink to="/dev" className="mx-3 mb-2 flex items-center justify-between gap-3 rounded-[14px] bg-surface2 px-4 py-2.5 text-[13.5px] md:mx-6">
+            <span>{t("A new update for the app waits for your approval")}</span><b className="shrink-0">{t("Open")}</b>
+          </NavLink>
+        )}
         {place && place.items.length > 1 && (
           <nav className="noscroll flex shrink-0 gap-1 overflow-x-auto px-3 pb-1 md:px-6" aria-label={t(place.label)}>
             {place.items.map((i) => (
@@ -161,7 +182,7 @@ function Shell({ mode, onLogout, appName = "AK Growth Studio" }: { mode: string;
           {NAV.map((g) => (
             <NavLink key={g.key} to={g.items[0].to} className={`relative flex flex-1 flex-col items-center gap-1 pb-2 pt-2.5 text-[11px] ${place === g ? "font-semibold text-fg" : "text-muted"}`}>
               <g.icon size={21} strokeWidth={place === g ? 2.2 : 1.7} />{t(g.label)}
-              {g.key === "desk" && count > 0 && <span className="absolute end-[22%] top-1">{dot(g)}</span>}
+              <span className="absolute end-[20%] top-1">{dot(g.items.reduce((a, i) => a + (needs[i.to] || 0), 0))}</span>
             </NavLink>
           ))}
         </nav>
