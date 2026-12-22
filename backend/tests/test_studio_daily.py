@@ -80,6 +80,10 @@ def test_nothing_goes_out_without_his_press_and_it_can_never_go_to_youtube(clien
     assert client.post(f"/api/studio/daily/{s['id']}/unapprove").status_code == 200
     db.expire_all()
     assert db.query(PublishItem).one().status == "cancelled" and len(daily.waiting()) == 1
+    assert client.post(f"/api/studio/daily/{s['id']}/approve", json={"caption": "again"}).status_code == 200
+    db.expire_all()
+    # approved, taken back, approved again: one upload job for the slot, so two can never post the same Reel side by side
+    assert db.query(Job).filter(Job.kind == "publish_execute", Job.dedupe_key.like("%:%")).count() == 1
 
 
 def test_a_failed_upload_comes_back_with_the_reason(db, made):

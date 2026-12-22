@@ -338,7 +338,7 @@ def approve(db: Session, rid: str, *, caption: str, collaborators: list[str], us
                        collaborators=people, user_tags=[t for t in tags if t.lower() not in [p.lower() for p in people]])
     db.add(item)
     db.flush()
-    enqueue(db, "publish_execute", {}, priority=6, dedupe_key=f"publish_execute:{item.id}", run_after=when, trigger="owner")
+    enqueue(db, "publish_execute", {}, priority=6, dedupe_key=f"publish_execute:{when.isoformat()}", run_after=when, trigger="owner")
     # what he changed in the tags is what he wants next time for this brand
     learned = dict(settings.get(db, K_LEARNED) or {})
     brand, before = brand_of(side.get("car")), {t["username"].lower() for t in side["user_tags"]}
