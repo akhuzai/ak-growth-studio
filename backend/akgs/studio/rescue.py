@@ -154,8 +154,9 @@ def _off_cuts(a: float, b: float, cuts: list[float], step: float = 1 / 6) -> tup
     return a, b
 
 
-def plan(entry: dict) -> dict:
-    """Segments of one Reel in playing order: {'segments': [{in, out, peak, kind, score, role}], ...}. Raises Refused."""
+def plan(entry: dict, skip: list[float] | None = None) -> dict:
+    """Segments of one Reel in playing order: {'segments': [{in, out, peak, kind, score, role}], ...}. Raises Refused.
+    skip: openings (start in the original) that another version already uses."""
     dur, cuts = float(entry.get("duration") or 0), entry.get("cuts") or []
     if (entry.get("width") or 0) > (entry.get("height") or 0) * 1.05:
         raise Refused("the file is landscape: a vertical crop could cut the car out of the picture")
@@ -173,7 +174,7 @@ def plan(entry: dict) -> dict:
         # the loudest instant often comes just after the onset of the same event: open on the onset
         hit = min((x["peak"] for x in strong if 0 <= m["peak"] - x["peak"] <= 1.25), default=m["peak"])
         a, b = _off_cuts(hit - PRE, min(dur, hit - PRE + SEG), cuts)
-        if a >= START_MIN_S and b - a >= SEG_MIN:
+        if a >= START_MIN_S and b - a >= SEG_MIN and all(abs(a - x) >= PRE + 1.2 for x in skip or []):
             first = {"in": _grid(a), "out": _grid(b), "peak": m["peak"], "kind": m["kind"],
                      "score": m["estimate"]["score"], "role": "opening"}
             break

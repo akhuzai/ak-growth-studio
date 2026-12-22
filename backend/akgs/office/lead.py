@@ -116,7 +116,7 @@ def proof(db: Session) -> list[dict]:
         ("نشر اللي توافق عليه على الانستا", *row(db.query(PublishItem.scheduled_for).filter(PublishItem.status == "published").order_by(PublishItem.id.desc()))),
         ("رد الكومنتات", *row(db.query(CommentAction.executed_at).filter(CommentAction.action == "reply", CommentAction.status == "done").order_by(CommentAction.id.desc()))),
         ("تحليل أسباب النجاح", *jobs("office_library")), ("تقييم كل فيديو بعد نزوله", *row(db.query(Outcome.at).order_by(Outcome.at.desc()))),
-        ("عناوين يوتيوب بلغات ثانية", *jobs("youtube_languages")), ("متابعة السوق والمنافسين", *jobs("office_market")), ("الشغل من غير ما تطلب", *row(db.query(Report.at).filter(Report.kind == "lead").order_by(Report.id.desc()))),
+        ("تجارب التريل", *jobs("studio_trials")), ("عناوين يوتيوب بلغات ثانية", *jobs("youtube_languages")), ("متابعة السوق والمنافسين", *jobs("office_market")), ("الشغل من غير ما تطلب", *row(db.query(Report.at).filter(Report.kind == "lead").order_by(Report.id.desc()))),
         ("التعلم من قراراتك", *row(db.query(Decision.at).order_by(Decision.id.desc()))), ("التعلم من كلامك", *row(db.query(Memory.updated_at).filter(Memory.source == "chat").order_by(Memory.updated_at.desc()))),
         ("الذكاء المحلي", *row(db.query(L.ts).filter(L.provider == "ollama", L.ok.is_(True)).order_by(L.id.desc()))),
         ("المساعد يجاوبك ويستخدم الأدوات", next((m.ts for m in db.query(ChatMessage).filter_by(role="assistant").order_by(ChatMessage.id.desc()).limit(50) if (m.grounding or {}).get("calls")), None), False),

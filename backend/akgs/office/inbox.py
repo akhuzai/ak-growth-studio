@@ -97,6 +97,9 @@ def decide(db: Session, pid: int, verdict: str, *, note: str | None = None, titl
     p.decided_at, p.note = utcnow(), (note or None) and note[:500]
     if verdict != "approved":
         p.status = "rejected"
+        if p.kind == "trials":
+            from ..studio import trials
+            trials.rejected(db, p)
         if note and len(note.strip()) >= 8:
             memory.remember(db, "content", f"رفض \"{p.title[:80]}\" لأن: {note.strip()[:200]}", source="decision", key=f"decision:proposal:{p.id}")
         activity.log(db, "operations", f"Owner rejected: {p.title[:120]}", "ok", evidence={"proposal": p.id, "note": note})
@@ -145,6 +148,9 @@ def carry_out(db: Session, p: Proposal) -> str:
         from .. import settings
         settings.set_(db, "ai.local_replies", True)
         return "شغال: يرد بالكلام وبأسلوبك، وكل رد ينفحص قبل ما ينزل"
+    if p.kind == "trials":
+        from ..studio import trials
+        return trials.start(db, p)
     if p.kind == "languages":
         from ..crosspost import languages
         from ..jobs.core import enqueue

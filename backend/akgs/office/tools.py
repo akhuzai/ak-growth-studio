@@ -24,6 +24,7 @@ SAFE_JOBS = {"ig_incremental_sync": "يحدّث البوستات من انستق
              "office_market": "يبحث في المنافسين والترندات", "competitors_refresh": "يحدّث أرقام المنافسين", "trends_refresh": "يقرا الأخبار",
              "office_library": "يحلل ليش الريلز تنجح", "office_ideas": "يطلع أفكار تصوير", "office_partners": "يجهز عروض رعاية", "video_doctor": "يشخص الريلز",
              "audience_requests": "يجمع طلبات الجمهور", "health_check": "يفحص صحة النظام", "youtube_analytics": "يحدّث أرقام يوتيوب", "report_generate": "يطلع تقرير الشهر",
+             "studio_trials": "يجهز نفس الريل بافتتاحيات مختلفة كتجربة تريل",
              "youtube_languages": "يترجم عناوين يوتيوب ويحطها لموافقته"}
 KINDS = ("idea", "collab", "setting", "hire", "rule")
 

@@ -6,6 +6,8 @@ const AR: Record<string, string> = {
   // the central AI and the company
   "Home": "الرئيسية",
   "what needs you, what was done, what is next": "شنو يحتاجك، شنو انسوى، وشنو الجاي",
+  "Trial Reels test": "تجربة تريل", "Version": "نسخة",
+  "Same video and caption, different openings. They go up as Trial Reels, one an hour, only for people who don't follow you. Collab names are not possible on trials.": "نفس الفيديو ونفس الكابشن، بس الافتتاحية تختلف. ينزلون تجريبي، واحد كل ساعة، للي ما يتابعونك بس. أسماء Collab ما تنحط على التجريبي.",
   "YouTube languages": "لغات يوتيوب",
   "Local AI replies": "ردود ذكاءك المحلي",
   "This window does not allow the microphone. Open the app in Chrome or Safari and allow it.": "هالنافذة ما تسمح بالمايك. افتح البرنامج من كروم أو سفاري واسمح له.",

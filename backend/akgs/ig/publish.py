@@ -138,14 +138,8 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
     policy.require(db, action)
     if item.trial:
         policy.require(db, "publish_trial_reel")
-        # Live test (17 Dec 2026): a Reel sent as Trial through this app's resumable upload was published as a normal
-        # Reel to all followers. Meta documents trial_params for the video_url flow only, which needs a public URL.
-        # Refuse before anything is created, so a "Trial" can never go public by mistake.
-        item.status = "failed"
-        item.error = ("Trial Reel not sent: Instagram ignores the Trial setting for this upload method and would post it to "
-                      "all followers. Untick Trial Reel to post normally, or post it as a Trial from the Instagram app. · "
-                      "إنستقرام يتجاهل الريل التجريبي بهالطريقة وينشره للكل. شيل علامة Trial أو انشره من التطبيق")
-        return {"blocked": [item.error]}
+        # Live test (17 Dec 2026): a Reel sent as Trial through the resumable upload was published to all followers.
+        # Meta documents trial_params for the video_url flow only, so trials take that way (_publish_trial).
     if mode == "prepare_only":
         return {"blocked": ["prepare only"]}
     acct = active_account(db)
@@ -155,11 +149,11 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
     if usage.get("quota_usage", 0) >= (usage.get("config") or {}).get("quota_total", 50):
         item.error = "Instagram 24h publishing quota reached"
         return {"blocked": [item.error]}
+    if item.trial:
+        return _publish_trial(db, item, asset, upload_path, client, acct, sleep)
     data = {"media_type": "REELS", "upload_type": "resumable", "caption": item.caption, "share_to_feed": "true"}
     if item.cover_offset_ms is not None:
         data["thumb_offset"] = item.cover_offset_ms
-    if item.trial:
-        data["trial_params"] = {"graduation_strategy": item.trial_graduation or "MANUAL"}
     if item.is_ai_generated:
         data["is_ai_generated"] = "true"
     if item.collaborators:  # Collab invites (Instagram allows up to 3); each person accepts in their app
@@ -219,13 +213,59 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
     item.error = None  # an earlier failed attempt must not stay on a published item
     asset.published_media_id = None  # linked once the sync imports the new media
     set_cap(db, "publishing", "authorized", "published successfully")
-    if item.trial:
-        set_cap(db, "trial_reels", "authorized", "trial reel published")
-    activity.log(db, "publishing_strategist", "Reel published" + (" (Trial Reel)" if item.trial else ""), "ok",
+    activity.log(db, "publishing_strategist", "Reel published", "ok",
                  source="instagram_graph_api", external_write=True,
                  evidence={"asset": asset.filename, "ig_media_id": item.published_ig_media_id, "mode": item.mode})
     activity.notify(db, "published", "Reel published", asset.filename, level="info", ref={"publish_item": item.id})
     return {"published": item.published_ig_media_id}
+
+
+def _publish_trial(db: Session, item: PublishItem, asset: LocalAsset, path: Path, client: GraphClient, acct, sleep) -> dict:
+    """Instagram fetches the one file from a short-lived public address (ig/onelink.py). Collab partners are not possible on trials."""
+    from ..config import get_config
+    from ..media import delivery
+    from . import onelink
+    item.status = "uploading"
+    db.commit()                                                    # no write lock while the tunnel starts
+    try:
+        path, _why = delivery.ensure_api_ready(path, get_config().sub("previews"), f"instagram_ready_{item.id}",
+                                               lambda pct, step: _set_progress(item.id, 1 + int(pct * 0.19), step))
+        with onelink.public(path) as url:
+            data = {"media_type": "REELS", "video_url": url, "caption": item.caption,
+                    "trial_params": {"graduation_strategy": item.trial_graduation or "MANUAL"}}
+            if item.thumb_offset_ms is not None:
+                data["thumb_offset"] = str(int(item.thumb_offset_ms))
+            if item.is_ai_generated:
+                data["is_ai_generated"] = "true"
+            c = client.post(f"{acct.ig_user_id}/media", **data)
+            item.container_id, item.status = str(c["id"]), "processing"
+            db.commit()
+            _wait_container(client, item.container_id, sleep=sleep)
+        pub = client.post(f"{acct.ig_user_id}/media_publish", creation_id=item.container_id)
+    except (onelink.NoLink, RuntimeError, OSError) as e:
+        raise GraphError(str(e)[:300], kind="error") from e
+    finally:
+        PROGRESS.pop(item.id, None)
+    item.published_ig_media_id, item.status, item.error = str(pub.get("id")), "published", None
+    db.commit()
+    # Meta has no "is trial" field; a trial is not on the profile feed. Anything else counts as not confirmed.
+    feed = None
+    for _ in range(3):
+        try:
+            feed = client.get(item.published_ig_media_id, fields="is_shared_to_feed").get("is_shared_to_feed")
+        except GraphError:
+            pass
+        if feed is not None:
+            break
+        sleep(10)
+    activity.log(db, "publishing_strategist", "Trial Reel published", "ok" if feed is False else "warn", source="instagram_graph_api", external_write=True,
+                 evidence={"asset": asset.filename, "ig_media_id": item.published_ig_media_id, "is_shared_to_feed": feed})
+    if feed is False:
+        set_cap(db, "trial_reels", "authorized", "trial reel published")
+    else:
+        from ..studio import trials
+        trials.seen_by_everyone(db, item)
+    return {"published": item.published_ig_media_id, "trial": feed is False}
 
 
 def due_items(db: Session) -> list[PublishItem]:

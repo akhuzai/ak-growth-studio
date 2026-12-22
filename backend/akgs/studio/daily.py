@@ -172,7 +172,7 @@ def sides(status: str | None = None) -> list[dict]:
 
 
 def waiting() -> list[dict]:
-    return [s for s in sides("ready") if not s.get("approved_at")]
+    return [s for s in sides("ready") if not s.get("approved_at") and not s.get("trial")]
 
 
 def worn(rows: list[Media], group: dict[int, int]) -> set[int]:
@@ -339,6 +339,8 @@ def approve(db: Session, rid: str, *, caption: str, collaborators: list[str], us
     side = recut.load(rid)
     if side.get("series") != SERIES:
         raise ValueError("this is not a daily Reel")
+    if side.get("trial"):
+        raise ValueError("this video is in a Trial test")
     if side.get("status") != "ready" or side.get("approved_at"):
         raise ValueError("this video is already approved" if side.get("approved_at") else "this video is not ready")
     text = caption.strip()

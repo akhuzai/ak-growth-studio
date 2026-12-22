@@ -3,7 +3,7 @@ import { post } from "../api";
 import { useI18n } from "../i18n";
 import { Copy } from "./ui";
 
-export const KIND: Record<string, string> = { idea: "Idea to film", collab: "Business offer", setting: "Change a setting", hire: "New employee", rule: "New rule", edit: "Edit", replies: "Local AI replies", languages: "YouTube languages" };
+export const KIND: Record<string, string> = { idea: "Idea to film", collab: "Business offer", setting: "Change a setting", hire: "New employee", rule: "New rule", edit: "Edit", replies: "Local AI replies", languages: "YouTube languages", trials: "Trial Reels test" };
 
 /** One decision: what, why, who checked it. Approve carries it out now; the reason of a "no" is what the company learns from. */
 export function ProposalCard({ p, onDone }: { p: any; onDone: () => void }) {
@@ -36,6 +36,19 @@ export function ProposalCard({ p, onDone }: { p: any; onDone: () => void }) {
         <>
           <h3 className="mt-0.5 text-[17px] font-semibold leading-snug"><bdi>{cur.title}</bdi></h3>
           <p className="mt-2 whitespace-pre-wrap break-words text-[14px] leading-[1.75]" dir="auto">{cur.body}</p>
+        </>
+      )}
+      {p.kind === "trials" && (
+        <>
+          <div className="mt-4 flex gap-3 overflow-x-auto pb-1">
+            {(p.payload?.versions || []).map((v: any, i: number) => (
+              <figure key={v.rid} className="w-[132px] shrink-0">
+                <video src={`/api/studio/recuts/${v.rid}/file#t=0.1`} controls muted playsInline preload="metadata" className="aspect-[9/16] w-full rounded-[12px] bg-surface2 object-cover" />
+                <figcaption className="mt-1 text-[12.5px] text-muted">{t("Version")} {i + 1}</figcaption>
+              </figure>
+            ))}
+          </div>
+          <p className="mt-2 text-[13px] text-muted">{t("Same video and caption, different openings. They go up as Trial Reels, one an hour, only for people who don't follow you. Collab names are not possible on trials.")}</p>
         </>
       )}
       {!!p.reviews?.length && <p className="mt-3 text-[12.5px] text-muted">{t("Checked by two employees")}: {p.reviews.map((r: any) => r.note).join("، ")}</p>}

@@ -516,31 +516,6 @@ def test_quicktime_container_is_rewrapped_as_mp4(tmp_path):
     assert ffprobe(out)["format"]["tags"]["major_brand"].strip() == "mp42"
 
 
-def test_trial_reel_is_refused_before_anything_is_sent(db, cfg, tmp_path):
-    """Live finding: Instagram posted a Trial-flagged resumable upload as a normal public Reel. It must never be sent."""
-    from akgs import settings
-    from akgs.ig import publish
-    from akgs.models import LocalAsset, PublishItem, WatchedFolder
-    settings.set_(db, "publishing.mode", "approved_queue")
-    settings.set_(db, "publishing.trial_reels_allowed", True)
-    settings.set_(db, "autopilot.enabled", True)
-    from .conftest import make_video
-    v = make_video(tmp_path / "pub" / "y.mp4", seconds=2)
-    f = WatchedFolder(path=str(tmp_path / "pub"), is_publish_folder=False)
-    db.add(f); db.flush()
-    a = LocalAsset(folder_id=f.id, path=str(v), filename="y.mp4", kind="video", ext=".mp4", size=v.stat().st_size, mtime=0,
-                   status="analyzed", scores={}, tags={})
-    db.add(a); db.flush()
-    it = PublishItem(asset_id=a.id, caption="c", mode="approved_queue", approved_by_owner=True, trial=True)
-    db.add(it); db.commit()
-    calls = []
-    class Boom:
-        def __getattr__(self, n):
-            calls.append(n); raise AssertionError("must not call Instagram")
-    r = publish.publish_item(db, it, client=Boom(), agent_actions={"publish_approved", "publish_trial_reel"}, sleep=lambda s: None)
-    assert "blocked" in r and it.status == "failed" and "Trial Reel not sent" in it.error and not calls
-
-
 def test_no_ai_fallback_never_writes_words(db, cfg):
     """Live 18 Dec 2026: the AI was out of credit and an old, context-bound reply was posted under a compliment."""
     from akgs.comments import reply

@@ -885,6 +885,17 @@ def h_studio_daily(ctx: JobContext):
         return daily.run(ctx.db, media_id=ctx.payload.get("media_id"), client=client, acct_id=acct.ig_user_id if acct else "")
 
 
+@handler("studio_trials")
+def h_studio_trials(ctx: JobContext):
+    """Results of the running test first, then the next test for his approval. Publishes nothing."""
+    ctx.require("recommend")
+    from ..studio import trials
+    client, _ = _office_client(ctx)
+    r = trials.follow(ctx.db, client=client)
+    with _signed(ctx):
+        return {**r, **trials.prepare(ctx.db, client=client)}
+
+
 # --------------------------------------------------------------------------- the office (office/)
 def _office_client(ctx: JobContext):
     from ..ig.account import active_account, client_for

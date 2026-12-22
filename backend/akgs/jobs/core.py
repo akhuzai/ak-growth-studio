@@ -214,6 +214,7 @@ DEFAULT_SCHEDULES = [
     ("studio_recut", "studio_recut", 12 * 3600, 2),    # video editor: new Shorts drafts while fewer than 8 wait
     ("studio_rescue", "studio_rescue", 6 * 3600, 2),   # video editor: new edits of Reels whose Short got no views (max 4/day)
     ("studio_queue", "studio_queue", 10 * 60, 4),      # YouTube edits go up at the next free time
+    ("studio_trials", "studio_trials", 3600, 3),       # one Reel, several openings, as Trial Reels
     ("studio_daily", "studio_daily", 3 * 3600, 3),     # one Reel a day for Instagram, waiting for his approval
     # the office (office/): director, memory, research, proposals, hired specialists
     ("ai_local", "ai_local", 5 * 60, 5),

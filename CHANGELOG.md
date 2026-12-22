@@ -1,6 +1,11 @@
 # Changelog
 
 
+## 2026-12-22 - Trial Reels tests
+- **Same Reel, two to five openings, as Trial Reels** (`studio/trials.py`): one card, one approval; same caption; one an hour; compared at the same age (24 h, at the latest 72 h).
+  When Instagram does not confirm the first one as a trial, the others are cancelled and trials stop.
+- `ig/onelink.py`: Instagram fetches the file from a short-lived public address (Cloudflare quick tunnel, checksum verified) that serves that one file only. The resumable upload ignores trial_params.
+
 ## 2026-12-22 - YouTube titles in more languages
 - `crosspost/languages.py` (idea from VideoLingo): the local model translates the titles of the most watched public videos into Arabic, Spanish, German, French and Japanese;
   code checks names, numbers, emoji and script; five videos per proposal; written with `localizations` only after the owner approves. The original title and description stay as they are.
