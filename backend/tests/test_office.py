@@ -254,3 +254,14 @@ def test_the_same_call_is_not_repeated(office):
     assert tools.run(c, "run_job", {"kind": "studio_recut"})["started"]
     assert "already" in tools.run(c, "run_job", '{"kind": "studio_recut"}')["error"] and len(c.jobs) == 1
     assert "find_reels" in tools.run(c, "make_compilation", {"series": "engine_sound", "car": "Honda"})["error"]
+
+
+def test_a_search_for_honda_never_returns_a_nissan(db, cfg):
+    from akgs.office import tools
+    from .test_studio_rescue import _reel
+    _reel(db, 901, 5000, caption="Nissan GTR on the straight #honda #nissan")
+    _reel(db, 902, 4000, caption="Honda S2000 screaming #honda")
+    db.commit()
+    c = type("C", (), {"db": db})()
+    out = str(tools.find_reels(c, "honda"))
+    assert "S2000" in out and "GTR on the straight" not in out

@@ -16,10 +16,13 @@ export function ProposalCard({ p, onDone }: { p: any; onDone: () => void }) {
   const [err, setErr] = useState<string | null>(null);
   const [res, setRes] = useState<any>(null);
   const cur = res || p;
+  const versions: any[] = p.kind === "trials" ? p.payload?.versions || [] : [];
+  const [off, setOff] = useState<string[]>([]);
+  const few = versions.length > 0 && versions.length - off.length < 2;
   const send = async (verdict: string) => {
     setBusy(true); setErr(null);
     try {
-      setRes(await post(`/api/office/proposals/${p.id}`, { verdict, note: why.trim() || null, ...(mode === "edit" ? { title, body } : {}) }));
+      setRes(await post(`/api/office/proposals/${p.id}`, { verdict, note: why.trim() || null, ...(mode === "edit" ? { title, body } : {}), ...(versions.length && verdict === "approved" ? { keep: versions.map((v) => v.rid).filter((r) => !off.includes(r)) } : {}) }));
       setMode(""); setTimeout(onDone, 2500);
     } catch (e: any) { setErr(e?.message || String(e)); } finally { setBusy(false); }
   };
@@ -41,13 +44,18 @@ export function ProposalCard({ p, onDone }: { p: any; onDone: () => void }) {
       {p.kind === "trials" && (
         <>
           <div className="mt-4 flex gap-3 overflow-x-auto pb-1">
-            {(p.payload?.versions || []).map((v: any, i: number) => (
+            {versions.map((v: any, i: number) => (
               <figure key={v.rid} className="w-[132px] shrink-0">
                 <video src={`/api/studio/recuts/${v.rid}/file#t=0.1`} controls muted playsInline preload="metadata" className="aspect-[9/16] w-full rounded-[12px] bg-surface2 object-cover" />
-                <figcaption className="mt-1 text-[12.5px] text-muted">{t("Version")} {i + 1}</figcaption>
+                <figcaption className="mt-1 text-[13px]">
+                  {cur.status === "pending" ? (
+                    <label className="flex h-11 items-center gap-2"><input type="checkbox" className="h-5 w-5" checked={!off.includes(v.rid)} onChange={() => setOff(off.includes(v.rid) ? off.filter((r) => r !== v.rid) : [...off, v.rid])} />{t("Version")} {i + 1}</label>
+                  ) : <>{t("Version")} {i + 1}</>}
+                </figcaption>
               </figure>
             ))}
           </div>
+          {few && <p className="mt-2 text-[13px] text-bad">{t("Leave at least two versions ticked, to compare.")}</p>}
           <p className="mt-2 text-[13px] text-muted">{t("Same video and caption, different openings. They go up as Trial Reels, one an hour, only for people who don't follow you. Collab names are not possible on trials.")}</p>
         </>
       )}
@@ -61,7 +69,7 @@ export function ProposalCard({ p, onDone }: { p: any; onDone: () => void }) {
           </form>
         ) : (
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <button disabled={busy} onClick={() => send("approved")} className="h-11 rounded-[14px] bg-ink px-6 text-[14.5px] font-semibold text-on-ink disabled:opacity-60">{t("Approve")}</button>
+            <button disabled={busy || few} onClick={() => send("approved")} className="h-11 rounded-[14px] bg-ink px-6 text-[14.5px] font-semibold text-on-ink disabled:opacity-60">{t("Approve")}</button>
             <button disabled={busy} className={quiet} onClick={() => setMode(mode === "edit" ? "" : "edit")}>{mode === "edit" ? t("Back") : t("Edit")}</button>
             <button disabled={busy} className={quiet} onClick={() => setMode("no")}>{t("Reject")}</button>
             {p.kind === "collab" && <Copy text={body} />}

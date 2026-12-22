@@ -893,7 +893,11 @@ def h_studio_trials(ctx: JobContext):
     client, _ = _office_client(ctx)
     r = trials.follow(ctx.db, client=client)
     with _signed(ctx):
-        return {**r, **trials.prepare(ctx.db, client=client)}
+        r = {**r, **trials.prepare(ctx.db, client=client)}
+    if r["prepared"]:                                                  # in front of him now, not at the next review round
+        from ..office import inbox
+        inbox.review_new(ctx.db)
+    return r
 
 
 # --------------------------------------------------------------------------- the office (office/)

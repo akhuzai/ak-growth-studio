@@ -25,6 +25,7 @@ from ..config import get_config
 
 RELEASE = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
 TRANSPORT: httpx.BaseTransport | None = None      # tests
+DNS = "https://cloudflare-dns.com/dns-query"
 PUBLIC = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 
 
@@ -156,7 +157,7 @@ def public(path: Path, wait_s: float = 90):
 
 
 def _address(p: subprocess.Popen, log: Path, name: str, size: int, wait_s: float) -> str:
-    end, url = time.time() + wait_s, None
+    end, url, why = time.time() + wait_s, None, "no answer"
     while time.time() < end:
         if p.poll() is not None:
             raise NoLink("the tunnel stopped: " + log.read_text(errors="replace")[-200:])
@@ -164,16 +165,21 @@ def _address(p: subprocess.Popen, log: Path, name: str, size: int, wait_s: float
         m = PUBLIC.search(text)
         if m and "Registered tunnel connection" in text:
             url = f"{m[0]}/{name}"
-            time.sleep(4)                                # the new name must exist before anyone asks for it
             try:
                 with httpx.Client(timeout=15, transport=TRANSPORT) as c:
-                    r = c.head(url)
-                if r.status_code == 200 and int(r.headers.get("content-length") or 0) == size:
-                    return url
-            except httpx.HTTPError:
-                pass
+                    # ask a public resolver first: a name looked up too early is remembered as missing by the computer
+                    if not c.get(DNS, params={"name": m[0][8:], "type": "A"}, headers={"Accept": "application/dns-json"}).json().get("Answer"):
+                        why = "the name does not exist yet"
+                    else:
+                        r = c.get(url, headers={"Range": "bytes=0-0"})
+                        if r.status_code == 206 and r.headers.get("content-range", "").endswith(f"/{size}"):
+                            return url
+                        why = f"HTTP {r.status_code}"
+            except (httpx.HTTPError, ValueError) as e:
+                why = f"{type(e).__name__}: {e}"[:120]
+            time.sleep(2)
         time.sleep(1)
-    raise NoLink("the public address did not answer" if url else "the tunnel gave no address")
+    raise NoLink(f"the public address did not answer ({why})" if url else "the tunnel gave no address")
 
 
 def selftest() -> None:

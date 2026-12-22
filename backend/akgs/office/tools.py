@@ -78,10 +78,16 @@ def numbers(c: Ctx, days: int = 7):
 @tool("find_reels {query:str, sort:'views'|'new', limit:int} - his Reels whose caption, car or tag contains the words")
 def find_reels(c: Ctx, query: str = "", sort: str = "views", limit: int = 8):
     from ..studio import score
+    from ..studio.daily import brand_of
     words = [w for w in query.lower().split() if w]
     rows = []
+    makes = {b for w in words if (b := brand_of(w))}
     for m in c.db.query(Media).filter(Media.is_story.is_(False), Media.media_type == "VIDEO"):
-        hay = f"{m.caption or ''} {(score.car_of(c.db, m) or {}).get('label') or ''}".lower()
+        car = (score.car_of(c.db, m) or {}).get("label") or ""
+        make = brand_of(re.sub(r"#\w+", "", (m.caption or "").split("\n")[0])) or brand_of(car)
+        if makes and make and make not in makes:                       # a hashtag of another make does not change which car it is
+            continue
+        hay = f"{m.caption or ''} {car}".lower()
         if all(w in hay for w in words):
             rows.append((perf.latest(c.db, m.id, "views") or 0, m))
     rows.sort(key=(lambda t: -(t[1].timestamp.timestamp() if t[1].timestamp else 0)) if sort == "new" else (lambda t: -t[0]))

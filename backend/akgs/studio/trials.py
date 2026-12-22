@@ -108,7 +108,7 @@ def prepare(db: Session, *, client=None) -> dict:
     if settings.get(db, K_STOP):
         return {"prepared": 0, "waiting": settings.get(db, K_STOP)}
     if open_tests(db):
-        return {"prepared": 0, "waiting": "one test at a time"}
+        return {"prepared": 0, "waiting": "one test at a time", "link": check_link(db)}
     for side in daily.waiting()[:4]:
         if side.get("trial_tried"):
             continue
@@ -125,6 +125,14 @@ def prepare(db: Session, *, client=None) -> dict:
         activity.log(db, "editor", f"Trial test ready: {side['title']}", "ok", result=f"{len(vs)} openings", evidence={"proposal": p.id, "versions": vs})
         return {"prepared": len(vs), "link": check_link(db)}
     return {"prepared": 0}
+
+
+def choose(p, keep: list[str]) -> None:
+    """Only the versions he left ticked go up."""
+    vs = [v for v in p.payload["versions"] if v["rid"] in keep]
+    if len(vs) < LEAST:
+        raise ValueError("اختر نسختين على الأقل عشان نقارن")
+    p.payload = {**p.payload, "versions": vs, "left_out": [v["rid"] for v in p.payload["versions"] if v["rid"] not in keep]}
 
 
 def check_link(db: Session) -> str:

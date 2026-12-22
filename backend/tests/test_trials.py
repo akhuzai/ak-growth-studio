@@ -100,6 +100,19 @@ def test_trials_go_by_url_with_his_words_and_the_best_is_named(db, test_card):
     assert p.payload["winner"] == 1 and "نسخة 2" in p.result and "Share to everyone" in p.result and trials.open_tests(db) == []
 
 
+def test_only_the_versions_he_ticked_go_up(db, test_card):
+    from akgs.studio import trials as t
+    p = test_card
+    vs = p.payload["versions"]
+    p.payload = {**p.payload, "versions": vs + [dict(vs[1])]}
+    with pytest.raises(ValueError):
+        inbox.decide(db, p.id, "approved", keep=[vs[0]["rid"]])
+    assert p.status == "pending" and db.query(PublishItem).count() == 0
+    p.payload = {**p.payload, "versions": vs + [{**vs[1], "rid": "other"}]}
+    assert inbox.decide(db, p.id, "approved", keep=[v["rid"] for v in vs])["status"] == "done"
+    assert db.query(PublishItem).count() == len(vs) and p.payload["left_out"] == ["other"] and t.open_tests(db) == [p]
+
+
 def test_when_it_is_not_confirmed_as_a_trial_the_rest_never_goes_up(db, test_card):
     inbox.decide(db, test_card.id, "approved")
     ig = IG(feed=True)
@@ -135,9 +148,17 @@ def test_the_address_is_read_from_the_tunnel_and_checked_from_outside(tmp_path, 
     log = tmp_path / "l"
     alive = type("P", (), {"poll": lambda self: None})()
     log.write_text("INF |  https://a-b-c.trycloudflare.com  |\nINF Registered tunnel connection connIndex=0")
+    names = [{}, {"Answer": [{"data": "1.1.1.1"}]}]
     asked = []
-    monkeypatch.setattr(onelink, "TRANSPORT", httpx.MockTransport(lambda r: asked.append(str(r.url)) or httpx.Response(200, headers={"content-length": "9"})))
-    assert onelink._address(alive, log, "x.mp4", 9, 5) == "https://a-b-c.trycloudflare.com/x.mp4" and asked == ["https://a-b-c.trycloudflare.com/x.mp4"]
+
+    def net(r):
+        asked.append(r.url.host)
+        if r.url.host == "cloudflare-dns.com":
+            return httpx.Response(200, json=names.pop(0))
+        return httpx.Response(206, headers={"content-range": "bytes 0-0/9"})
+    monkeypatch.setattr(onelink, "TRANSPORT", httpx.MockTransport(net))
+    assert onelink._address(alive, log, "x.mp4", 9, 5) == "https://a-b-c.trycloudflare.com/x.mp4"
+    assert asked == ["cloudflare-dns.com"] * 2 + ["a-b-c.trycloudflare.com"]             # never asked for before the name exists
     log.write_text("quick tunnel provisioning failed with status 429:")
     with pytest.raises(onelink.NoLink, match="429"):
         onelink._address(type("P", (), {"poll": lambda self: 1})(), log, "x.mp4", 9, 5)

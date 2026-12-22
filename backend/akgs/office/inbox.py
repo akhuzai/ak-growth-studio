@@ -82,12 +82,16 @@ def view(db: Session) -> dict:
     return {"items": ps + vids + more, "counts": {"proposals": len(ps), "videos": len(vids), "other": len(more)}}
 
 
-def decide(db: Session, pid: int, verdict: str, *, note: str | None = None, title: str | None = None, body: str | None = None) -> dict:
+def decide(db: Session, pid: int, verdict: str, *, note: str | None = None, title: str | None = None, body: str | None = None,
+           keep: list[str] | None = None) -> dict:
     """The owner's own press. Approve carries it out now; reject is remembered; an edit is remembered and carried out his way."""
     ensure(db)
     p = db.get(Proposal, pid)
     if p is None or p.status != "pending":
         raise ValueError("هذا الاقتراح انتهى")
+    if p.kind == "trials" and verdict == "approved" and keep is not None:
+        from ..studio import trials
+        trials.choose(p, keep)
     changes = {}
     for f, v in (("title", title), ("body", body)):
         if verdict == "approved" and v and v.strip() != getattr(p, f).strip():

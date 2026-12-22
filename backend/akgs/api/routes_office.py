@@ -75,12 +75,13 @@ class Verdict(BaseModel):
     note: str | None = Field(default=None, max_length=500)
     title: str | None = Field(default=None, max_length=300)
     body: str | None = Field(default=None, max_length=6000)
+    keep: list[str] | None = Field(default=None, max_length=5)     # trials: the versions he left ticked
 
 
 @router.post("/proposals/{pid}")
 def verdict(pid: int, body: Verdict, db: Session = Depends(get_db)):
     try:
-        return inbox.decide(db, pid, body.verdict, note=body.note, title=body.title, body=body.body)
+        return inbox.decide(db, pid, body.verdict, note=body.note, title=body.title, body=body.body, keep=body.keep)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 
