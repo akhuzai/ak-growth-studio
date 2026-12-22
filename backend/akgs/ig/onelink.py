@@ -1,12 +1,13 @@
 """A public address for ONE video file, for the few minutes Instagram needs to fetch it.
 
 Trial Reels only work when Instagram fetches the file itself from a public https address (video_url). Nothing else on the computer is reachable:
-a separate small server answers one random path with one file, and Cloudflare's free quick tunnel (no account) points at that server only.
-Both are stopped as soon as Instagram has the file."""
+a separate small server answers one random path with one file, and a free tunnel without an account (localhost.run, else Cloudflare's quick tunnel)
+points at that server only. Both are stopped as soon as Instagram has the file."""
 from __future__ import annotations
 
 import contextlib
 import hashlib
+import os
 import platform
 import re
 import secrets
@@ -26,6 +27,7 @@ from ..config import get_config
 
 RELEASE = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
 TRANSPORT: httpx.BaseTransport | None = None      # tests
+LHR = re.compile(r"https://[a-z0-9-]+\.lhr\.(?:life|rocks|pro)")
 DNS = ("https://dns.google/resolve", "https://cloudflare-dns.com/dns-query", "https://dns.nextdns.io/dns-query")
 FIRST_LOOK, BETWEEN = 20, 30                    # seconds before the first resolver is asked, and between two of them
 PUBLIC = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
@@ -137,25 +139,81 @@ def local(path: Path):
         srv.server_close()
 
 
+def _env() -> dict:
+    return {k: v for k, v in os.environ.items() if not k.startswith(("DYLD_", "LD_", "_MEI", "_PYI", "PYTHON"))}
+
+
+def _ssh(d: Path, port: int) -> list[str]:
+    """localhost.run: free, no account, through the ssh that is already on the computer. None of his keys, hosts or settings are used."""
+    exe = shutil.which("ssh") or "/usr/bin/ssh"
+    null = "NUL" if sys.platform == "win32" else "/dev/null"
+    opts = ("StrictHostKeyChecking=accept-new", f'UserKnownHostsFile="{d / "known_hosts"}"', "IdentitiesOnly=yes", f"IdentityFile={null}", "IdentityAgent=none", "ExitOnForwardFailure=yes",
+            "ServerAliveInterval=15", "ConnectTimeout=20", "ForwardAgent=no")
+    return [exe, "-T", "-F", null, *(x for o in opts for x in ("-o", o)), "-R", f"80:127.0.0.1:{port}", "nokey@localhost.run"]
+
+
+@contextlib.contextmanager
+def _process(cmd: list[str], log: Path):
+    with log.open("wb") as lf:
+        p = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.PIPE, env=_env())  # noqa: S603 - fixed commands only
+        try:
+            yield p
+        finally:
+            p.terminate()
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+
 @contextlib.contextmanager
 def public(path: Path, wait_s: float = 180):
-    """The https address of this one file. Checked from outside before it is handed out."""
-    exe = binary()
+    """The https address of this one file, read back from outside before it is handed out. Two free services; the second when the first fails."""
+    d = get_config().data_dir / "tunnel"
+    d.mkdir(parents=True, exist_ok=True)
+    size, said = path.stat().st_size, []
     with local(path) as (port, name):
-        log = exe.parent / "tunnel.log"
-        empty = exe.parent / "empty.yml"                 # never a tunnel configuration he may have of his own
-        empty.write_text("")
-        with log.open("wb") as lf:
-            p = subprocess.Popen([str(exe), "tunnel", "--config", str(empty), "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"],  # noqa: S603 - verified file
-                                 stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        log = d / "ssh.log"
+        with _process(_ssh(d, port), log) as p:
             try:
-                yield _address(p, log, name, path.stat().st_size, wait_s)
-            finally:
-                p.terminate()
-                try:
-                    p.wait(10)
-                except subprocess.TimeoutExpired:
-                    p.kill()
+                url = _simple(p, log, name, size, 60)
+            except NoLink as e:
+                url = None
+                said.append(f"localhost.run: {e}")
+            if url:
+                yield url
+                return
+        try:
+            exe = binary()
+            empty = d / "empty.yml"                      # never a tunnel configuration he may have of his own
+            empty.write_text("")
+            log = d / "tunnel.log"
+            with _process([str(exe), "tunnel", "--config", str(empty), "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"], log) as p:
+                url = _address(p, log, name, size, wait_s)
+                yield url
+        except NoLink as e:
+            raise NoLink(" | ".join([*said, f"cloudflare: {e}"])) from e
+
+
+def _simple(p: subprocess.Popen, log: Path, name: str, size: int, wait_s: float) -> str:
+    """The address that localhost.run printed, once the file really comes back from it."""
+    end, why = time.time() + wait_s, "no address"
+    while time.time() < end:
+        text = log.read_text(errors="replace")
+        m = LHR.search(text)
+        if p.poll() is not None:
+            raise NoLink("stopped: " + " ".join(text.split())[-150:])
+        if m:
+            try:
+                with httpx.Client(timeout=15, transport=TRANSPORT) as c:
+                    r = c.get(f"{m[0]}/{name}", headers={"Range": "bytes=0-0"})
+                if r.status_code == 206 and r.headers.get("content-range", "").endswith(f"/{size}"):
+                    return f"{m[0]}/{name}"
+                why = f"HTTP {r.status_code}"
+            except httpx.HTTPError as e:
+                why = f"{type(e).__name__}: {e}"[:120]
+        time.sleep(2)
+    raise NoLink(why if why != "no address" else "no address: " + " ".join(log.read_text(errors="replace").split())[-150:])
 
 
 def _named(c: httpx.Client, i: int, host: str) -> bool:
@@ -206,7 +264,9 @@ def _address(p: subprocess.Popen, log: Path, name: str, size: int, wait_s: float
 
 def selftest() -> None:
     """The whole way with a meaningless little file: install, tunnel, read it back from outside. Raises NoLink."""
-    f = binary().parent / "test.bin"
+    d = get_config().data_dir / "tunnel"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / "test.bin"
     f.write_bytes(secrets.token_bytes(2048))
     try:
         with public(f):

@@ -189,3 +189,39 @@ def test_a_download_that_does_not_match_is_not_installed(cfg, monkeypatch):
     monkeypatch.setattr(onelink, "TRANSPORT", httpx.MockTransport(net))
     with pytest.raises(onelink.NoLink, match="checksum"):
         onelink.binary()
+
+
+def test_two_services_the_second_only_when_the_first_fails(cfg, tmp_path, monkeypatch):
+    f = tmp_path / "v.mp4"
+    f.write_bytes(b"x" * 100)
+    monkeypatch.setattr(onelink.time, "sleep", lambda s: None)
+    monkeypatch.setattr(onelink, "TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(206, headers={"content-range": "bytes 0-0/100"})))
+    say = ["sh", "-c", "echo 'ab12.lhr.life tunneled with tls termination, https://ab12.lhr.life'; exec sleep 30"]
+    monkeypatch.setattr(onelink, "_ssh", lambda d, port: say)
+    real, slept = onelink._process, __import__("threading").Event()
+
+    @contextlib.contextmanager
+    def proc(cmd, log):
+        with real(cmd, log) as p:
+            slept.wait(0.5)
+            yield p
+    monkeypatch.setattr(onelink, "_process", proc)
+    with onelink.public(f) as url:
+        assert url.startswith("https://ab12.lhr.life/") and url.endswith(".mp4")
+    monkeypatch.setattr(onelink, "_ssh", lambda d, port: ["sh", "-c", "echo refused; exit 1"])
+    monkeypatch.setattr(onelink, "binary", lambda: "sh")
+    monkeypatch.setattr(onelink, "_address", lambda *a: "https://cf/x")
+    with onelink.public(f) as url:
+        assert url == "https://cf/x"
+
+    def no(*a):
+        raise onelink.NoLink("HTTP 530")
+    monkeypatch.setattr(onelink, "_address", no)
+    with pytest.raises(onelink.NoLink, match="localhost.run: stopped: refused.*cloudflare: HTTP 530"):
+        with onelink.public(f):
+            pass
+
+
+def test_none_of_his_ssh_keys_are_offered(tmp_path):
+    c = " ".join(onelink._ssh(tmp_path, 5))
+    assert all(x in c for x in ("IdentitiesOnly=yes", "IdentityAgent=none", "IdentityFile=/dev/null", "-F /dev/null", "80:127.0.0.1:5 nokey@localhost.run"))
