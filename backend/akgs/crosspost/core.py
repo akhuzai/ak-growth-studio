@@ -536,6 +536,9 @@ def _backfill(db: Session, now: datetime) -> int:
     used = int(day.get("n", 0)) if day.get("date") == today else 0
     if used >= per_day or not upload_room(db, now):
         return 0
+    from ..studio import factory
+    if factory.line_up(db):                        # new edits go first
+        return 0
     room = 1                                       # one at a time, spread over the day
     since = _since(db) or now
     picked = 0
@@ -657,6 +660,14 @@ def upload(db: Session, media_id: int, p: str, *, force: bool = False, client=No
             activity.log(db, "crossposter", "Reel already on YouTube - not uploaded again", "ok", result=dup.get("url"),
                          evidence={"media_id": m.id, "video_id": dup.get("id"), "reason": dup.get("match_reason")})
             return {"skipped": f"Already on YouTube: {dup.get('url')}", "existing_video_id": dup.get("id")}
+        from ..studio import dupes
+        same = None if force else dupes.on_youtube(db, m, path)   # another Reel with the same footage (he can still press Post)
+        if same:
+            note = f"Same footage as a video already on YouTube ({same['seconds']:.0f} of {same['length']:.0f} s): {same['url']}"
+            set_ps(db, m, p, status="skipped", note=note, same_as=same["media_id"], error=None, attempts=attempts - 1)
+            activity.log(db, "crossposter", "Same footage already on YouTube - not uploaded", "ok", result=same["url"],
+                         evidence={"media_id": m.id, **same})
+            return {"skipped": note}
     caps = captions(db, m)
     set_ps(db, m, p, status="uploading", attempts=attempts, source=source, error=None, note=src_note)
     db.commit()  # the 'uploading' mark must survive a crash mid-upload (idempotency)

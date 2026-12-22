@@ -6,7 +6,7 @@ from datetime import timedelta
 from sqlalchemy.orm import Session
 
 from ..models import Job, LocalAsset, Media, utcnow
-from . import moments, recut, score
+from . import dupes, moments, recut, score
 
 RETRY_AFTER_H = 24
 
@@ -33,11 +33,14 @@ def _todo(db: Session) -> list[Media]:
 def analyze_batch(db: Session, limit: int = 3, *, client=None, fps: float = 6.0, width: int = 320) -> dict:
     from ..crosspost import core as xp
     done, cached, failed = [], 0, []
+    dupes.index_missing(db)
+    rows = dupes._library(db)
     for m in _todo(db)[:limit]:
         try:
             path, source, _ = xp.source_file(db, m, client=client)
             db.commit()   # a fresh download wrote to the row: release the write lock before the FFmpeg work
             _e, now = moments.for_media(db, m, path=path, source=source, fps=fps, width=width)
+            dupes.index(db, m, rows)
             done.append(m.id) if now else None
             cached += 0 if now else 1
         except Exception as e:  # noqa: BLE001 - one Reel without a file must not stop the batch

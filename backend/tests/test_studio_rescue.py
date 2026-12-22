@@ -177,7 +177,8 @@ def test_texts_use_only_his_words_and_refuse_when_there_are_no_others(db, cfg):
     assert t["title"].endswith("Sound on 🔊") and "@" not in t["title"] + t["description"]
 
 
-def test_at_most_two_drafts_a_day_and_refused_reels_do_not_block_the_next(db, cfg, tmp_path):
+def test_a_daily_limit_of_drafts_and_refused_reels_do_not_block_the_next(db, cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr(rescue, "MAX_PER_DAY", 2)
     good = _video(tmp_path / "g.mp4")
     flat = _video(tmp_path / "f.mp4", launches=())
     ms = [_reel(db, 1, 900, path=flat)] + [_reel(db, i, 900 - i, path=good) for i in (2, 3, 4)]
@@ -315,14 +316,14 @@ def test_job_api_and_flames_wording(client, db, monkeypatch):
     from akgs.jobs.core import DEFAULT_SCHEDULES, enqueue, run_job
     from .conftest import login
     assert agent_for_kind("studio_rescue").key == "editor"
-    assert ("studio_rescue", "studio_rescue", 24 * 3600, 2) in DEFAULT_SCHEDULES
+    assert ("studio_rescue", "studio_rescue", 6 * 3600, 2) in DEFAULT_SCHEDULES
     assert client.get("/api/studio/rescue").status_code == 401
     login(client)
     m = _reel(db, 1, 900)
     _inv([_short(1, 7)])
     db.commit()
     g = client.get("/api/studio/rescue").json()
-    assert g["candidates"][0]["media_id"] == m.id and g["drafts"] == [] and g["left_today"] == 2 and g["auto_publish"] is False
+    assert g["candidates"][0]["media_id"] == m.id and g["drafts"] == [] and g["left_today"] == 4 and g["auto_publish"] is False
     assert client.post("/api/studio/rescue/make", json={"media_id": 99999}).status_code == 400
     assert client.post("/api/studio/rescue/make", json={"media_id": m.id}).json() == {"queued": True}
     monkeypatch.setattr(rescue, "run", lambda db, media_id=None: {"made": 0, "media_id": media_id})

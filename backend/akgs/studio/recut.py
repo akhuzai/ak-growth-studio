@@ -27,7 +27,7 @@ from .. import activity, settings
 from ..config import get_config
 from ..media import probe as P
 from ..models import LocalAsset, Media, utcnow
-from . import qc, score
+from . import opening, qc, score
 
 SERIES = {
     "engine_sound": {"title": "Pure engine sound 🔊", "kinds": ("rev", "flyby", "highlight"), "key": "sound"},
@@ -229,7 +229,7 @@ def _label_png(text: str, out: Path, width: int) -> Path:
     return out
 
 
-def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 1920) -> Path:
+def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 1920, first_line: str = "") -> Path:
     cmd = [P.ffmpeg_bin(), "-v", "error", "-y"]
     # whole frames only, so picture and sound of every clip have exactly the same length (no drift at the cuts)
     frames = [max(1, round((c["out"] - c["in"]) * FPS)) for c in clips]
@@ -268,6 +268,12 @@ def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 192
             last = f"o{i}"
             extra += 1
         t += d
+    if first_line:                                         # his words for the first seconds, then nothing more
+        cmd += ["-loop", "1", "-framerate", str(FPS), "-t", str(opening.SECONDS), "-i",
+                str(opening.png(first_line, out.with_suffix(".label_open.png"), width))]
+        filters.append(f"[{extra}:v]format=rgba,fade=t=out:st={opening.SECONDS - opening.FADE}:d={opening.FADE}:alpha=1[op];"
+                       f"[{last}][op]overlay=x=(W-w)/2:y=H*0.16:eof_action=pass:enable='lt(t,{opening.SECONDS})'[ov]")
+        last = "ov"
     cmd += ["-filter_complex", ";".join(filters), "-map", f"[{last}]", "-map", "[ao]", "-c:v", "libx264",
             "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "192k",
             "-movflags", "+faststart", str(out)]
@@ -331,8 +337,11 @@ def make(db: Session, series: str, car: str | None = None, *, width: int = 1080,
     for c in clips:                                        # a label is drawn only when a fact/caption backs it
         if c.get("label") and c["label"] != known.get(c["key"]):
             c["label"] = None
-    render(clips, out, width=width, height=height)
     tx = texts(series, car, clips)
+    from . import factory
+    tx["title"] = factory.new_title(tx["title"])
+    render(clips, out, width=width, height=height,
+           first_line=opening.line(None, sound=series == "engine_sound"))
     side = {"id": rid, "series": series, "car": car, "created_at": utcnow().isoformat(timespec="seconds"),
             "file": str(out), "width": width, "height": height, "duration": pl["duration"],
             "sources": [{k: c[k] for k in ("key", "media_id", "asset_id", "in", "out", "peak", "kind", "score", "label",
@@ -352,6 +361,8 @@ def discard(rid: str) -> dict:
     side = load(rid)
     if side.get("status") in ("published", "uploading"):
         raise ValueError(f"this recut is {side['status']}")
+    if side.get("publish_item_id"):
+        raise ValueError("take this video back first")
     side["status"] = "discarded"
     Path(side["file"]).unlink(missing_ok=True)
     return save(side)
@@ -383,8 +394,9 @@ def auto_due(db: Session) -> list[dict]:
         return []
     room = max(0, int(settings.get(db, K_PER_DAY) or 0)) - published_today()
     from . import rescue
-    ready = sorted((s for s in all_recuts() if s.get("status") == "ready" and s.get("series") != "edit"      # his own edits: only he
-                    and not rescue.outdated(db, s)), key=lambda s: -s.get("estimate", 0))
+    # his standing approval (2026-12-22, in chat): YouTube takes everything by itself; Instagram videos never pass here
+    ready = sorted((s for s in all_recuts() if s.get("status") == "ready" and s.get("target") != "instagram"
+                    and not rescue.outdated(db, s)), key=lambda s: (s.get("series") != "edit", -(s.get("estimate") or 0)))
     return ready[:max(0, room)]
 
 
@@ -392,6 +404,8 @@ def request_publish(db: Session, rid: str, *, owner: bool) -> dict:
     """Queue the studio_publish job (the only path that uploads)."""
     from ..jobs.core import enqueue
     side = load(rid)
+    if side.get("target") == "instagram":
+        raise ValueError("this video is for Instagram")
     if side.get("status") == "published":
         return {"already": True, "url": side.get("url")}
     if side.get("status") != "ready":
@@ -435,6 +449,8 @@ def publish(db: Session, rid: str, *, owner: bool = False, transport=None) -> di
     from ..crosspost import youtube
     transport = transport or TRANSPORT
     side = load(rid)
+    if side.get("target") == "instagram":
+        return {"skipped": "this video is for Instagram"}
     if side.get("status") == "published" and side.get("video_id"):
         return {"already": True, "video_id": side["video_id"], "url": side.get("url")}
     if side.get("status") not in ("ready", "uploading") or not (side.get("qc") or {}).get("passed"):

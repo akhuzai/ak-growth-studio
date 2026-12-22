@@ -6,7 +6,7 @@ The same file is never uploaded again. Per Reel, one new vertical edit from its 
     view count < 50; ranked by Instagram views. Unknown numbers are never treated as low.
   * opens on the strongest measured moment (studio/moments.py) that is not already the opening of the original,
     then the other strong moments, and closes with the footage right before the opening, so the loop is continuous;
-  * 12-35 s, original sound, no text on the picture;
+  * 12-35 s, original sound, his own words for the first 2.4 s and then nothing (opening.py);
   * refused unless it measurably differs from the original: other start, other duration, no long unchanged run, and an
     opening that does not look the same in the rendered file;
   * other title and description than the first upload, only from his own caption words / known car.
@@ -28,12 +28,12 @@ from sqlalchemy.orm import Session
 from .. import activity, settings
 from ..media import probe as P
 from ..models import Media, utcnow
-from . import moments, qc, recut, score
+from . import moments, opening, qc, recut, score
 
 SERIES = "rescue"
 MAX_VIEWS = 50
 MIN_AGE_H = 24
-MAX_PER_DAY = 2
+MAX_PER_DAY = 4
 TRIES_PER_RUN = 6            # a refused Reel must not end the run, nor may a run go through the whole archive
 REFUSED_DAYS = 7             # a refused Reel is looked at again after this
 MIN_S, MAX_S, TARGET_MAX = 12.0, 35.0, 30.0
@@ -57,7 +57,8 @@ def drafts() -> list[dict]:
 def room_today() -> int:
     day = (utcnow() + BAHRAIN).date()
     n = sum(1 for s in drafts() if (datetime.fromisoformat(s["created_at"]) + BAHRAIN).date() == day)
-    return max(0, MAX_PER_DAY - n)
+    from . import factory
+    return max(0, min(MAX_PER_DAY - n, factory.room()))
 
 
 def _youtube_copy(m: Media, inv: dict, by_id: dict) -> dict | None:
@@ -86,12 +87,16 @@ def candidates(db: Session, *, include_refused: bool = False) -> dict:
         return {"items": [], "refused": [], "read_at": None, "note": "The YouTube channel has not been fully read yet"}
     own = recut.published_ids()
     by_id = {v["id"]: v for v in inv["videos"] if v.get("id") and v["id"] not in own}
-    done = {s.get("media_id") for s in drafts()}
+    done = {s.get("media_id") for s in recut.all_recuts() if s.get("series") in (SERIES, "daily")}
+    rows = db.query(Media).filter(Media.media_type == "VIDEO", Media.is_story.is_(False)).all()
+    from . import dupes
+    group = dupes.clusters(rows)
+    done_takes = {group[i] for i in done if i in group}         # another Reel with the same take already got its new edit
     hold_children = settings.get(db, xp.K_CHILD_HOLD, False)
     old = (utcnow() - timedelta(days=REFUSED_DAYS)).isoformat()
     items, refused = [], []
-    for m in db.query(Media).filter(Media.media_type == "VIDEO", Media.is_story.is_(False)).all():
-        if (not xp.is_reel(m) or xp.deleted(m) or m.is_trial or (m.audio_type or "").upper() == "MUSIC" or m.id in done
+    for m in rows:
+        if (group[m.id] in done_takes or not xp.is_reel(m) or xp.deleted(m) or m.is_trial or (m.audio_type or "").upper() == "MUSIC" or m.id in done
                 or (hold_children and xp.child_hold(m))):
             continue
         v = _youtube_copy(m, inv, by_id)
@@ -111,6 +116,8 @@ def candidates(db: Session, *, include_refused: bool = False) -> dict:
                 continue
         items.append(c)
     items.sort(key=lambda c: -c["instagram_views"])
+    seen: set[int] = set()                                      # one Reel per take, the most watched one
+    items = [c for c in items if not (group[c["media_id"]] in seen or seen.add(group[c["media_id"]]))]
     refused.sort(key=lambda c: -c["instagram_views"])
     return {"items": items, "refused": refused, "read_at": inv.get("full_at"), "note": None}
 
@@ -223,8 +230,9 @@ def plan(entry: dict) -> dict:
 
 # --------------------------------------------------------------------------- is it really different?
 def _opening(path: Path, seconds: float = 1.5) -> np.ndarray:
+    """The lower 60 %: car and road, never the words at the top (text must not make a copy look different)."""
     r = P.run([P.ffmpeg_bin(), "-v", "error", "-t", f"{seconds}", "-i", str(path), "-an", "-vf",
-               "fps=6,scale=36:64,format=gray", "-f", "rawvideo", "-"], 300)
+               "crop=iw:ih*0.6:0:ih*0.4,fps=6,scale=36:64,format=gray", "-f", "rawvideo", "-"], 300)
     a = np.frombuffer(r.stdout, np.uint8)
     return a[: len(a) // (36 * 64) * 36 * 64].reshape(-1, 64, 36).astype(np.float32)
 
@@ -307,7 +315,8 @@ def make(db: Session, cand: dict, *, width: int = 1080, height: int = 1920, clie
     sig = json.dumps([SERIES, m.id, width, height, [(c["in"], c["out"]) for c in clips]])
     rid = hashlib.sha1(sig.encode()).hexdigest()[:16]
     out = recut.recuts_dir() / f"{rid}.mp4"
-    recut.render(clips, out, width=width, height=height)
+    first_line = opening.line(recut._first_line(m.caption), sound=clips[0]["kind"] in ("rev", "flyby", "highlight"))
+    recut.render(clips, out, width=width, height=height, first_line=first_line)
     diff, checks = difference(out, path, pl)
     bad = [f"{n}: {d}" for n, ok, d in checks if not ok]
     if bad:
@@ -346,7 +355,7 @@ def run(db: Session, media_id: int | None = None, *, width: int = 1080, height: 
     """The studio_rescue job: the top candidates (or the one the owner chose), at most MAX_PER_DAY drafts a day."""
     room = room_today()
     if not room:
-        return {"made": 0, "skipped": f"{MAX_PER_DAY} rescue drafts were already made today"}
+        return {"made": 0, "skipped": "enough new edits are waiting or were made today"}
     found = candidates(db, include_refused=media_id is not None)
     items = found["items"]
     if media_id is not None:

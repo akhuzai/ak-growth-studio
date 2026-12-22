@@ -155,6 +155,9 @@ DEFAULTS: dict[str, Any] = {
     "studio.recuts_per_day": 2,
     "studio.recuts_per_run": 2,
     "studio.weights": None,
+    "studio.daily_hour": None,       # Bahrain hour of the daily Instagram Reel (None = best measured window, else 19)
+    "studio.known_accounts": {},     # tag accounts Instagram confirmed
+    "studio.learned_tags": {},       # what he changed on approval: {"tags": {brand: [...]}, "partners": {car: [...]}}
 }
 
 

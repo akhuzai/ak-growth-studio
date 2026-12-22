@@ -3,6 +3,21 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 type Lang = "en" | "ar";
 // Arabic for the shell and the v3 pages. Strings with {n}/{a}/{p}/{d}/{s} keep the placeholder; numbers stay Western.
 const AR: Record<string, string> = {
+  // approvals desk
+  "Today's Reel": "ريل اليوم", "New video for YouTube": "فيديو جديد لليوتيوب", "Goes to Instagram {a}": "ينزل الانستا {a}",
+  "Collab invites": "الكولابوريشن", "Tagged in the video": "التاقات على الفيديو", "The Collab invites go out when it is posted.": "دعوات الكولاب تنرسل أول ما ينزل.",
+  "Made from a Reel with {n} views": "من ريل جاب {n} مشاهدة", "Approved for Instagram": "وافقت عليها للانستا", "These go up by themselves.": "هذي تنزل بروحها.",
+  "Published": "نزلت", "Remove": "شيل", "Add": "ضيف", "Caption": "الكابشن", "Instagram": "الانستا",
+  "Approvals": "الموافقات", "Numbers": "الأرقام", "Engine room": "التشغيل", "YouTube": "يوتيوب",
+  "watch, approve, done": "شوف ووافق وخلاص", "Not this one": "ما يعجبني", "Press again to delete this edit": "اضغط مرة ثانية يحذف التعديل",
+  "Goes to YouTube {a}": "ينزل يوتيوب {a}", "today at {a}": "اليوم الساعة {a}", "tomorrow at {a}": "باجر الساعة {a}", "{d} at {a}": "{d} الساعة {a}",
+  "Nothing waits for you": "ما في شي ينتظرك", "The next edits are being made from your Reels.": "التعديلات الجاية قاعدة تنسوى من ريلزك.",
+  "In line for YouTube": "في الدور لليوتيوب", "Take back": "رجّعه", "Approve something and it shows here with its time.": "أول ما توافق على شي يطلع هني مع وقته.",
+  "Reels studied": "ريلز انفهمت", "Same footage found": "مقاطع مكررة لقاها", "Uploads in 24 hours": "نزل آخر 24 ساعة", "{n} of {a}": "{n} من {a}",
+  
+  "{n} s": "{n} ث",
+  
+  "Autopilot is off: approved edits wait.": "الطيار الآلي طافي: اللي وافقت عليه ينتظر.",
   // navigation
   "Overview": "نظرة عامة", "Comments": "الكومنتات", "Content": "المحتوى", "Plan & grow": "خطط وكبّر", "System": "النظام", "More tools": "أدوات أكثر",
   "Live": "مباشر", "Today": "اليوم", "Analytics": "التحليلات", "Inbox": "الكومنتات", "Brain": "الدماغ", "Brand voice": "أسلوب الردود",

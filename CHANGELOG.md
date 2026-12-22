@@ -1,6 +1,18 @@
 # Changelog
 
 
+## 2026-12-22 - A Reel a day, YouTube by itself, new look "Titanium"
+- **Daily Instagram Reel** (`studio/daily.py`, job `studio_daily`): a week of finished new edits of his own older footage. Clean picture,
+  original sound, caption in his format, his fixed tags, maker / Bahrain dealer tags only after Instagram confirmed the account, Collab
+  invites from the partners Instagram lists on his earlier posts. He approves each one (`POST /api/studio/daily/{id}/approve`); it is posted
+  at 19:00 Bahrain (or the best measured hour), one a day. What he changes in the tags is remembered per brand.
+- **YouTube line** (`studio/factory.py`, job `studio_queue`): checked edits go up one by one within the pacing rules while
+  `studio.auto_publish_recuts` is on (his standing approval, YouTube only). Instagram edits can never enter this line.
+- **Same footage** (`studio/dupes.py`): recognised by the loudness curve. Cross-posting skips a Reel whose footage is already on YouTube, and
+  new edits never use the same take or moment twice. Limit: a take whose sound was replaced by a song is not recognised.
+- YouTube edits may open with one line of his own words for 2.4 s (`studio/opening.py`); nothing else is drawn.
+- Interface: five places instead of 37 links, the approvals desk is home (`pages/Desk.tsx`), the old Live page is at `/live`.
+
 ## Rescue edits (studio/rescue.py) - agent/rescue, 22 Dec 2026
 - New: `studio/rescue.py`, job `studio_rescue` (editor, daily, max 2 drafts per Bahrain day), `GET /api/studio/rescue`,
   `POST /api/studio/rescue/make {media_id?}`. Reels whose public Short is >= 24 h old with a known count < 50 views, by

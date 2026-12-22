@@ -10,7 +10,7 @@ export function Page({ title, subtitle, actions, children }: { title: string; su
     <div className="mx-auto w-full max-w-[1440px] px-4 py-5 md:px-7 md:py-7">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.01em] md:text-[26px]">{title}</h1>
+          <h1 className="text-[24px] font-semibold leading-snug tracking-[-0.02em] md:text-[30px]">{title}</h1>
           {subtitle && <p className="mt-1 max-w-[72ch] text-[13.5px] text-muted">{subtitle}</p>}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -24,12 +24,12 @@ export function Card({ title, right, children, className = "", pad = true }: { t
   return (
     <section className={`card ${className}`}>
       {(title || right) && (
-        <header className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2.5">
+        <header className="flex items-center justify-between gap-2 px-5 pt-4 pb-3">
           <h2 className="text-[14px] font-semibold">{title}</h2>
           {right}
         </header>
       )}
-      <div className={pad ? (title || right ? "px-4 pb-4" : "p-4") : ""}>{children}</div>
+      <div className={pad ? (title || right ? "px-5 pb-5" : "p-5") : ""}>{children}</div>
     </section>
   );
 }
@@ -50,7 +50,7 @@ export function Section({ title, right, children, hint }: { title: ReactNode; ri
 export function Stat({ label, value, sub, def, accent, digits = 0 }: { label: string; value: number | null | undefined | string; sub?: ReactNode; def?: string; accent?: boolean; digits?: number }) {
   const v = typeof value === "string" ? value : fmt(value, digits);
   return (
-    <div className={`card px-4 py-3.5 ${accent ? "glow" : ""}`}>
+    <div className={`card px-5 py-4 ${accent ? "glow" : ""}`}>
       <div className="flex items-center gap-1 text-[12.5px] text-muted">
         {label}
         {def && <span title={def} className="cursor-help"><Info size={12} /></span>}

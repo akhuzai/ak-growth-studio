@@ -786,7 +786,7 @@ def h_studio_analyze(ctx: JobContext):
     from ..studio import service as studio
     if ctx.db.query(Job.id).filter(Job.status == "queued", Job.priority >= 8, Job.run_after <= utcnow()).count() > 5:
         raise Blocked("comment queue busy - deferring video analysis", until_s=300)
-    n = max(1, min(10, int(ctx.payload.get("limit") or 10)))
+    n = max(1, min(20, int(ctx.payload.get("limit") or 20)))
     r = studio.analyze_batch(ctx.db, n)
     if r["analysed"]:
         ctx.log("Moments analysed", result=f"{r['analysed']} video(s), {r['left']} left", source="local_file")
@@ -805,33 +805,42 @@ def h_studio_recut(ctx: JobContext):
     else:
         score.recalibrate(ctx.db)
         k = max(0, min(10, int(settings.get(ctx.db, "studio.recuts_per_run") or 2)))
-        made, skipped = [], {}
-        for series in ("engine_sound", "launches", "flames"):
-            if len(made) >= k:
-                break
-            side = recut.make(ctx.db, series)
-            if "id" in side and not side.get("existing"):
-                made.append(side)
-            else:
-                skipped[series] = side.get("skipped") or "already made"
-            ctx.db.commit()
-        out = {"made": len(made), "skipped": skipped}
-    for s in recut.auto_due(ctx.db):
-        recut.request_publish(ctx.db, s["id"], owner=False)
+        from ..studio import factory
+        out = factory.make_batch(ctx.db, min(k, factory.room()))
     return out
 
 
 @handler("studio_rescue")
 def h_studio_rescue(ctx: JobContext):
-    """New, different edits (max 2 drafts a day) of strong Reels whose YouTube Short got almost no views."""
+    """New, different edits (max 4 drafts a day) of strong Reels whose YouTube Short got almost no views."""
     ctx.require("recommend")
-    from ..studio import recut, rescue
+    from ..studio import rescue
     if ctx.db.query(Job.id).filter(Job.status == "queued", Job.priority >= 8, Job.run_after <= utcnow()).count() > 5:
         raise Blocked("comment queue busy - deferring video editing", until_s=300)
     out = rescue.run(ctx.db, ctx.payload.get("media_id"))
-    for s in recut.auto_due(ctx.db):
-        recut.request_publish(ctx.db, s["id"], owner=False)
     return out
+
+
+@handler("studio_queue")
+def h_studio_queue(ctx: JobContext):
+    """YouTube only: edits he approved (or all checked ones while his automatic switch is on), one by one at the next free time."""
+    ctx.require("recommend")
+    from ..studio import factory
+    return factory.tick(ctx.db)
+
+
+@handler("studio_daily")
+def h_studio_daily(ctx: JobContext):
+    """A week of finished Instagram Reels waiting for the owner. Prepares only: publishing needs his approval per video."""
+    ctx.require("recommend")
+    from ..ig.account import active_account, client_for
+    from ..studio import daily
+    acct = active_account(ctx.db)
+    try:
+        client = client_for(ctx.db, acct) if acct else None
+    except GraphError:                       # reconnect needed: edits are still made, names come next time
+        client = None
+    return daily.run(ctx.db, client=client, acct_id=acct.ig_user_id if acct else "")
 
 
 @handler("studio_publish")

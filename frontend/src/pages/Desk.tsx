@@ -1,0 +1,187 @@
+import { useEffect, useRef, useState } from "react";
+import { ExternalLink, Plus, X } from "lucide-react";
+import { fmt, post, useApi } from "../api";
+import { Loading } from "../components/ui";
+import { useI18n } from "../i18n";
+
+const file = (id: string) => `/api/studio/recuts/${id}/file`;
+const BH = "Asia/Bahrain";
+const names = (xs: any[]): string[] => (xs || []).map((x) => x.username);
+
+function Poster({ id }: { id: string }) {
+  return <video src={`${file(id)}#t=0.1`} preload="metadata" muted playsInline className="h-[64px] w-[36px] shrink-0 rounded-[8px] bg-surface2 object-cover" />;
+}
+
+/** Accounts as removable names, with a small field to add one. */
+function People({ label, value, onChange, max }: { label: string; value: string[]; onChange: (v: string[]) => void; max: number }) {
+  const { t } = useI18n();
+  const [q, setQ] = useState("");
+  const add = () => { const u = q.trim().replace(/^@/, ""); if (/^[\w.]{1,30}$/.test(u) && !value.includes(u) && value.length < max) { onChange([...value, u]); setQ(""); } };
+  return (
+    <div>
+      <div className="mb-1.5 text-[13px] text-muted">{label}</div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {value.map((u) => (
+          <span key={u} className="inline-flex items-center gap-1 rounded-full bg-surface2 py-1 pe-1 ps-3 text-[13px]"><bdi>@{u}</bdi>
+            <button onClick={() => onChange(value.filter((x) => x !== u))} aria-label={`${t("Remove")} ${u}`} className="rounded-full p-1 text-muted hover:text-fg"><X size={13} /></button></span>
+        ))}
+        {value.length < max && (
+          <span className="inline-flex items-center">
+            <input dir="ltr" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} onBlur={add}
+              placeholder="@" aria-label={`${t("Add")}: ${label}`} className="!w-[120px] !rounded-full !py-1 !text-[13px]" />
+            <button onClick={add} aria-label={t("Add")} className="p-1.5 text-muted hover:text-fg"><Plus size={15} /></button>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** One question on the page: does today's video go on Instagram, with these words and these people?
+    His footage fills it. YouTube runs by itself underneath. */
+export default function Desk() {
+  const { t, lang } = useI18n();
+  const { data, loading, error, reload } = useApi<any>("/api/studio/desk", [], 20000);
+  const [sel, setSel] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [arm, setArm] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [cap, setCap] = useState("");
+  const [collab, setCollab] = useState<string[]>([]);
+  const [tags, setTags] = useState<string[]>([]);
+  const words = useRef<HTMLTextAreaElement>(null);
+  const daily: any[] = data?.daily || [];
+  const list: any[] = [...daily, ...(data?.waiting || [])];
+  const cur = list.find((s) => s.id === sel) || list[0];
+  const ig = cur?.target === "instagram";
+  useEffect(() => {
+    setArm(null); setErr(null);
+    if (cur) { setCap(cur.caption || ""); setCollab(names(cur.collaborators)); setTags(names(cur.user_tags)); }
+    // a refresh of the same video must not overwrite what he is typing
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cur?.id]);
+  useEffect(() => { const e = words.current; if (e) { e.style.height = "auto"; e.style.height = `${e.scrollHeight + 2}px`; } }, [cap, cur?.id]);
+
+  // the server sends UTC without a zone
+  const when = (iso: string) => {
+    const d = new Date(/Z|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`);
+    const loc = lang === "ar" ? "ar-BH-u-nu-latn" : "en-GB";
+    const day = (x: Date) => x.toLocaleDateString("en-CA", { timeZone: BH });
+    const a = d.toLocaleTimeString(loc, { timeZone: BH, hour: "numeric", minute: "2-digit" });
+    if (day(d) === day(new Date())) return t("today at {a}").replace("{a}", a);
+    if (day(d) === day(new Date(Date.now() + 864e5))) return t("tomorrow at {a}").replace("{a}", a);
+    return t("{d} at {a}").replace("{d}", d.toLocaleDateString(loc, { timeZone: BH, weekday: "long" })).replace("{a}", a);
+  };
+  const call = async (path: string, body: any, next?: string) => {
+    setBusy(true); setErr(null);
+    try {
+      await post(`/api/studio/${path}`, body);
+      if (next) { const k = list.findIndex((s) => s.id === next); setSel((list[k + 1] || list[0])?.id ?? null); }
+      await reload();
+    } catch (e: any) { setErr(e?.message || String(e)); } finally { setBusy(false); setArm(null); }
+  };
+  const approve = () => (ig ? call(`daily/${cur.id}/approve`, { caption: cap, collaborators: collab, user_tags: tags }, cur.id) : call(`recuts/${cur.id}/approve`, {}, cur.id));
+  const discard = (id: string, next?: string) => (arm === id ? call(`recuts/${id}/discard`, {}, next) : setArm(id));
+
+  if (loading && !data) return <Loading />;
+  if (!data) return <div className="p-8 text-center text-muted">{error}</div>;
+  const row = (s: any, time: string, end: any) => (
+    <li key={s.id} className="flex items-center gap-3.5">
+      <Poster id={s.id} />
+      <div className="min-w-0 flex-1"><div className="truncate font-medium"><bdi>{s.title}</bdi></div><div className="text-[12.5px] text-muted">{time}</div></div>
+      {end}
+    </li>
+  );
+  const round = "shrink-0 rounded-full p-2 text-muted hover:bg-surface2 hover:text-fg";
+
+  return (
+    <div className="mx-auto w-full max-w-[1180px] px-4 pb-10 pt-1 md:px-7">
+      {cur ? (
+        <section className="grid items-start gap-6 md:grid-cols-[minmax(0,min(40vw,calc((100vh-110px)*9/16)))_minmax(0,1fr)] md:gap-12">
+          <video key={cur.id} src={file(cur.id)} controls autoPlay muted loop playsInline
+            className="mx-auto aspect-[9/16] max-h-[56vh] w-auto max-w-full rounded-[26px] bg-black md:sticky md:top-0 md:max-h-none md:w-full" />
+          <div className="min-w-0 md:pt-4">
+            <h1 className="text-[24px] font-semibold tracking-[-0.02em] md:text-[34px]">{ig ? t("Today's Reel") : t("New video for YouTube")}</h1>
+            <p className="mt-1 text-[13.5px] text-muted">
+              {ig ? t("Goes to Instagram {a}").replace("{a}", when(data.daily_next)) : t("Goes to YouTube {a}").replace("{a}", when(data.next_free))}
+              {" · "}{t("{n} s").replace("{n}", String(Math.round(cur.duration || 0)))}
+            </p>
+            {ig ? (
+              <div className="mt-5 space-y-5">
+                <textarea ref={words} dir="ltr" value={cap} onChange={(e) => setCap(e.target.value)} aria-label={t("Caption")} rows={8}
+                  className="!rounded-[18px] !border-transparent !bg-surface !p-4 !text-[14.5px] leading-[1.7]" />
+                <People label={t("Collab invites")} value={collab} onChange={setCollab} max={3} />
+                <People label={t("Tagged in the video")} value={tags} onChange={setTags} max={20} />
+              </div>
+            ) : <p className="mt-5 text-[20px] font-medium"><bdi>{cur.title}</bdi></p>}
+            <button disabled={busy} onClick={approve} className="approve mt-7 h-[60px] w-full max-w-[430px] rounded-[20px] text-[19px] font-bold disabled:opacity-60">{t("Approve")}</button>
+            {ig && collab.length > 0 && <p className="mt-2 text-[12.5px] text-muted">{t("The Collab invites go out when it is posted.")}</p>}
+            <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-[14px]">
+              <button disabled={busy} onClick={() => discard(cur.id, cur.id)} className={arm === cur.id ? "text-bad" : "text-muted hover:text-fg"}>{arm === cur.id ? t("Press again to delete this edit") : t("Not this one")}</button>
+              {cur.original?.permalink && (
+                <a href={cur.original.permalink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-muted hover:text-fg">
+                  {t("Made from a Reel with {n} views").replace("{n}", fmt(cur.original.instagram_views))}<ExternalLink size={14} /></a>
+              )}
+            </div>
+            {err && <p className="mt-3 text-[13px] text-bad" dir="auto">{err}</p>}
+            {cur.error && <p className="mt-3 text-[13px] text-warn" dir="auto">{cur.error}</p>}
+            {list.length > 1 && (
+              <div className="noscroll -mx-1 mt-7 flex gap-2.5 overflow-x-auto p-1.5">
+                {list.map((s) => (
+                  <button key={s.id} onClick={() => setSel(s.id)} aria-label={s.title} aria-pressed={s.id === cur.id}
+                    className={`shrink-0 overflow-hidden rounded-[13px] transition-opacity ${s.id === cur.id ? "ring-2 ring-fg ring-offset-2 ring-offset-bg" : "opacity-55 hover:opacity-100"}`}>
+                    <video src={`${file(s.id)}#t=0.1`} preload="metadata" muted playsInline className="h-[104px] w-[58px] bg-surface2 object-cover" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      ) : (
+        <section className="flex min-h-[40vh] flex-col justify-center">
+          <h1 className="text-[32px] font-semibold tracking-[-0.02em] md:text-[46px]">{t("Nothing waits for you")}</h1>
+          <p className="mt-3 text-[15px] text-muted">{t("The next edits are being made from your Reels.")}</p>
+        </section>
+      )}
+
+      {!data.autopilot && <p className="mt-8 rounded-[14px] bg-warn/12 px-4 py-3 text-[13.5px] text-warn">{t("Autopilot is off: approved edits wait.")}</p>}
+
+      {!!data.daily_line.length && (
+        <section className="mt-12">
+          <h2 className="mb-3 text-[17px] font-semibold">{t("Approved for Instagram")}</h2>
+          <ul className="grid gap-x-10 gap-y-3 md:grid-cols-2">
+            {data.daily_line.map((s: any) => row(s, when(s.goes_up_at), <button disabled={busy} onClick={() => call(`daily/${s.id}/unapprove`, {})} title={t("Take back")} aria-label={t("Take back")} className={round}><X size={16} /></button>))}
+          </ul>
+        </section>
+      )}
+
+      <section className="mt-12 grid gap-10 md:grid-cols-2">
+        <div>
+          <h2 className="text-[17px] font-semibold">{t("In line for YouTube")}</h2>
+          <p className="mb-3 text-[12.5px] text-muted">{data.auto ? t("These go up by themselves.") : t("Approve something and it shows here with its time.")}</p>
+          <ul className="space-y-3">
+            {data.line.map((s: any) => row(s, when(s.goes_up_at), s.status !== "ready" ? null : s.approved_at && !data.auto
+              ? <button disabled={busy} onClick={() => call(`recuts/${s.id}/unapprove`, {})} title={t("Take back")} aria-label={t("Take back")} className={round}><X size={16} /></button>
+              : <button disabled={busy} onClick={() => discard(s.id)} className={`shrink-0 text-[12.5px] ${arm === s.id ? "text-bad" : "text-muted hover:text-fg"}`}>{arm === s.id ? t("Press again to delete this edit") : t("Not this one")}</button>))}
+          </ul>
+        </div>
+        <div>
+          <h2 className="mb-3 text-[17px] font-semibold">{t("Published")}</h2>
+          <ul className="space-y-3">
+            {data.published.slice(0, 5).map((s: any) => row(s, `${s.target === "instagram" ? t("Instagram") : t("YouTube")} · ${when(s.published_at)}`,
+              s.url && <a href={s.url} target="_blank" rel="noreferrer" aria-label={s.title} className={round}><ExternalLink size={15} /></a>))}
+          </ul>
+        </div>
+      </section>
+
+      <section className="mt-12 border-t border-line/60 pt-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-3 text-[13.5px]">
+          <span>{t("Reels studied")} <b className="num"><bdi>{t("{n} of {a}").replace("{n}", data.analyzed).replace("{a}", data.total)}</bdi></b></span>
+          <span className="text-muted">{t("Same footage found")} <b className="num text-fg">{data.same_footage}</b></span>
+          <span className="text-muted">{t("Uploads in 24 hours")} <b className="num text-fg"><bdi>{t("{n} of {a}").replace("{n}", data.uploads_24h).replace("{a}", data.uploads_max)}</bdi></b></span>
+        </div>
+        <div className="mt-3 h-[6px] overflow-hidden rounded-full bg-surface2"><div className="heat h-full rounded-full transition-[width] duration-700" style={{ width: `${data.total ? (100 * data.analyzed) / data.total : 0}%` }} /></div>
+      </section>
+    </div>
+  );
+}

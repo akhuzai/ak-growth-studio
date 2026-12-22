@@ -210,14 +210,16 @@ DEFAULT_SCHEDULES = [
     ("brain_learn", "brain_learn", 24 * 3600, 3),  # v3: outcomes -> lessons for approval, like speed recovery
     ("plan_generate", "plan_generate", 24 * 3600, 2),
     ("studio_analyze", "studio_analyze", 30 * 60, 2),  # video editor: a few Reels per run, cached ones skipped
-    ("studio_recut", "studio_recut", 24 * 3600, 2),    # video editor: new Shorts drafts once a day
-    ("studio_rescue", "studio_rescue", 24 * 3600, 2),  # video editor: new edits of Reels whose Short got no views (max 2/day)
+    ("studio_recut", "studio_recut", 12 * 3600, 2),    # video editor: new Shorts drafts while fewer than 8 wait
+    ("studio_rescue", "studio_rescue", 6 * 3600, 2),   # video editor: new edits of Reels whose Short got no views (max 4/day)
+    ("studio_queue", "studio_queue", 10 * 60, 4),      # YouTube edits go up at the next free time
+    ("studio_daily", "studio_daily", 3 * 3600, 3),     # one Reel a day for Instagram, waiting for his approval
     ("monthly_report", "report_generate", 30 * 24 * 3600, 1),
 ]
 
 
 # Older defaults moved to new ones; a row still on the old default is updated once.
-_OLD_DEFAULT_INTERVALS = {"comment_sync": 2 * 60}
+_OLD_DEFAULT_INTERVALS = {"comment_sync": 2 * 60, "studio_recut": 24 * 3600, "studio_rescue": 24 * 3600}
 
 
 def ensure_schedules(db: Session) -> None:

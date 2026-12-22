@@ -1,5 +1,10 @@
 # Project status — 2026-11-28
 
+## Now (2026-12-22)
+Daily Instagram Reel, automatic YouTube line, duplicate detection and the "Titanium" interface are built and tested; they reach the Mac through
+the Developer page (one approval). Owner's rules: Instagram = real footage only and his approval for every video; YouTube = everything, by
+itself; text only in the first seconds. Photo tags on old posts are not available from the API, so only caption credits are learned.
+
 ## Summary
 The application is built end to end: backend service, 24-agent scheduler, web/PWA UI, desktop shell and sidecar, CI and release workflows, and documentation. 105 automated tests (CI for 2.0.7) on Windows, macOS and Linux (GitHub Actions), run against a **mocked** Meta API with real media processing. The UI was verified in a real browser. A Linux `.deb` was built to validate packaging.
 

@@ -23,7 +23,7 @@ def _add(db, data, sha=None, **kw):
     return edits.add(db, transport=httpx.MockTransport(h), **a), seen
 
 
-def test_import_is_pinned_checked_and_never_auto_published(db, cfg, tmp_path):
+def test_import_is_pinned_checked_and_only_goes_up_with_his_youtube_switch(db, cfg, tmp_path):
     data = _video(tmp_path / "v.mp4").read_bytes()
     side, seen = _add(db, data)
     assert seen == [f"https://raw.githubusercontent.com/akhuzai/ak-growth-studio/{C}/x.mp4"]
@@ -31,9 +31,10 @@ def test_import_is_pinned_checked_and_never_auto_published(db, cfg, tmp_path):
     with pytest.raises(ValueError, match="passed QC"):
         recut.request_publish(db, side["id"], owner=True)
     recut.save({**side, "status": "ready"})
-    settings.set_(db, recut.K_AUTO, True)
+    assert recut.auto_due(db) == []                      # his switch is off
+    settings.set_(db, recut.K_AUTO, True)                # 2026-12-22: "everything on YouTube by yourself"
     settings.set_(db, recut.K_PER_DAY, 5)
-    assert recut.auto_due(db) == []
+    assert [s["id"] for s in recut.auto_due(db)] == [side["id"]]
     again, seen = _add(db, data)
     assert again["existing"] and not seen
 

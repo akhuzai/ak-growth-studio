@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from .. import activity, settings
 from ..jobs.core import enqueue
 from ..models import Media
-from ..studio import edits, recut, rescue, service
+from ..studio import daily, edits, factory, recut, rescue, service
 from ..security.core import PathNotAllowed, safe_resolve
 from .deps import Auth, get_db
 
@@ -24,7 +24,9 @@ router = APIRouter(prefix="/api/studio", dependencies=[Auth])
 def _public(side: dict) -> dict:
     out = {k: side.get(k) for k in ("id", "series", "car", "created_at", "updated_at", "width", "height", "duration",
                                      "sources", "estimate", "estimate_note", "title", "description", "tags", "status",
-                                     "qc", "video_id", "url", "published_at", "error", "media_id", "original", "difference", "loop")}
+                                     "qc", "video_id", "url", "published_at", "error", "media_id", "original", "difference", "loop",
+                                     "approved_at", "goes_up_at",
+                                     "caption", "collaborators", "user_tags", "target")}
     out["file_name"] = (side.get("file") or "").rsplit("/", 1)[-1] or None
     return out
 
@@ -91,7 +93,7 @@ class RescueBody(BaseModel):
 def rescue_make(body: RescueBody | None = None, db: Session = Depends(get_db)):
     mid = body.media_id if body else None
     if not rescue.room_today():
-        raise HTTPException(400, f"{rescue.MAX_PER_DAY} rescue drafts were already made today")
+        raise HTTPException(400, "Enough new edits are waiting or were made today")
     if mid is not None and not any(c["media_id"] == mid for c in rescue.candidates(db, include_refused=True)["items"]):
         raise HTTPException(400, "This Reel is not a rescue candidate")
     enqueue(db, "studio_rescue", {"media_id": mid} if mid is not None else {}, priority=4,
@@ -156,6 +158,52 @@ def import_edit(body: EditBody, db: Session = Depends(get_db)):
         raise HTTPException(400, str(e)) from e
     except httpx.HTTPError as e:
         raise HTTPException(502, f"download failed: {e}") from e
+
+
+@router.get("/desk")
+def desk(db: Session = Depends(get_db)):
+    out = factory.desk(db)
+    return {**out, **{k: [_public(s) for s in out[k]] for k in ("daily", "daily_line", "waiting", "line", "published")}}
+
+
+class DailyBody(BaseModel):
+    caption: str
+    collaborators: list[str] = []
+    user_tags: list[str] = []
+
+
+@router.post("/daily/{rid}/approve")
+def approve_daily(rid: str, body: DailyBody, db: Session = Depends(get_db)):
+    """The owner's approval of one Instagram Reel, with this caption and these people."""
+    try:
+        return _public(daily.approve(db, rid, **body.model_dump()))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/daily/{rid}/unapprove")
+def unapprove_daily(rid: str, db: Session = Depends(get_db)):
+    try:
+        return _public(daily.take_back(db, rid))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/recuts/{rid}/approve")
+def approve(rid: str, db: Session = Depends(get_db)):
+    """The owner's approval: it goes up by itself at the next free time."""
+    try:
+        return _public(factory.approve(db, rid))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/recuts/{rid}/unapprove")
+def unapprove(rid: str, db: Session = Depends(get_db)):
+    try:
+        return _public(factory.unapprove(db, rid))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 @router.post("/recuts/{rid}/publish")
