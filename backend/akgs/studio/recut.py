@@ -27,7 +27,7 @@ from .. import activity, settings
 from ..config import get_config
 from ..media import probe as P
 from ..models import LocalAsset, Media, utcnow
-from . import opening, qc, score
+from . import logo, opening, qc, score
 
 SERIES = {
     "engine_sound": {"title": "Pure engine sound 🔊", "kinds": ("rev", "flyby", "highlight"), "key": "sound"},
@@ -229,7 +229,7 @@ def _label_png(text: str, out: Path, width: int) -> Path:
     return out
 
 
-def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 1920, first_line: str = "") -> Path:
+def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 1920, first_line: str = "", mark: bool = False) -> Path:
     cmd = [P.ffmpeg_bin(), "-v", "error", "-y"]
     # whole frames only, so picture and sound of every clip have exactly the same length (no drift at the cuts)
     frames = [max(1, round((c["out"] - c["in"]) * FPS)) for c in clips]
@@ -268,11 +268,16 @@ def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 192
             last = f"o{i}"
             extra += 1
         t += d
+    if mark:                                               # the Insta360 word, where his camera app puts it
+        cmd += ["-i", str(logo.png())]
+        filters.append(f"[{extra}:v]scale={round(width * logo.W)}:-1[mk];[{last}][mk]overlay=x={round(width * logo.X)}:y={round(height * logo.Y)}[om]")
+        last = "om"
+        extra += 1
     if first_line:                                         # his words for the first seconds, then nothing more
         cmd += ["-loop", "1", "-framerate", str(FPS), "-t", str(opening.SECONDS), "-i",
                 str(opening.png(first_line, out.with_suffix(".label_open.png"), width))]
         filters.append(f"[{extra}:v]format=rgba,fade=t=out:st={opening.SECONDS - opening.FADE}:d={opening.FADE}:alpha=1[op];"
-                       f"[{last}][op]overlay=x=(W-w)/2:y=H*0.16:eof_action=pass:enable='lt(t,{opening.SECONDS})'[ov]")
+                       f"[{last}][op]overlay=x=(W-w)/2:y=H*0.19:eof_action=pass:enable='lt(t,{opening.SECONDS})'[ov]")
         last = "ov"
     cmd += ["-filter_complex", ";".join(filters), "-map", f"[{last}]", "-map", "[ao]", "-c:v", "libx264",
             "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "192k",

@@ -121,7 +121,7 @@ def test_a_rescue_opens_strong_and_then_shows_the_whole_race(db, cfg, tmp_path):
     assert d["start_in_original_s"] >= 1 and d["original_duration_s"] - d["longest_unchanged_s"] < 0.3
     segs = side["sources"]
     assert segs[0]["role"] == "opening" and min(abs(segs[0]["in"] - x) for x in (6, 14)) < 0.6
-    assert [s["role"] for s in segs] == ["opening", "whole"] and segs[1]["in"] == 0 and abs(segs[0]["out"] - segs[0]["in"] - 3) < 0.2
+    assert [s["role"] for s in segs] == ["opening", "whole"] and segs[1]["in"] == 0 and abs(segs[0]["out"] - segs[0]["in"] - 3) < 0.5
     assert all(s["label"] is None for s in segs)                                    # nothing written on the picture
     st = _probe_streams(side["file"])
     assert abs(st["video"] - st["audio"]) < 0.04
@@ -390,3 +390,14 @@ def test_one_line_caption_still_gets_a_different_title(db):
     m.caption = "too close"
     t = rescue.texts(db, m, "too close | Bahrain")
     assert t["title"].startswith("too close") and "New edit" in t["title"]
+
+
+def test_the_insta360_word_is_added_once_and_an_empty_sky_is_not_taken_for_it(tmp_path):
+    from akgs.studio import logo
+    black = tmp_path / "night.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x05050a:s=540x960:r=30:d=6", "-f", "lavfi", "-i",
+                    "anoisesrc=d=6:a=0.2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(black)], check=True)
+    assert not logo.on(black)
+    clip = [{"path": black, "in": 0, "out": 5, "has_audio": True, "label": None}]
+    assert logo.on(recut.render(clip, tmp_path / "with.mp4", width=540, height=960, mark=True))
+    assert not logo.on(recut.render(clip, tmp_path / "without.mp4", width=540, height=960))

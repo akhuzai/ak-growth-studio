@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from .. import activity, settings
 from ..media import probe as P
 from ..models import Media, utcnow
-from . import moments, opening, qc, recut, score
+from . import logo, moments, opening, qc, recut, score
 
 SERIES = "rescue"
 MAX_VIEWS = 50
@@ -270,7 +270,7 @@ def make(db: Session, cand: dict, *, width: int = 1080, height: int = 1920, clie
     rid = hashlib.sha1(sig.encode()).hexdigest()[:16]
     out = recut.recuts_dir() / f"{rid}.mp4"
     first_line = opening.line(recut._first_line(m.caption), sound=clips[0]["kind"] in ("rev", "flyby", "highlight"))
-    recut.render(clips, out, width=width, height=height, first_line=first_line)
+    recut.render(clips, out, width=width, height=height, first_line=first_line, mark=not logo.on(path))
     diff, checks = difference(out, path, pl)
     bad = [f"{n}: {d}" for n, ok, d in checks if not ok]
     if bad:

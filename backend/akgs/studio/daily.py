@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from .. import activity, settings
 from ..media import probe as P
 from ..models import LocalAsset, Media, PublishItem, utcnow
-from . import dupes, moments, qc, recut, rescue, score
+from . import dupes, logo, moments, qc, recut, rescue, score
 
 SERIES = "daily"
 MAX_PARTNERS = 3               # resumable upload: "up to 3 Instagram usernames" (Meta docs, 2026-12)
@@ -224,7 +224,7 @@ def make(db: Session, m: Media, rows: list[Media], *, client=None, acct_id: str 
               "label": None, "car_source": None, "caption": recut._first_line(m.caption)} for s in pl["segments"]]
     rid = hashlib.sha1(json.dumps([SERIES, m.id, width, [(c["in"], c["out"]) for c in clips]]).encode()).hexdigest()[:16]
     out = recut.recuts_dir() / f"{rid}.mp4"
-    recut.render(clips, out, width=width, height=height)
+    recut.render(clips, out, width=width, height=height, mark=not logo.on(path))
     diff, checks = rescue.difference(out, path, pl)
     bad = [f"{n}: {d}" for n, ok, d in checks if not ok]
     if bad:

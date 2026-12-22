@@ -1,6 +1,10 @@
 # Changelog
 
 
+## Update (22 Dec 2026): Insta360 word on every edit
+- Daily Reels, trial versions and new YouTube edits get the Insta360 word when the source does not already show it (checked on 19 of his Reels by eye: 5 have it, all 5 found, none of the others).
+- New edit format: three strong seconds, then the whole clip uncut.
+
 ## 2026-12-22 - Trial Reels tests
 - **Same Reel, two to five openings, as Trial Reels** (`studio/trials.py`): one card, one approval; same caption; one an hour; compared at the same age (24 h, at the latest 72 h).
   When Instagram does not confirm the first one as a trial, the others are cancelled and trials stop.

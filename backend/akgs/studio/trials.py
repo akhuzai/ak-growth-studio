@@ -20,7 +20,7 @@ from .. import activity, settings
 from ..ig import onelink
 from ..media import probe as P
 from ..models import LocalAsset, Media, PublishItem, utcnow
-from . import daily, moments, qc, recut, rescue, score
+from . import daily, logo, moments, qc, recut, rescue, score
 
 SERIES, KIND = "trial", "trials"
 MOST, LEAST = 5, 2
@@ -62,7 +62,7 @@ def build(db: Session, side: dict, *, client=None) -> list[dict]:
                   "car_source": None, "caption": recut._first_line(m.caption)} for s in pl["segments"]]
         rid = hashlib.sha1(json.dumps([SERIES, m.id, side["width"], [(c["in"], c["out"]) for c in clips]]).encode()).hexdigest()[:16]
         out = recut.recuts_dir() / f"{rid}.mp4"
-        recut.render(clips, out, width=side["width"], height=side["height"])
+        recut.render(clips, out, width=side["width"], height=side["height"], mark=not logo.on(path))
         diff, checks = rescue.difference(out, path, pl)
         look = rescue._opening(out)
         same = any(float(np.abs(look[:n] - o[:n]).mean()) < rescue.OPENING_DIFF for o in looks if (n := min(len(look), len(o))))
