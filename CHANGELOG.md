@@ -15,6 +15,7 @@
   before analysis; a recut on the channel is no longer taken for the YouTube copy of a new Reel (inventory.py).
 
 ## Hot patch 2026-12-22
+- Save one of your own Reels to Movies/AK Reels (official API copy, never overwrites): POST /api/studio/reels/{id}/save.
 - Video editor: an always-loud onboard now gets 'highlight' moments measured against itself (41 of 54 analysed Reels had only 'calm', so no recut or rescue was ever made). Checked on two real 4K files. 10 Reels per analysis run (was 3).
 - Editor page: watch, publish or discard new edits (GET /api/studio/recuts/{id}/file).
 - YouTube uploads are paced: older Reels one at a time (150 min apart, 07-20 Bahrain, under 6 in 24 h) and nothing goes up as the 10th+ video of 24 h. Measured on his channel: 142 Shorts uploaded after 10+ others in 24 h have a median of 6-12 views (correlation, all years).

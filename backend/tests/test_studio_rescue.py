@@ -363,3 +363,20 @@ def test_draft_file_is_served_only_from_the_recuts_folder(client, tmp_path):
     recut.save({"id": "0123456789abcdef", "file": str(out), "status": "ready"})
     assert client.get("/api/studio/recuts/0123456789abcdef/file").status_code == 403
     assert client.get("/api/studio/recuts/0000000000000000/file").status_code == 404
+
+
+def test_owner_can_save_his_reel_to_movies_without_overwriting(client, db, tmp_path, monkeypatch):
+    from pathlib import Path as P
+    login(client)
+    f = tmp_path / "ig.mp4"
+    f.write_bytes(b"reel")
+    m = _reel(db, 1, 900, path=f)
+    db.commit()
+    (tmp_path / "Movies").mkdir()
+    monkeypatch.setattr(P, "home", lambda: tmp_path)
+    r = client.post(f"/api/studio/reels/{m.id}/save")
+    out = tmp_path / "Movies" / "AK Reels" / f"reel_{m.id}.mp4"
+    assert r.status_code == 200 and out.read_bytes() == b"reel"
+    out.write_bytes(b"mine")
+    assert client.post(f"/api/studio/reels/{m.id}/save").status_code == 200 and out.read_bytes() == b"mine"
+    assert client.post("/api/studio/reels/99999/save").status_code == 404

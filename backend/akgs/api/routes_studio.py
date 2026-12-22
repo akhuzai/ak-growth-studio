@@ -2,6 +2,9 @@
 Owner-only (session + CSRF), like the cross-post routes. Publishing only queues the editor's studio_publish job."""
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -9,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from .. import activity, settings
 from ..jobs.core import enqueue
+from ..models import Media
 from ..studio import recut, rescue, service
 from ..security.core import PathNotAllowed, safe_resolve
 from .deps import Auth, get_db
@@ -107,6 +111,30 @@ def recut_file(rid: str):
     if not p.is_file():
         raise HTTPException(404, "the file is gone")
     return FileResponse(p, media_type="video/mp4", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.post("/reels/{media_id}/save")
+def save_reel(media_id: int, db: Session = Depends(get_db)):
+    """Owner asked for one of his own Reels as a file: a copy from the official API goes to Movies/AK Reels.
+    Never overwrites and never publishes; that folder is not watched, so it is not imported again."""
+    from ..crosspost import core as xp
+    m = db.get(Media, media_id)
+    if m is None or not xp.is_reel(m):
+        raise HTTPException(404, "no such Reel")
+    try:
+        path, source, note = xp.source_file(db, m)
+    except (xp.NoFile, xp.PublishError) as e:
+        raise HTTPException(400, str(e)) from e
+    home = Path.home()
+    base = next((home / n for n in ("Movies", "Videos") if (home / n).is_dir()), home) / "AK Reels"
+    base.mkdir(parents=True, exist_ok=True)
+    out = base / f"reel_{m.id}{path.suffix.lower() or '.mp4'}"
+    if not out.exists():
+        tmp = out.with_suffix(".part")
+        shutil.copyfile(path, tmp)
+        tmp.replace(out)
+    activity.log(db, "editor", "Reel saved to the owner's Movies folder", "ok", evidence={"media_id": m.id, "source": source})
+    return {"path": str(out), "source": source, "note": note, "size": out.stat().st_size}
 
 
 @router.post("/recuts/{rid}/publish")
