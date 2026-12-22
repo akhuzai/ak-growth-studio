@@ -379,9 +379,12 @@ class _Index:
 
 
 def _index(inv: dict) -> _Index:
-    key = (inv.get("at"), len(inv.get("videos") or []), id(inv), _CACHE["ver"])
+    # the editor's own recuts are new edits: a new Reel of the same length must not be taken for one of them
+    from ..studio.recut import published_ids
+    own = published_ids()
+    key = (inv.get("at"), len(inv.get("videos") or []), id(inv), _CACHE["ver"], own)
     if _IDX["key"] != key:
-        _IDX.update(key=key, idx=_Index(inv.get("videos") or []))
+        _IDX.update(key=key, idx=_Index([v for v in inv.get("videos") or [] if v.get("id") not in own]))
     return _IDX["idx"]
 
 

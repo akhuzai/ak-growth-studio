@@ -211,6 +211,7 @@ DEFAULT_SCHEDULES = [
     ("plan_generate", "plan_generate", 24 * 3600, 2),
     ("studio_analyze", "studio_analyze", 30 * 60, 2),  # video editor: a few Reels per run, cached ones skipped
     ("studio_recut", "studio_recut", 24 * 3600, 2),    # video editor: new Shorts drafts once a day
+    ("studio_rescue", "studio_rescue", 24 * 3600, 2),  # video editor: new edits of Reels whose Short got no views (max 2/day)
     ("monthly_report", "report_generate", 30 * 24 * 3600, 1),
 ]
 

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from .. import activity, settings
 from ..jobs.core import enqueue
-from ..studio import recut, service
+from ..studio import recut, rescue, service
 from .deps import Auth, get_db
 
 router = APIRouter(prefix="/api/studio", dependencies=[Auth])
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/studio", dependencies=[Auth])
 def _public(side: dict) -> dict:
     out = {k: side.get(k) for k in ("id", "series", "car", "created_at", "updated_at", "width", "height", "duration",
                                      "sources", "estimate", "estimate_note", "title", "description", "tags", "status",
-                                     "qc", "video_id", "url", "published_at", "error")}
+                                     "qc", "video_id", "url", "published_at", "error", "media_id", "original", "difference", "loop")}
     out["file_name"] = (side.get("file") or "").rsplit("/", 1)[-1] or None
     return out
 
@@ -66,6 +66,30 @@ def make(body: MakeBody, db: Session = Depends(get_db)):
     enqueue(db, "studio_recut", {"series": body.series, "car": (body.car or "").strip() or None}, priority=4,
             dedupe_key=f"studio_recut:{body.series}:{(body.car or '').lower()}", trigger="owner")
     activity.log(db, "editor", "Owner asked for a new recut", "ok", evidence={"series": body.series, "car": body.car})
+    return {"queued": True}
+
+
+@router.get("/rescue")
+def rescue_list(limit: int = 50, db: Session = Depends(get_db)):
+    out = rescue.overview(db, max(1, min(500, limit)))
+    out["drafts"] = [_public(s) for s in rescue.drafts()]
+    return out
+
+
+class RescueBody(BaseModel):
+    media_id: int | None = None
+
+
+@router.post("/rescue/make")
+def rescue_make(body: RescueBody | None = None, db: Session = Depends(get_db)):
+    mid = body.media_id if body else None
+    if not rescue.room_today():
+        raise HTTPException(400, f"{rescue.MAX_PER_DAY} rescue drafts were already made today")
+    if mid is not None and not any(c["media_id"] == mid for c in rescue.candidates(db, include_refused=True)["items"]):
+        raise HTTPException(400, "This Reel is not a rescue candidate")
+    enqueue(db, "studio_rescue", {"media_id": mid} if mid is not None else {}, priority=4,
+            dedupe_key=f"studio_rescue:{mid or 'next'}", trigger="owner")
+    activity.log(db, "editor", "Owner asked for a rescue edit", "ok", evidence={"media_id": mid})
     return {"queued": True}
 
 

@@ -15,6 +15,8 @@ See IMPLEMENTATION_PLAN.md (phases 1–7). Highlights:
 - Backups with verified restore and migration bundles. Webhook relay. LAN, QR, mDNS and HTTPS.
 
 ## Current task (handoff)
+2026-12-22 (branch agent/rescue, not merged): **Rescue edits** (`studio/rescue.py`, `/api/studio/rescue`): new edits of strong Reels whose Short got < 50 views; backend only, no UI. Not tried on his real Reels yet. See CHANGELOG.
+
 2026-12-21 (branch agent/editor): **Video editor** (`akgs/studio/`, agent `editor`, `/api/studio`) built and tested; no UI yet. Publishing of recuts is OFF by default (`studio.auto_publish_recuts`). See CHANGELOG.
 
 2026-12-21: **Long-video factory v2** on branch agent/factory (backend only, not merged yet): themed 8-12 min landscape YouTube videos from his own Reels, Tue + Fri 18:00 Bahrain, rotation starting with Porsche GT / Ferrari / Lamborghini / GT-R / flames; QC before upload; thumbnails.set (refusal tolerated). Needs a UI card on the Cross-post page (GET /api/crosspost/youtube/long, POST /youtube/long/settings, POST /youtube/compilation {theme}). See CHANGELOG.

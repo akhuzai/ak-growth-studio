@@ -1,6 +1,19 @@
 # Changelog
 
 
+## Rescue edits (studio/rescue.py) - agent/rescue, 22 Dec 2026
+- New: `studio/rescue.py`, job `studio_rescue` (editor, daily, max 2 drafts per Bahrain day), `GET /api/studio/rescue`,
+  `POST /api/studio/rescue/make {media_id?}`. Reels whose public Short is >= 24 h old with a known count < 50 views, by
+  Instagram views, get one different 12-35 s edit from their own file: opens on the strongest moment that is not
+  already the original's opening, ends on the footage right before it (continuous loop), no text on the picture, other
+  title/description from his own words. Refused when it does not measurably differ. Publishing = the existing
+  studio_publish path and switches (off by default); it waits when `crosspost.core.upload_room` exists and says no.
+- Fixed in recuts: clicks at the cuts (12 ms fades); sound up to 0.1 s longer than the picture (whole frames, trim after
+  loudnorm); QC let silent stretches through; car label sat low in the frame and was small; Instagram-music Reels were
+  used as "original sound"; "Flames" is titled only when his caption/hashtags say so; a failed or cut-off upload is
+  looked up on the channel before any retry; the daily number is checked again at upload time; write lock released
+  before analysis; a recut on the channel is no longer taken for the YouTube copy of a new Reel (inventory.py).
+
 ## Hot patch 2026-12-22
 - YouTube: titles made only of #tags/@mentions now count as raw titles, so old videos get a real title (his own words stay).
 - Long videos: a theme whose clip lengths are not known yet is judged by his other Reels, instead of counting as 0 s and being skipped.
