@@ -166,7 +166,8 @@ def _address(p: subprocess.Popen, log: Path, name: str, size: int, wait_s: float
             url = f"{m[0]}/{name}"
             time.sleep(4)                                # the new name must exist before anyone asks for it
             try:
-                r = httpx.head(url, timeout=15, transport=TRANSPORT)
+                with httpx.Client(timeout=15, transport=TRANSPORT) as c:
+                    r = c.head(url)
                 if r.status_code == 200 and int(r.headers.get("content-length") or 0) == size:
                     return url
             except httpx.HTTPError:

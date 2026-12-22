@@ -109,13 +109,6 @@ def prepare(db: Session, *, client=None) -> dict:
         return {"prepared": 0, "waiting": settings.get(db, K_STOP)}
     if open_tests(db):
         return {"prepared": 0, "waiting": "one test at a time"}
-    if not settings.get(db, K_LINK):                              # proven on this computer before he is asked to approve anything
-        try:
-            onelink.selftest()
-        except onelink.NoLink as e:
-            return {"prepared": 0, "waiting": f"public address: {e}"[:200]}
-        settings.set_(db, K_LINK, utcnow().isoformat(timespec="seconds"))
-        db.commit()
     for side in daily.waiting()[:4]:
         if side.get("trial_tried"):
             continue
@@ -130,8 +123,21 @@ def prepare(db: Session, *, client=None) -> dict:
             continue
         recut.save({**recut.load(side["id"]), "trial": p.id, "trial_tried": utcnow().isoformat(timespec="seconds")})
         activity.log(db, "editor", f"Trial test ready: {side['title']}", "ok", result=f"{len(vs)} openings", evidence={"proposal": p.id, "versions": vs})
-        return {"prepared": len(vs)}
+        return {"prepared": len(vs), "link": check_link(db)}
     return {"prepared": 0}
+
+
+def check_link(db: Session) -> str:
+    """Does the public address work on this computer? The videos are shown to him either way; the upload waits for a working one."""
+    if settings.get(db, K_LINK):
+        return "ok"
+    db.commit()
+    try:
+        onelink.selftest()
+    except (onelink.NoLink, OSError) as e:
+        return str(e)[:200]
+    settings.set_(db, K_LINK, utcnow().isoformat(timespec="seconds"))
+    return "ok"
 
 
 def start(db: Session, p) -> str:

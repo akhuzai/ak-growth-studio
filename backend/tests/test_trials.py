@@ -117,9 +117,30 @@ def test_no_public_address_means_nothing_is_sent(db, test_card, monkeypatch):
     inbox.decide(db, test_card.id, "approved")
     ig = IG()
     from akgs.ig.graph import GraphError
+    from akgs.models import Job
+    it = db.query(PublishItem).first()
+
+    def go():
+        return publish.publish_item(db, it, client=ig, agent_actions={"publish_approved", "publish_trial_reel"}, sleep=lambda s: None)
+    assert "blocked" in go() and it.status == "pending"                                  # busy: again in 20 minutes
+    assert db.query(Job).filter(Job.dedupe_key.like("publish_execute:retry:%")).count() == 1
+    it.scheduled_for = utcnow() - timedelta(hours=7)
     with pytest.raises(GraphError):
-        publish.publish_item(db, db.query(PublishItem).first(), client=ig, agent_actions={"publish_approved", "publish_trial_reel"}, sleep=lambda s: None)
+        go()
     assert ig.sent == []
+
+
+def test_the_address_is_read_from_the_tunnel_and_checked_from_outside(tmp_path, monkeypatch):
+    monkeypatch.setattr(onelink.time, "sleep", lambda s: None)
+    log = tmp_path / "l"
+    alive = type("P", (), {"poll": lambda self: None})()
+    log.write_text("INF |  https://a-b-c.trycloudflare.com  |\nINF Registered tunnel connection connIndex=0")
+    asked = []
+    monkeypatch.setattr(onelink, "TRANSPORT", httpx.MockTransport(lambda r: asked.append(str(r.url)) or httpx.Response(200, headers={"content-length": "9"})))
+    assert onelink._address(alive, log, "x.mp4", 9, 5) == "https://a-b-c.trycloudflare.com/x.mp4" and asked == ["https://a-b-c.trycloudflare.com/x.mp4"]
+    log.write_text("quick tunnel provisioning failed with status 429:")
+    with pytest.raises(onelink.NoLink, match="429"):
+        onelink._address(type("P", (), {"poll": lambda self: 1})(), log, "x.mp4", 9, 5)
 
 
 def test_the_link_serves_one_file_and_nothing_else(tmp_path):

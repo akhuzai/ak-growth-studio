@@ -242,7 +242,15 @@ def _publish_trial(db: Session, item: PublishItem, asset: LocalAsset, path: Path
             db.commit()
             _wait_container(client, item.container_id, sleep=sleep)
         pub = client.post(f"{acct.ig_user_id}/media_publish", creation_id=item.container_id)
-    except (onelink.NoLink, RuntimeError, OSError) as e:
+    except onelink.NoLink as e:                                    # the free service is busy: nothing was sent, so try again later
+        if utcnow() - (item.scheduled_for or utcnow()) > timedelta(hours=6):
+            raise GraphError(str(e)[:300], kind="error") from e
+        from ..jobs.core import enqueue
+        item.status, item.error = "pending", f"waiting for the link: {e}"[:300]
+        at = utcnow() + timedelta(minutes=20)
+        enqueue(db, "publish_execute", {}, priority=6, dedupe_key=f"publish_execute:retry:{item.id}:{at:%H%M}", run_after=at, trigger="schedule")
+        return {"blocked": [item.error]}
+    except (RuntimeError, OSError) as e:
         raise GraphError(str(e)[:300], kind="error") from e
     finally:
         PROGRESS.pop(item.id, None)
