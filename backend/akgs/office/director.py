@@ -63,7 +63,8 @@ def scorecard(db: Session) -> list[dict]:
                 a["err"] = (j.error or "")[:160]
                 a["failed6"] += j.finished_at >= six
     logged = {x for (x,) in db.query(ActivityLog.agent).filter(ActivityLog.ts >= day, ActivityLog.status == "ok").distinct()}
-    out = []
+    from .results import impact
+    worth, out = impact(db), []
     for k, sp in AGENTS.items():
         a = s[k]
         if a["failed6"] >= 3 and a["failed6"] * 2 >= a["done"]:
@@ -80,7 +81,8 @@ def scorecard(db: Session) -> list[dict]:
             st, note = "quiet", "ما في شي جديد اليوم"
         else:
             st, note = "new", "للحين ما بدأ"
-        out.append({"key": k, "title": sp.title, "does": sp.responsibilities, "status": st, "note": note, "output_24h": a["out"], "output_7d": a["week"],
+        out.append({"key": k, "title": sp.title, "does": sp.responsibilities, "quality": (worth.get(k) or {}).get("quality"), "quality_why": (worth.get(k) or {}).get("why"),
+                    "ok_rate": round(100 * a["done"] / (a["done"] + a["failed"])) if a["done"] + a["failed"] else None, "status": st, "note": note, "output_24h": a["out"], "output_7d": a["week"],
                     "done_24h": a["done"], "failed_24h": a["failed"], "last_output": a["last"].isoformat() + "Z" if a["last"] else None})
     return out
 
@@ -91,15 +93,15 @@ GAPS = [
     ("story", lambda db: _no_stories(db), "مخطط السلاسل",
      "Find one Reel concept of his that clearly beat his usual (why_reels_win, find_reels, reel) and turn it into a series of three connected videos he can film: "
      "a title for the series, and for each part the car type, the angle and the English first line. Bring it as one idea proposal with the numbers behind it.",
-     ["why_reels_win", "find_reels", "reel", "comments", "search_memory", "propose"], 72, "ما في أحد يحول الريل الناجح إلى سلسلة"),
+     ["why_reels_win", "find_reels", "reel", "comments", "search_memory", "propose"], 72, "ما في أحد يحول الريل الناجح إلى سلسلة", {"metric": "approved", "target": 3}),
     ("rival", lambda db: any((c.data or {}).get("outliers") for c in db.query(Competitor)), "محلل المنافسين",
      "Look at the exploded posts of similar accounts (market). Pick the one whose idea fits his footage, find his own closest Reel (find_reels), and either start a new edit "
      "from his Reel or propose how to film his own version. Never copy the other video. Say which post inspired it and how many times above normal it was.",
-     ["market", "find_reels", "reel", "search_memory", "propose", "make_edit", "make_compilation"], 48, "المنافسين عندهم بوستات تنفجر ومحد يترجمها لشغلك"),
+     ["market", "find_reels", "reel", "search_memory", "propose", "make_edit", "make_compilation"], 48, "المنافسين عندهم بوستات تنفجر ومحد يترجمها لشغلك", {"metric": "approved", "target": 4}),
     ("youtube", lambda db: _youtube_weak(db), "مسؤول نمو يوتيوب",
      "His YouTube channel gets far fewer views than Instagram from the same footage. Each round: check numbers and what his strong Reels have in common, then start one new edit for "
      "YouTube from a strong Reel (make_edit for youtube) or one compilation, or remember one measured lesson. Do not start more than one edit per round.",
-     ["numbers", "why_reels_win", "market", "find_reels", "make_edit", "make_compilation", "remember"], 24, "يوتيوب ياخذ مشاهدات أقل بوايد من الانستا"),
+     ["numbers", "why_reels_win", "market", "find_reels", "make_edit", "make_compilation", "remember"], 24, "يوتيوب ياخذ مشاهدات أقل بوايد من الانستا", {"metric": "edits_ready", "target": 12}),
 ]
 
 
@@ -114,15 +116,25 @@ def _youtube_weak(db: Session) -> bool:
 
 def close_gaps(db: Session) -> list[dict]:
     acts, seen = [], dict(settings.get(db, "office.gaps") or {})
-    for key, real, title, mission, ts, hours, why in GAPS:
+    for key, real, title, mission, ts, hours, why, goal in GAPS:
         if key in seen or not real(db):
             continue
-        e = tools.hire(db, title, mission, ts, hours, why)
+        e = tools.hire(db, title, mission, ts, hours, why, goal)
         if e is None:
             continue
         seen[key] = utcnow().isoformat(timespec="seconds")
         acts.append({"do": "hired", "who": title, "why": why})
     settings.set_(db, "office.gaps", seen)
+    from .results import METRICS, measure
+    goals = {g[2]: g[7] for g in GAPS}
+    for e in db.query(Employee).filter(Employee.status == "active", Employee.goal.is_(None)):
+        e.goal = goals.get(e.title)                                  # hired before goals existed
+    # a goal is judged after 30 days: far below it means the job is not worth the time
+    for e in db.query(Employee).filter(Employee.status == "active", Employee.created_at < utcnow() - timedelta(days=30)):
+        got, want = measure(db, e), (e.goal or {}).get("target") or 0
+        if want and got < 0.3 * want:
+            e.status = "dismissed"
+            acts.append({"do": "dismissed", "who": e.title, "why": f"هدفه {want} {METRICS.get(e.goal['metric'], '')}، وحقق {got:g}"})
     # let go: ten rounds, nothing useful
     for e in db.query(Employee).filter(Employee.status == "active", Employee.runs >= 10):
         if e.useful / e.runs < 0.15:

@@ -32,6 +32,9 @@ CARS = re.compile(r"\b(car|cars|turbo|race|racing|drag|drift|track|exhaust|porsc
 
 
 # --------------------------------------------------------------------------- why do Reels win
+SOUND = {"kind", "early", "short", "mid", "long"}                 # traits that only an analysed Reel can have
+
+
 def _views(db: Session) -> dict[int, float]:
     return {i: v for i, v in score.Context(db, db.query(Media).filter(Media.media_type == "VIDEO", Media.is_story.is_(False)).all()).views.items() if v}
 
@@ -94,11 +97,13 @@ def why(db: Session) -> dict:
         for k, s in traits(db, m).items():
             has.setdefault(k, []).append(i)
             text[k] = s
+    # his strongest Reels were analysed first: a trait taken from the analysis is only compared with other analysed Reels
+    seen = [bool(((m.features or {}).get("moments") or {}).get("duration")) for m, _l in rows]
     y, rnd, found = [x for _m, x in rows], random.Random(5), []
     for k, idx in has.items():
         a = [y[i] for i in idx]
         inside = set(idx)
-        b = [y[i] for i in range(len(y)) if i not in inside]
+        b = [y[i] for i in range(len(y)) if i not in inside and (seen[i] or k.split(":")[0] not in SOUND)]
         if len(a) < 10 or len(b) < 10:
             continue
         diff = median(a) - median(b)

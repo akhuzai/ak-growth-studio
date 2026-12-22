@@ -37,16 +37,21 @@ export default function Company() {
                 <button onClick={async () => { await post(`/api/office/staff/${e.id}/dismiss`); c.reload(); }} aria-label={t("Let go")} title={t("Let go")} className="p-1 text-muted hover:text-fg"><X size={15} /></button></div>
               <p className="mt-1 text-[13px] text-muted">{e.why}</p>
               {e.last && <p className="mt-2 text-[13.5px]">{e.last}</p>}
+              {e.goal && <div className="mt-2 text-[13px]"><span className="text-muted">{t("Goal")}:</span> {e.goal.label} <bdi className="num">{e.goal.now} / {e.goal.target}</bdi>
+                <div className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-surface2"><div className="h-full rounded-full bg-ok" style={{ width: `${Math.min(100, (100 * e.goal.now) / e.goal.target)}%` }} /></div></div>}
               <p className="num mt-2 text-[12px] text-muted">{t("{n} rounds, {a} useful").replace("{n}", e.runs).replace("{a}", e.useful)} · ${e.cost} · {t("Next round")} {bh(e.next)}</p>
             </li>))}</ul> : <p className="text-[13.5px] text-muted">{t("Nobody yet. The director hires when it finds a proven gap.")}</p>}
           <H>{t("Employees")}</H>
           <ul className="divide-y divide-line/60">{[...d.team].sort((a: any, b: any) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || b.output_24h - a.output_24h).map((e: any) => (
             <li key={e.key} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-3">
               <span className="min-w-0 flex-1 text-[14.5px] font-medium" title={e.does}>{t(e.title)}</span>
-              <span className={`text-[13px] ${STATUS[e.status][1]}`}>{t(STATUS[e.status][0])}{e.output_24h > 0 && <b className="num"> {fmt(e.output_24h)}</b>}</span>
+              <span className={`text-[13px] ${STATUS[e.status][1]}`}>{t(STATUS[e.status][0])}</span>
+              <span className="w-[92px] text-end text-[13px]" title={e.quality_why || ""}>{e.quality != null ? <>{t("Quality")} <b className="num">{e.quality}</b></> : e.ok_rate != null ? <span className="text-muted">{t("Succeeds")} <bdi className="num">{e.ok_rate}%</bdi></span> : null}</span>
+              {e.quality_why && <span className="w-full text-[12.5px] text-muted" dir="auto">{e.quality_why}</span>}
               {e.note && e.status !== "working" && e.status !== "quiet" && <span className="w-full text-[12.5px] text-muted" dir="auto">{e.note}</span>}
             </li>))}</ul>
-          <p className="mt-3 text-[12.5px] text-muted">{t("The number is what came out of their work in 24 hours: items made, read or analysed.")}</p>
+          <p className="mt-3 text-[12.5px] text-muted">{t("Quality comes from your approvals and from the real views of their work, not from the number of tasks. Employees without such a result show how often their work succeeds.")}</p>
+          <Proof />
         </>}
         {tab === "memory" && <MemoryTab />}
         {tab === "market" && <Market />}
@@ -65,6 +70,17 @@ export default function Company() {
       </div>
     </div>
   );
+}
+
+const PROOF: Record<string, [string, string]> = { works: ["Works", "text-ok"], trial: ["Still a trial", "text-warn"], broken: ["Broken", "text-bad"] };
+function Proof() {
+  const { t } = useI18n();
+  const p = useApi<any[]>("/api/office/proof", [], 60000);
+  if (!p.data) return null;
+  return <><H>{t("What works for real")}</H>
+    <ul className="grid gap-x-10 md:grid-cols-2">{p.data.map((x) => <li key={x.name} className="flex items-baseline justify-between gap-3 border-b border-line/60 py-2.5 text-[14px]" dir="auto"><span>{x.name}</span>
+      <span className={`text-[13px] ${PROOF[x.state][1]}`}>{t(PROOF[x.state][0])}{x.last && <span className="text-muted"> · {ago(x.last)}</span>}</span></li>)}</ul>
+    <p className="mt-2 text-[12.5px] text-muted">{t("Works means it succeeded on this computer with your real account. Passing a test is not enough.")}</p></>;
 }
 
 function LocalAI() {

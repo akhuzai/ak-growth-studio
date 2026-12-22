@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 let csrf: string | null = null;
 export const setCsrf = (t: string | null) => { csrf = t; };
+export const getCsrf = () => csrf;
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -91,8 +92,9 @@ export const bh = (iso?: string | null, withDate = true): string => {
 export const ago = (iso?: string | null): string => {
   if (!iso) return "—";
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
+  const ar = document.documentElement.lang === "ar";
+  if (s < 60) return ar ? "الحين" : "just now";
+  if (s < 3600) return ar ? `قبل ${Math.floor(s / 60)} د` : `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return ar ? `قبل ${Math.floor(s / 3600)} س` : `${Math.floor(s / 3600)}h ago`;
+  return ar ? `قبل ${Math.floor(s / 86400)} يوم` : `${Math.floor(s / 86400)}d ago`;
 };

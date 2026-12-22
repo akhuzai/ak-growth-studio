@@ -178,8 +178,8 @@ def make_edit(c: Ctx, id: int, **kw):  # noqa: A002
         return {"error": "no such Reel"}
     line = (m.caption or "").split("\n")[0][:50]
     if kw.get("for") == "youtube":
-        return _job(c, "studio_rescue", {"media_id": m.id}, f"مونتاج يوتيوب: {line}")
-    return _job(c, "studio_daily", {"media_id": m.id}, f"مونتاج انستا: {line}")
+        return _job(c, "studio_rescue", {"media_id": m.id, "asked_by": c.agent}, f"مونتاج يوتيوب: {line}")
+    return _job(c, "studio_daily", {"media_id": m.id, "asked_by": c.agent}, f"مونتاج انستا: {line}")
 
 
 @tool("make_compilation {series:'engine_sound'|'launches'|'flames'|'car', car:str} - a Short from the best moments of several Reels")
@@ -203,6 +203,14 @@ def remember(c: Ctx, topic: str, text: str):
     return {"saved": bool(m), "id": m.id if m else None}
 
 
+@tool("tell_team {to:str, text:str} - one proven finding for a colleague ('all' or an employee), in Arabic, with its number")
+def tell_team(c: Ctx, text: str, to: str = "all"):
+    from . import results
+    m = results.tell(c.db, c.agent, to, text)
+    c.saved += bool(m)
+    return {"told": bool(m)}
+
+
 @tool("forget {id:int} - drop one memory line; only when he asks")
 def forget(c: Ctx, id: int):  # noqa: A002
     m = c.db.get(Memory, int(id))
@@ -213,7 +221,7 @@ def forget(c: Ctx, id: int):  # noqa: A002
 
 
 @tool("propose {kind:idea|collab|setting|hire|rule, title:str, text:str, payload:object} - put a finished decision in his inbox. "
-      "setting payload {action}: a switch name; hire payload {mission, tools:[..], every_hours}; collab text is the ready message")
+      "setting payload {action}: a switch name; hire payload {mission, tools:[..], every_hours, goal:{metric:approved|edits_ready|lessons|youtube_ratio, target:number per 30 days}}; collab text is the ready message")
 def propose(c: Ctx, kind: str, title: str, text: str, payload: dict | None = None):
     from . import research
     payload = payload if isinstance(payload, dict) else {}
@@ -246,7 +254,7 @@ def plan(c: Ctx, title: str, date: str, notes: str = ""):
 
 
 READING = ("numbers", "find_reels", "reel", "why_reels_win", "market", "comments", "team", "problems", "inbox", "costs", "business", "search_memory", "search_knowledge")
-STAFF_TOOLS = READING + ("propose", "remember", "make_edit", "make_compilation", "run_job")
+STAFF_TOOLS = READING + ("tell_team", "propose", "remember", "make_edit", "make_compilation", "run_job")
 MAX_STAFF = 6
 
 
@@ -256,12 +264,16 @@ def check_hire(p: dict) -> str | None:
     ts = p.get("tools")
     if not isinstance(ts, list) or not ts or any(t not in STAFF_TOOLS for t in ts):
         return f"tools must be a list from {STAFF_TOOLS}"
+    from .results import METRICS
+    g = p.get("goal") or {}
+    if g.get("metric") not in METRICS or not isinstance(g.get("target"), (int, float)) or not 0 < g["target"] <= 100:
+        return f"goal must be {{metric, target}} with metric from {tuple(METRICS)}"
     if not 6 <= int(p.get("every_hours") or 0) <= 168:
         return "every_hours must be 6 to 168"
     return None
 
 
-def hire(db: Session, title: str, mission: str, tools: list[str], every_hours: int, why: str) -> Employee | None:
+def hire(db: Session, title: str, mission: str, tools: list[str], every_hours: int, why: str, goal: dict | None = None) -> Employee | None:
     if db.query(Employee.id).filter(Employee.status == "active").count() >= MAX_STAFF:
         return None
     e = db.query(Employee).filter_by(title=title[:80]).first()
@@ -270,6 +282,7 @@ def hire(db: Session, title: str, mission: str, tools: list[str], every_hours: i
     e = e or Employee(title=title[:80])
     e.mission, e.tools, e.every_hours, e.why, e.status, e.next_run_at = mission[:1500], list(tools), int(every_hours), why[:500], "active", utcnow()
     e.runs = e.useful = 0
+    e.goal, e.created_at = goal, utcnow()
     db.add(e)
     db.flush()
     return e

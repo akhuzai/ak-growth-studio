@@ -1,6 +1,7 @@
 """Job handlers - the concrete tools each agent runs. Importing this module registers them."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import timedelta
 
 from .. import activity, backup, policy, settings
@@ -812,6 +813,18 @@ def h_studio_recut(ctx: JobContext):
     return out
 
 
+@contextmanager
+def _signed(ctx: JobContext):
+    """New edits carry the name of the employee who asked for them, so the result can be counted for him."""
+    from ..studio import recut
+    who = ctx.payload.get("asked_by")
+    before = {s["id"] for s in recut.all_recuts()} if who else set()
+    yield
+    for s in recut.all_recuts() if who else []:
+        if s["id"] not in before and not s.get("asked_by"):
+            recut.save({**s, "asked_by": str(who)[:80]})
+
+
 @handler("studio_rescue")
 def h_studio_rescue(ctx: JobContext):
     """New, different edits (max 4 drafts a day) of strong Reels whose YouTube Short got almost no views."""
@@ -819,8 +832,8 @@ def h_studio_rescue(ctx: JobContext):
     from ..studio import rescue
     if ctx.db.query(Job.id).filter(Job.status == "queued", Job.priority >= 8, Job.run_after <= utcnow()).count() > 5:
         raise Blocked("comment queue busy - deferring video editing", until_s=300)
-    out = rescue.run(ctx.db, ctx.payload.get("media_id"))
-    return out
+    with _signed(ctx):
+        return rescue.run(ctx.db, ctx.payload.get("media_id"))
 
 
 @handler("studio_queue")
@@ -842,7 +855,8 @@ def h_studio_daily(ctx: JobContext):
         client = client_for(ctx.db, acct) if acct else None
     except GraphError:                       # reconnect needed: edits are still made, names come next time
         client = None
-    return daily.run(ctx.db, media_id=ctx.payload.get("media_id"), client=client, acct_id=acct.ig_user_id if acct else "")
+    with _signed(ctx):
+        return daily.run(ctx.db, media_id=ctx.payload.get("media_id"), client=client, acct_id=acct.ig_user_id if acct else "")
 
 
 # --------------------------------------------------------------------------- the office (office/)
@@ -910,6 +924,22 @@ def h_office_staff(ctx: JobContext):
     r = brain.staff_tick(ctx.db)
     ctx.add_cost(float(r.get("cost") or 0))
     return r
+
+
+@handler("office_lead")
+def h_office_lead(ctx: JobContext):
+    """Nobody asked: the company looks for what the account needs and starts it."""
+    ctx.require("recommend")
+    from ..office import lead
+    return lead.round_(ctx.db)
+
+
+@handler("office_results")
+def h_office_results(ctx: JobContext):
+    """How did what went out do, why, and what changes because of it."""
+    ctx.require("read_analytics")
+    from ..office import results
+    return {**results.judge(ctx.db), "strategy": results.build_strategy(ctx.db)}
 
 
 @handler("office_direct")

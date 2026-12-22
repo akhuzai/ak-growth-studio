@@ -72,7 +72,7 @@ def create_app(start_background: bool = True) -> FastAPI:
         if not is_private_client(host) and not request.url.path.startswith("/api/webhooks/"):
             return JSONResponse({"detail": "This dashboard is only available on your local network"}, 403)
         cl = request.headers.get("content-length")
-        if cl and cl.isdigit() and int(cl) > MAX_BODY:
+        if cl and cl.isdigit() and int(cl) > (8 * MAX_BODY if request.url.path == "/api/office/voice" else MAX_BODY):
             return JSONResponse({"detail": "Request too large"}, 413)
         resp = await call_next(request)
         resp.headers["X-Content-Type-Options"] = "nosniff"

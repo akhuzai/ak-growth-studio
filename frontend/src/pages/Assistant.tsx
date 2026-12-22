@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Mic, Volume2, VolumeX } from "lucide-react";
-import { api, bh, post } from "../api";
+import { api, bh, getCsrf, post } from "../api";
 import { ProposalCard } from "../components/Proposal";
 import { Loading } from "../components/ui";
 import { useI18n } from "../i18n";
 
 const START = ["شنو صار اليوم؟", "ليش آخر ريل ما مشى؟", "جهز لي مونتاج من أقوى ريل بورش", "شنو أصور هالويكند؟", "شنو قاعدين يسوون الموظفين؟"];
-const Rec: any = typeof window !== "undefined" && window.isSecureContext && ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+const canRecord = typeof window !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined";
 const TOOL: Record<string, string> = {
   numbers: "read the numbers", find_reels: "searched the Reels", reel: "studied a Reel", why_reels_win: "checked what wins", market: "looked at the market", comments: "read comments",
   team: "checked the employees", problems: "checked for faults", inbox: "checked the approvals", costs: "checked the costs", business: "checked the offers", search_memory: "searched memory",
@@ -33,14 +33,16 @@ export default function Assistant() {
   const [q, setQ] = useState("");
   const [voice, setVoice] = useState(() => { try { return localStorage.getItem("akgs.voice") === "1"; } catch { return false; } });
   const [mic, setMic] = useState(false);
+  const [hearing, setHearing] = useState(false);
   const rec = useRef<any>(null);
+  const file = useRef<HTMLInputElement>(null);
   const said = useRef<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const load = async () => { try { setD(await api("/api/office/chat")); setErr(null); } catch (e: any) { setErr(e?.message || String(e)); } };
   const msgs: any[] = d?.messages || [];
   const last = msgs[msgs.length - 1];
   const thinking = last?.info?.state === "thinking";
-  useEffect(() => { load(); return () => { rec.current?.abort?.(); window.speechSynthesis?.cancel(); }; }, []);
+  useEffect(() => { load(); return () => { if (rec.current?.state === "recording") rec.current.stop(); window.speechSynthesis?.cancel(); }; }, []);
   useEffect(() => { const i = setInterval(load, thinking ? 1500 : 12000); return () => clearInterval(i); }, [thinking]);
   useEffect(() => { const e = box.current; if (e) e.scrollTop = e.scrollHeight; }, [last?.id, last?.text]);
   useEffect(() => {
@@ -55,16 +57,31 @@ export default function Assistant() {
     setQ(""); setErr(null);
     try { await post("/api/office/chat", { text }); await load(); } catch (e: any) { setQ(text); setErr(e?.message || String(e)); }
   };
-  const listen = () => {
+  // the recording becomes text on his own computer
+  const hear = async (b: Blob) => {
+    setHearing(true); setErr(null);
+    try {
+      const r = await fetch("/api/office/voice", { method: "POST", credentials: "include", headers: { "Content-Type": "application/octet-stream", "X-CSRF-Token": getCsrf() || "" }, body: b });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.detail);
+      if (j.text) await send(j.text); else setErr(t("I heard nothing. Try again closer to the microphone."));
+    } catch (e: any) { setErr(e?.message || String(e)); } finally { setHearing(false); }
+  };
+  const listen = async () => {
     if (mic) { rec.current?.stop(); return; }
-    const r = new Rec();
-    r.lang = "ar-BH"; r.interimResults = true; r.continuous = false;
-    let text = "";
-    r.onresult = (e: any) => { text = Array.from(e.results).map((x: any) => x[0].transcript).join(" "); setQ(text); };
-    r.onerror = (e: any) => { setMic(false); if (e.error !== "aborted" && e.error !== "no-speech") setErr(t("The microphone is not available here. Use the microphone on your keyboard.")); };
-    r.onend = () => { setMic(false); if (text.trim()) send(text); };
-    rec.current = r;
-    try { r.start(); setMic(true); setErr(null); } catch { setErr(t("The microphone is not available here. Use the microphone on your keyboard.")); }
+    if (!canRecord) { file.current?.click(); return; }                    // iPhone over Wi-Fi: Safari gives no microphone to a page without https
+    setErr(null);
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const r = new MediaRecorder(s);
+      const parts: Blob[] = [];
+      r.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+      r.onstop = () => { s.getTracks().forEach((x) => x.stop()); setMic(false); if (parts.length) hear(new Blob(parts, { type: r.mimeType })); };
+      rec.current = r;
+      window.speechSynthesis?.cancel();
+      r.start(); setMic(true);
+      setTimeout(() => { if (r.state === "recording") r.stop(); }, 90000);
+    } catch { setErr(t("This window does not allow the microphone. Open the app in Chrome or Safari and allow it.")); }
   };
   if (!d) return err ? <div className="p-8 text-center text-muted">{err}</div> : <Loading />;
   return (
@@ -103,12 +120,13 @@ export default function Assistant() {
       {err && <p className="mb-2 text-[13px] text-bad" dir="auto">{err}</p>}
       {(!msgs.length || !q) && !thinking && <div className="noscroll flex shrink-0 gap-2 overflow-x-auto pb-2">{START.map((s) => <button key={s} onClick={() => send(s)} dir="auto" className="shrink-0 rounded-full bg-surface px-3.5 py-2 text-[13px] text-muted hover:text-fg">{s}</button>)}</div>}
       <form className="mb-3 flex items-end gap-1.5 rounded-[24px] bg-surface p-1.5" onSubmit={(e) => { e.preventDefault(); send(q); }}>
-        <textarea dir="auto" rows={1} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("Message")} placeholder={mic ? t("Listening…") : t("Write or talk…")}
+        <textarea dir="auto" rows={1} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("Message")} placeholder={hearing ? t("Turning your voice into text…") : mic ? t("Listening…") : t("Write or talk…")}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(q); } }}
           className="max-h-[140px] flex-1 resize-none !border-0 !bg-transparent !px-3 !py-2.5 !text-[16px]" />
         {!!window.speechSynthesis && <button type="button" onClick={() => { const v = !voice; setVoice(v); if (!v) window.speechSynthesis.cancel(); try { localStorage.setItem("akgs.voice", v ? "1" : "0"); } catch { /* off */ } }}
           aria-pressed={voice} title={t("Read answers aloud")} aria-label={t("Read answers aloud")} className={`grid h-11 w-11 shrink-0 place-items-center rounded-full ${voice ? "text-fg" : "text-muted"}`}>{voice ? <Volume2 size={19} /> : <VolumeX size={19} />}</button>}
-        {!!Rec && <button type="button" onClick={listen} aria-pressed={mic} title={t("Talk")} aria-label={t("Talk")} className={`grid h-11 w-11 shrink-0 place-items-center rounded-full ${mic ? "bg-[#e5243f] text-white" : "text-muted hover:text-fg"}`}><Mic size={19} /></button>}
+        <input ref={file} type="file" accept="video/*,audio/*" capture="user" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) hear(f); }} />
+        {<button type="button" onClick={listen} disabled={hearing || thinking} aria-pressed={mic} title={t("Talk")} aria-label={t("Talk")} className={`grid h-11 w-11 shrink-0 place-items-center rounded-full ${mic ? "bg-[#e5243f] text-white" : "text-muted hover:text-fg"}`}><Mic size={19} /></button>}
         <button disabled={!q.trim() || thinking} aria-label={t("Send")} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-ink text-on-ink disabled:opacity-40"><ArrowUp size={20} /></button>
       </form>
     </div>

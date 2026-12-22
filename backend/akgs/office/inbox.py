@@ -137,10 +137,14 @@ def carry_out(db: Session, p: Proposal) -> str:
         bad = tools.check_hire(x)
         if bad:
             raise ValueError(bad)
-        e = tools.hire(db, p.title, x["mission"], x["tools"], int(x["every_hours"]), p.body)
+        e = tools.hire(db, p.title, x["mission"], x["tools"], int(x["every_hours"]), p.body, x.get("goal"))
         if e is None:
             raise ValueError("الفريق وصل الحد أو الموظف موجود")
         return f"توظف، ويشتغل كل {e.every_hours} ساعة"
+    if p.kind == "replies":
+        from .. import settings
+        settings.set_(db, "ai.local_replies", True)
+        return "شغال: يرد بالكلام وبأسلوبك، وكل رد ينفحص قبل ما ينزل"
     if p.kind == "rule":
         m = memory.remember(db, "rule", p.body, source="owner", key=f"rule:proposal:{p.id}")
         if m is None:

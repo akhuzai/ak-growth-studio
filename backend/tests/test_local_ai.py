@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import subprocess
 import tarfile
 
 import httpx
@@ -13,6 +14,9 @@ from akgs.ai import router as ai
 from akgs.models import ChatMessage, Comment, ModelUsage, utcnow
 from akgs.office import brain, knowledge, memory
 from akgs.office.models import Memory, ensure
+
+
+sp_popen = subprocess.Popen
 
 
 def _tgz():
@@ -175,3 +179,47 @@ def test_only_local_model_names(client, db, pc):
     assert client.post("/api/office/ai", json={"candidates": ["../../x"]}).status_code == 400
     assert client.get("/api/office/ai").json()["machine"]["cores"]
     assert utcnow()
+
+
+def test_public_words_only_after_he_saw_samples(db, pc):
+    from akgs.office import inbox
+    from akgs.office.models import Proposal
+    for i in range(6):
+        db.add(Comment(ig_comment_id=f"s{i}", text=f"this launch number {i} is crazy bro", classifier="anthropic:x", intent="compliment", language="en", risk="low", from_owner=False))
+    settings.set_(db, "comments.emoji_first", False)
+    old = pc.handler
+
+    def h(req):
+        b = json.loads(req.content) if req.content else {}
+        if "should_reply" in ((b.get("format") or {}).get("properties") or {}):
+            n = len(pc.calls)
+            pc.calls.append(("draft", b))
+            return httpx.Response(200, json={"message": {"content": json.dumps({"should_reply": True, "reply": f"That one was wild {'ABCDEFGH'[n % 8]} bro", "uses_facts": [], "needs_owner": False, "reason": "x"})}})
+        return old(req)
+    local.TRANSPORT = ai.TRANSPORT = httpx.MockTransport(h)
+    _all(db)
+    p = db.query(Proposal).filter_by(kind="replies").one()
+    assert p.body.count("←") >= 4 and ai.resolve_route(db, "comment_reply") is None
+    inbox.review_new(db)
+    assert inbox.decide(db, p.id, "approved")["status"] == "done" and ai.resolve_route(db, "comment_reply") == ("ollama", "good:4b")
+
+
+def test_his_voice_becomes_text_on_this_computer(client, db, pc, tmp_path, monkeypatch):
+    from .conftest import login, make_video
+    login(client)
+    monkeypatch.setattr(local.subprocess, "Popen", sp_popen)
+    clip = make_video(tmp_path / "v.mov", seconds=2, size="160x120").read_bytes()              # like an iPhone recording
+    assert client.post("/api/office/voice", content=clip).status_code == 503                   # no listening model yet
+    pc.up, pc.models["gemma4:e4b"] = True, 1
+    old = pc.handler
+
+    def h(req):
+        if req.url.path == "/v1/audio/transcriptions":
+            body = req.read()
+            assert b"RIFF" in body and b"gemma4:e4b" in body
+            return httpx.Response(200, json={"text": " شنو صار اليوم؟ "})
+        return old(req)
+    monkeypatch.setattr(local, "TRANSPORT", httpx.MockTransport(h))
+    assert client.post("/api/office/voice", content=clip).json() == {"text": "شنو صار اليوم؟"}
+    assert client.post("/api/office/voice", content=b"x" * 2000).status_code == 503 and client.post("/api/office/voice", content=b"").status_code == 400
+    assert not (local.root() / "voice.tmp").exists()

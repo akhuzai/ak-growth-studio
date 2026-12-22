@@ -13,7 +13,7 @@ import Pair from "./pages/Pair";
 
 const P = (f: () => Promise<any>) => lazy(f);
 const pages = {
-  desk: P(() => import("./pages/Desk")),
+  center: P(() => import("./pages/Center")), desk: P(() => import("./pages/Desk")),
   today: P(() => import("./pages/Today")), live: P(() => import("./pages/Live")), analytics: P(() => import("./pages/Analytics")), viral: P(() => import("./pages/Viral")), doctor: P(() => import("./pages/Doctor")),
   reels: P(() => import("./pages/Reels")), library: P(() => import("./pages/Library")), next: P(() => import("./pages/PublishNext")),
   editor: P(() => import("./pages/Editor")), captions: P(() => import("./pages/Captions")), dna: P(() => import("./pages/Dna")),
@@ -32,8 +32,10 @@ type NavItem = { to: string; label: string; icon: any; page: keyof typeof pages;
 type Place = { key: string; label: string; icon: any; items: NavItem[] };
 // Five places. Each opens on its main page; its other pages are the tabs along the top.
 const NAV: Place[] = [
+  { key: "center", label: "Home", icon: Home, items: [
+    { to: "/", label: "Home", icon: Home, page: "center", hint: "what needs you, what was done, what is next" }] },
   { key: "desk", label: "Approvals", icon: BadgeCheck, items: [
-    { to: "/", label: "Approvals", icon: BadgeCheck, page: "desk", hint: "watch, approve, done" }] },
+    { to: "/approvals", label: "Approvals", icon: BadgeCheck, page: "desk", hint: "watch, approve, done" }] },
   { key: "assistant", label: "Assistant", icon: Sparkles, items: [
     { to: "/assistant", label: "Assistant", icon: Sparkles, page: "assistant", hint: "tell it what you want, by text or voice" },
     { to: "/company", label: "Company", icon: Building2, page: "company", hint: "employees, memory, market, log" }] },
@@ -81,7 +83,7 @@ const NAV: Place[] = [
 const ALL = NAV.flatMap((g) => g.items);
 // The side list (owner, 22 Dec: "the important things there, so I don't go looking"): what he opens daily, one press away.
 const SIDE: { to: string; label: string; icon: any }[] = [
-  { to: "/", label: "Approvals", icon: BadgeCheck }, { to: "/assistant", label: "Assistant", icon: Sparkles },
+  { to: "/", label: "Home", icon: Home }, { to: "/approvals", label: "Approvals", icon: BadgeCheck }, { to: "/assistant", label: "Assistant", icon: Sparkles },
   { to: "/company", label: "Company", icon: Building2 }, { to: "/dev", label: "App updates", icon: Download },
   { to: "/live", label: "Live", icon: Activity }, { to: "/comments", label: "Comments", icon: MessageCircle },
   { to: "/reels", label: "Videos", icon: Film }, { to: "/crosspost", label: "YouTube", icon: Repeat2 },
@@ -111,7 +113,7 @@ function Shell({ mode, onLogout, appName = "AK Growth Studio" }: { mode: string;
   const health = useApi<any>("/api/health", [], 60000);
   // red number = something there needs him to look or decide; no number = nothing to do
   const needs: Record<string, number> = {
-    "/": count + (box.data?.counts?.proposals || 0), "/company": (team.data?.team || []).filter((x: any) => x.status === "failing").length, "/dev": updates, "/comments": stats.data?.needs_attention || 0, "/crosspost": desk.data?.youtube_needs_you || 0,
+    "/approvals": count + (box.data?.counts?.proposals || 0), "/company": (team.data?.team || []).filter((x: any) => x.status === "failing").length, "/dev": updates, "/comments": stats.data?.needs_attention || 0, "/crosspost": desk.data?.youtube_needs_you || 0,
     "/live": health.data?.verified_problems?.length || 0, "/automation": status.data && !status.data.autopilot ? 1 : 0,
   };
   const tab = useRef<HTMLAnchorElement>(null);
@@ -120,7 +122,7 @@ function Shell({ mode, onLogout, appName = "AK Growth Studio" }: { mode: string;
   const needsSetup = status.data && !status.data.completed && !loc.pathname.startsWith("/setup");
   return (
     <div className="flex h-full">
-      <aside className="hidden w-[212px] shrink-0 flex-col px-3 py-4 lg:flex">
+      <aside className="hidden w-[212px] shrink-0 flex-col overflow-y-auto px-3 py-4 lg:flex">
         <div className="mb-7 flex items-center gap-3 px-2">
           <img src="/icon.svg" className="h-9 w-9 rounded-[10px]" alt="" />
           <div className="min-w-0 leading-tight">
@@ -185,7 +187,7 @@ function Shell({ mode, onLogout, appName = "AK Growth Studio" }: { mode: string;
           </Suspense></ErrorBoundary>
         </main>
         <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 flex bg-surface/95 backdrop-blur lg:hidden">
-          {NAV.map((g) => (
+          {NAV.filter((g) => g.key !== "numbers").map((g) => (
             <NavLink key={g.key} to={g.items[0].to} className={`relative flex flex-1 flex-col items-center gap-1 pb-2 pt-2.5 text-[11px] ${place === g ? "font-semibold text-fg" : "text-muted"}`}>
               <g.icon size={21} strokeWidth={place === g ? 2.2 : 1.7} />{t(g.label)}
               <span className="absolute end-[20%] top-1">{dot(g.items.reduce((a, i) => a + (needs[i.to] || 0), 0))}</span>

@@ -293,6 +293,36 @@ def embed(db: Session, texts: list[str]) -> list[list[float]] | None:
         return None
 
 
+def ears(db: Session) -> str | None:
+    """The installed model that understands speech."""
+    return next((m for m in installed(db) if m.startswith(("gemma4:e2b", "gemma4:e4b", "gemma4:12b"))), None)
+
+
+def hear(db: Session, data: bytes) -> str:
+    """His voice as text, on this computer. Any recording format; the sound is not kept."""
+    from ..media.probe import ffmpeg_bin
+    m = ears(db)
+    if m is None:
+        raise RuntimeError("السمع للحين ما نزل. جرب بعد شوي")
+    p = subprocess.run([ffmpeg_bin(), "-v", "error", "-i", "pipe:0", "-vn", "-ac", "1", "-ar", "16000", "-t", "120", "-f", "wav", "pipe:1"], input=data, capture_output=True, timeout=60)  # noqa: S603
+    if p.returncode or len(p.stdout) < 8000:                       # an iPhone video keeps its index at the end: a pipe cannot seek back to it
+        tmp = root() / "voice.tmp"
+        tmp.write_bytes(data)
+        try:
+            p = subprocess.run([ffmpeg_bin(), "-v", "error", "-i", str(tmp), "-vn", "-ac", "1", "-ar", "16000", "-t", "120", "-f", "wav", "pipe:1"], capture_output=True, timeout=60)  # noqa: S603
+        finally:
+            tmp.unlink(missing_ok=True)
+    if p.returncode or len(p.stdout) < 8000:
+        raise RuntimeError("ما سمعت شي بالتسجيل")
+    url = base(db)
+    db.commit()
+    with turn(True), _http(180) as c:
+        r = c.post(f"{url}/v1/audio/transcriptions", data={"model": m, "response_format": "json"}, files={"file": ("voice.wav", p.stdout, "audio/wav")})
+    if r.status_code != 200:
+        raise RuntimeError(f"ما قدرت أفهم الصوت: {r.text[:150]}")
+    return str(r.json().get("text") or "").strip()[:4000]
+
+
 # --------------------------------------------------------------------------- set up step by step, by itself
 def tick(db: Session) -> dict:
     """One step per call: engine -> memory model -> each candidate -> test -> choose. Safe to stop at any point and go on later."""
@@ -325,7 +355,9 @@ def tick(db: Session) -> dict:
                     db.commit()
                     done = {"tested": 1, "model": m, **bench.run(db, m)}
                     break
-        bench.choose(db)
+        best = bench.choose(db)
+        if best and not done:                                    # nothing else to do: prepare the reply samples once
+            done = {"samples": int(bench.reply_samples(db, best))}
         st["ready"] = bool(settings.get(db, K_MODEL))
         left = len([m for m in (EMBED, *candidates(db)) if m not in installed(db) and m not in (st.get("skip") or {})])
         done["left"] = left
@@ -348,7 +380,7 @@ def status(db: Session) -> dict:
     st = settings.get(db, K_STATE) or {}
     return {"machine": hardware(), "engine": st.get("version"), "error": st.get("error"), "skipped": st.get("skip") or {}, "now": dict(_busy) or None,
             "model": settings.get(db, K_MODEL), "routes": settings.get(db, K_ROUTES) or {}, "candidates": candidates(db), "installed": installed(db) if st.get("version") else {},
-            "tests": settings.get(db, K_BENCH) or {}, "free_only": settings.get(db, "ai.free_only"), "replies": settings.get(db, "ai.local_replies")}
+            "tests": settings.get(db, K_BENCH) or {}, "free_only": settings.get(db, "ai.free_only"), "replies": settings.get(db, "ai.local_replies"), "ears": ears(db) if st.get("version") else None}
 
 
 # --------------------------------------------------------------------------- awake while he sleeps

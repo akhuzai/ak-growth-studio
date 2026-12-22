@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ..models import utcnow
 from .models import Decision, Memory, ensure
 
-TOPICS = ("person", "style", "content", "caption", "business", "rule", "market", "system")
+TOPICS = ("person", "style", "content", "caption", "business", "rule", "market", "system", "team")
 SOURCE_RANK = {"owner": 0, "chat": 1, "decision": 2, "measured": 3, "review": 4}
 MAX_ACTIVE = 400
 # what he said himself on 2026-12-22 while building this
@@ -48,7 +48,7 @@ def remember(db: Session, topic: str, statement: str, *, source: str, key: str |
         return None
     topic = topic if topic in TOPICS else "content"
     row = db.query(Memory).filter_by(key=key).first() if key else None
-    if row is None:
+    if row is None and not key:                                 # a keyed line is its own subject, however similar the words are
         n = _norm(statement)
         row = next((m for m in db.query(Memory).filter_by(topic=topic) if SequenceMatcher(None, n, _norm(m.statement)).ratio() > 0.88), None)
     if row is None:
@@ -80,7 +80,7 @@ def recall(db: Session, query: str = "", limit: int = 60) -> list[Memory]:
     def rank(m: Memory):
         hit = len(words & set(_norm(m.statement).split()))
         return (m.topic not in ("rule", "style", "person"), -hit, SOURCE_RANK.get(m.source, 9), -m.updated_at.timestamp())
-    return sorted(db.query(Memory).filter(Memory.active.is_(True)), key=rank)[:limit]
+    return sorted(db.query(Memory).filter(Memory.active.is_(True), Memory.topic != "team"), key=rank)[:limit]
 
 
 # --------------------------------------------------------------------------- decisions

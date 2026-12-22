@@ -82,6 +82,7 @@ class Employee(Base):
     runs: Mapped[int] = mapped_column(Integer, default=0)
     useful: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    goal: Mapped[dict | None] = mapped_column(JSON)            # {metric, target}: measured by code (office/results.py)
     last_result: Mapped[str | None] = mapped_column(Text)
 
 
@@ -95,6 +96,23 @@ class Report(Base):
     data: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class Outcome(Base):
+    """How one published video did at the same age as his others, who made it, and the likely causes."""
+    __tablename__ = "office_outcomes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ref: Mapped[str] = mapped_column(String(80), unique=True)       # instagram:<media id> | youtube:<video id>
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    title: Mapped[str] = mapped_column(Text, default="")
+    made_by: Mapped[str] = mapped_column(String(80), default="owner")
+    ratio: Mapped[float] = mapped_column(Float)
+    age_h: Mapped[int] = mapped_column(Integer)
+    views: Mapped[float | None] = mapped_column(Float)
+    sample: Mapped[int] = mapped_column(Integer, default=0)
+    causes: Mapped[list] = mapped_column(JSON, default=list)
+    url: Mapped[str | None] = mapped_column(Text)
+
+
 class Vector(Base):
     """The meaning of one text (office/knowledge.py), made on this computer."""
     __tablename__ = "office_vectors"
@@ -105,7 +123,7 @@ class Vector(Base):
     vec: Mapped[bytes] = mapped_column(LargeBinary)
 
 
-TABLES = [c.__table__ for c in (Proposal, Memory, Decision, Mission, Employee, Report, Vector)]
+TABLES = [c.__table__ for c in (Proposal, Memory, Decision, Mission, Employee, Report, Vector, Outcome)]
 _ready: set[str] = set()
 
 
@@ -113,4 +131,8 @@ def ensure(db: Session) -> None:
     url = str(db.get_bind().url)
     if url not in _ready:
         Base.metadata.create_all(db.get_bind(), tables=TABLES, checkfirst=True)
+        from sqlalchemy import inspect, text
+        if "goal" not in {c["name"] for c in inspect(db.get_bind()).get_columns("office_employees")}:       # made by the first version of the office
+            with db.get_bind().begin() as c:
+                c.execute(text("ALTER TABLE office_employees ADD COLUMN goal JSON"))
         _ready.add(url)

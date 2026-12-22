@@ -1,9 +1,11 @@
 """The owner's company: chat with the central AI, one approvals inbox, the team, memory, research, costs."""
 from __future__ import annotations
 
+import subprocess
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -11,7 +13,7 @@ from .. import settings
 from ..ai import router as ai
 from ..jobs.core import enqueue
 from ..models import ChatMessage, Sponsor, utcnow
-from ..office import brain, director, inbox, memory, research, tools
+from ..office import brain, director, inbox, memory, research, results, tools
 from ..office.models import Decision, Employee, Memory, Mission, Proposal, Report, ensure
 from .deps import Auth, get_db
 
@@ -41,12 +43,26 @@ def chat(limit: int = 60, db: Session = Depends(get_db)):
     cards = {p.id: inbox._p(p) for p in db.query(Proposal).filter(Proposal.id.in_(ids))} if ids else {}
     return {"messages": [{**_msg(m), "proposals": [cards[i] for i in (m.grounding or {}).get("proposals") or [] if i in cards]} for m in rows],
             "missions": [{"id": x.id, "goal": x.goal, "steps": x.steps, "status": x.status} for x in db.query(Mission).filter_by(status="running")],
-            "ai": ai.available(db, "chat"), "model": (settings.get(db, "ai.routing") or {}).get("chat")}
+            "ai": ai.available(db, "chat"), "model": ":".join(ai.resolve_route(db, "chat") or ()) or None}
 
 
 @router.post("/chat")
 def say(body: Say, db: Session = Depends(get_db)):
     return _msg(brain.ask(db, body.text))
+
+
+@router.post("/voice")
+async def voice(request: Request, db: Session = Depends(get_db)):
+    """A recording from the page; the answer is its text. Made on this computer, nothing is stored or sent out."""
+    from starlette.concurrency import run_in_threadpool
+    from ..ai import local
+    data = await request.body()
+    if not 1000 < len(data) < 40_000_000:
+        raise HTTPException(400, "التسجيل فاضي أو كبير وايد")
+    try:
+        return {"text": await run_in_threadpool(local.hear, db, data)}
+    except (RuntimeError, OSError, subprocess.SubprocessError, httpx.HTTPError) as e:
+        raise HTTPException(503, str(e)[:200]) from e
 
 
 @router.get("/inbox")
@@ -76,7 +92,7 @@ def company(db: Session = Depends(get_db)):
     day = db.query(Report).filter_by(kind="day").order_by(Report.id.desc()).first()
     return {"team": director.scorecard(db),
             "hired": [{"id": e.id, "title": e.title, "mission": e.mission, "tools": e.tools, "every_hours": e.every_hours, "why": e.why, "status": e.status, "runs": e.runs,
-                       "useful": e.useful, "cost": round(e.cost_usd, 4), "last": e.last_result, "next": _z(e.next_run_at)} for e in db.query(Employee).order_by(Employee.status, Employee.id)],
+                       "useful": e.useful, "goal": e.goal and {**e.goal, "label": results.METRICS.get(e.goal["metric"]), "now": results.measure(db, e)}, "cost": round(e.cost_usd, 4), "last": e.last_result, "next": _z(e.next_run_at)} for e in db.query(Employee).order_by(Employee.status, Employee.id)],
             "actions": [{"at": _z(r.at), **a} for r in rounds for a in (r.data or {}).get("actions", [])][:30],
             "last_round": _z(rounds[0].at) if rounds else None, "report": {"at": _z(day.at), "text": day.text} if day else None,
             "budget": ai.budget_status(db), "routing": settings.get(db, "ai.routing"),
@@ -126,6 +142,22 @@ def forget(mid: int, db: Session = Depends(get_db)):
         raise HTTPException(404)
     m.active, m.updated_at = False, utcnow()
     return {"ok": True}
+
+
+@router.get("/center")
+def center(seen: bool = False, db: Session = Depends(get_db)):
+    from ..office import lead
+    r = lead.center(db)
+    last = settings.get(db, "office.seen_at") or ""
+    if seen and last < (utcnow() - timedelta(hours=4)).isoformat():       # a new visit, not a reload
+        settings.set_(db, "office.seen_at", utcnow().isoformat())
+    return r
+
+
+@router.get("/proof")
+def proof(db: Session = Depends(get_db)):
+    from ..office import lead
+    return lead.proof(db)
 
 
 @router.get("/ai")

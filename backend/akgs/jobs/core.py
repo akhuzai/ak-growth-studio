@@ -221,6 +221,8 @@ DEFAULT_SCHEDULES = [
     ("office_missions", "office_missions", 2 * 60, 7),
     ("office_review", "office_review", 10 * 60, 5),
     ("office_learn", "office_learn", 6 * 3600, 3),
+    ("office_lead", "office_lead", 2 * 3600, 4),
+    ("office_results", "office_results", 3 * 3600, 3),
     ("office_library", "office_library", 24 * 3600, 3),
     ("office_market", "office_market", 24 * 3600, 3),
     ("office_ideas", "office_ideas", 12 * 3600, 3),

@@ -3,7 +3,7 @@ import { post } from "../api";
 import { useI18n } from "../i18n";
 import { Copy } from "./ui";
 
-export const KIND: Record<string, string> = { idea: "Idea to film", collab: "Business offer", setting: "Change a setting", hire: "New employee", rule: "New rule", edit: "Edit" };
+export const KIND: Record<string, string> = { idea: "Idea to film", collab: "Business offer", setting: "Change a setting", hire: "New employee", rule: "New rule", edit: "Edit", replies: "Local AI replies" };
 
 /** One decision: what, why, who checked it. Approve carries it out now; the reason of a "no" is what the company learns from. */
 export function ProposalCard({ p, onDone }: { p: any; onDone: () => void }) {

@@ -1,6 +1,15 @@
 # Changelog
 
 
+## 2026-12-22 - The company leads itself
+- **Own rounds** (`office/lead.py`, every 2 h, night included): code finds what the account needs and starts the employee; every 5 h the local AI looks for one thing nobody prepared.
+- **Results** (`office/results.py`): every video judged at the same age against his others, causes written down, the choice of footage follows (`office.strategy`, versioned).
+- **Quality instead of task counts**: approvals and real views. Hired employees need a goal that code can measure and leave when far below it after 30 days.
+- **Team knowledge**: findings are shared (`tell_team`) and shown to colleagues.
+- **Home page**: decisions, what was done meanwhile, what goes up next, results, strategy changes. **Works / trial / broken** list from real use only.
+- **Voice**: recording -> text on his computer (Ollama + Gemma 4). Word replies to comments need his approval of real samples.
+- Fixed: traits from the sound analysis were compared with Reels that were never analysed (the strongest were analysed first), so their effect was overstated.
+
 ## 2026-12-22 - His own AI, 0 dollars
 - **Local AI** (`ai/local.py`): the app installs Ollama itself (official release, SHA-256 checked), downloads open models that fit the machine and runs them on its GPU.
   Embeddings run on the CPU. Background work steps aside on battery, when memory is short, or while he waits for an answer.

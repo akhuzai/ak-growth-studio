@@ -163,3 +163,33 @@ def choose(db: Session) -> str | None:
         activity.notify(db, "local_ai", "الذكاء المحلي جاهز", f"{best} نجح في الاختبار ({ok[best]['score']} من 100) ويشتغل على جهازك مجاناً", level="info", dedupe_key=f"local_ai:{best}")
     settings.set_(db, local.K_ROUTES, routes)
     return best
+
+
+def reply_samples(db: Session, model: str, n: int = 8) -> bool:
+    """Before the local model may write one public word, he sees what it would have answered to real comments, and decides."""
+    from ..comments import lang, quality, reply
+    from ..office import research
+    key = f"replies:{model}:{VERSION}"
+    from ..office.models import Proposal
+    if settings.get(db, "ai.local_replies") or db.query(Proposal.id).filter_by(dedupe_key=key).first():
+        return False
+    if (settings.get(db, "ai.local_samples_at") or "") > (utcnow() - timedelta(days=1)).isoformat():
+        return False                                              # at most one attempt a day
+    settings.set_(db, "ai.local_samples_at", utcnow().isoformat())
+    lines, tried = [], 0
+    for c in db.query(Comment).filter(Comment.from_owner.is_(False), Comment.risk == "low", Comment.text != "").order_by(Comment.id.desc()).limit(400):
+        if len(lines) >= n or tried >= 3 * n:
+            break
+        if len(c.text.split()) < 3 or len(c.text) > 160 or lang.is_emoji_only(c.text) or c.intent in ("spam", "scam", "tag_friend"):
+            continue
+        tried += 1
+        with router.forced("ollama", model):
+            d, _ = reply.draft(db, c, dict(c.understanding or {}) or {"intent": c.intent, "language": c.language})
+        t = reply.strip_noise(d.get("reply") or "")
+        if d.get("should_reply") and t and not lang.is_emoji_only(t) and quality.check(db, c, t, c.understanding or {}).ok:
+            lines.append(f"{c.text.strip()[:120]}\n← {t}")
+        db.commit()
+    if len(lines) < 4:
+        return False
+    return research.propose(db, "replies", "ai_engineer", "تخلي ذكاءك المحلي يرد على الكومنتات بالكلام؟", "هذي ردوده على كومنتات حقيقية عندك. ولا وحدة منهم انرسلت.\n\n" + "\n\n".join(lines),
+                            key=key, payload={"model": model}, evidence={"comments": len(lines), "tried": tried}) is not None

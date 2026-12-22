@@ -198,14 +198,15 @@ def candidates(db: Session, rows: list[Media]) -> list[Media]:
                 or (f.get("daily_refused") or {}).get("at", "") > old):
             continue
         out.append(m)
-    from ..office import memory
+    from ..office import memory, results
+    plan_w = (settings.get(db, results.K_STRATEGY) or {}).get("weights") or {}
     liked: dict = {}                                              # his approvals and rejections move a car up or down the list
 
     def rank(m: Media) -> float:
         b = brand_of((score.car_of(db, m) or {}).get("label"))
         if b not in liked:
             liked[b] = memory.weight(db, b, None)
-        return -(score.views(db, m) or 0) * liked[b]
+        return -(score.views(db, m) or 0) * liked[b] * results.strategy_weight(db, m, plan_w)
     out.sort(key=rank)
     seen: set = set()
     return [m for m in out if not (group[m.id] in seen or seen.add(group[m.id]))]
