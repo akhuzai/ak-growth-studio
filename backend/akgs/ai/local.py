@@ -40,7 +40,7 @@ TRANSPORT: httpx.BaseTransport | None = None  # tests
 _proc: subprocess.Popen | None = None
 _busy: dict = {}                              # progress shown on the page while a download runs
 _gpu = threading.Lock()                       # one generation at a time
-_waiting = threading.Event()                  # he is waiting for a chat answer
+_asked_at = 0.0                               # when he last started waiting for an answer; 0 = he is not waiting
 
 
 class Wait(RuntimeError):
@@ -259,10 +259,11 @@ def candidates(db: Session) -> list[str]:
 @contextmanager
 def turn(interactive: bool, exam: bool = False):
     """One generation at a time. He goes first; background work leaves when the computer needs its memory."""
+    global _asked_at
     if interactive:
-        _waiting.set()
+        _asked_at = time.time()
     else:
-        if _waiting.is_set():
+        if time.time() - _asked_at < 300:                      # a flag that was never cleared must not stop the company
             raise Wait("he is talking to the assistant")
         x = load()
         if exam:                                               # a new model has to be loaded once to be measured
@@ -270,14 +271,14 @@ def turn(interactive: bool, exam: bool = False):
         if x["battery"] or x["pressure"] == "critical" or (x["pressure"] == "high" and (x["idle_s"] or 0) < 120):
             raise Wait("on battery" if x["battery"] else "the computer needs its memory")
     if not _gpu.acquire(timeout=240 if interactive else 60):
-        _waiting.clear()
+        _asked_at = 0.0
         raise Wait("another answer is being written")
     try:
         yield
     finally:
         _gpu.release()
         if interactive:
-            _waiting.clear()
+            _asked_at = 0.0
 
 
 def embed(db: Session, texts: list[str]) -> list[list[float]] | None:
