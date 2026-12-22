@@ -33,6 +33,7 @@ class Ctx:
         self.jobs: list[dict] = []
         self.made: list[int] = []            # proposals
         self.saved = 0                       # memory lines
+        self.called: set[str] = set()
         self.seen: list[str] = []            # what the tools answered in this run: the only source for numbers
 
 
@@ -186,6 +187,8 @@ def make_edit(c: Ctx, id: int, **kw):  # noqa: A002
 
 @tool("make_compilation {series:'engine_sound'|'launches'|'flames'|'car', car:str} - a Short from the best moments of several Reels")
 def make_compilation(c: Ctx, series: str, car: str | None = None):
+    if car and series != "car":
+        return {"error": f"for one car use series 'car'; or find_reels '{car}' and make_edit with the best one"}
     if series not in ("engine_sound", "launches", "flames", "car") or (series == "car" and not car):
         return {"error": "unknown series"}
     return _job(c, "studio_recut", {"series": series, "car": car if series == "car" else None}, f"تجميعة: {car or series}")
@@ -306,6 +309,10 @@ def run(c: Ctx, name: str, args: str | dict, allowed: tuple[str, ...] | None = N
         a = args if isinstance(args, dict) else json.loads(args or "{}")
         if not isinstance(a, dict):
             raise ValueError("args must be an object")
+        sig = f"{name}:{json.dumps(a, sort_keys=True, ensure_ascii=False)}"
+        if sig in c.called:
+            return {"error": "you already did exactly this; use its result above, do the next thing or finish"}
+        c.called.add(sig)
         with c.db.begin_nested():
             out = TOOLS[name][1](c, **a)
         c.seen.append(out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str))

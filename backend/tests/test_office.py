@@ -247,3 +247,10 @@ def test_a_proposal_may_only_use_numbers_that_a_tool_gave(office):
     assert tools.run(c, "propose", p)["id"]
     assert "ids" in tools.run(c, "propose", {**p, "title": "ثاني", "text": IDEA + " (ID 639)"})["error"]
     assert "thin" in tools.run(c, "propose", {**p, "title": "ثالث", "text": "صور شي"})["error"]
+
+
+def test_the_same_call_is_not_repeated(office):
+    c = tools.Ctx(office, "central_ai", owner_spoke=True)
+    assert tools.run(c, "run_job", {"kind": "studio_recut"})["started"]
+    assert "already" in tools.run(c, "run_job", '{"kind": "studio_recut"}')["error"] and len(c.jobs) == 1
+    assert "find_reels" in tools.run(c, "make_compilation", {"series": "engine_sound", "car": "Honda"})["error"]
