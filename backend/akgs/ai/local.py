@@ -324,6 +324,28 @@ def hear(db: Session, data: bytes) -> str:
 
 
 # --------------------------------------------------------------------------- set up step by step, by itself
+_setup = threading.Lock()
+
+
+def work(db: Session, minutes: float = 25) -> dict:
+    """The job: step after step until nothing is left. Never two at once: they would take both general workers and measure each other."""
+    if not _setup.acquire(blocking=False):
+        return {"already_running": True}
+    try:
+        t0, total, r = time.time(), {}, {}
+        while time.time() - t0 < minutes * 60:
+            r = tick(db)
+            db.commit()
+            for k in ("installed", "models", "tested", "samples"):
+                if r.get(k):
+                    total[k] = total.get(k, 0) + 1
+            if not (r.get("installed") or r.get("models") or r.get("tested")):
+                break
+        return {**r, **total}
+    finally:
+        _setup.release()
+
+
 def tick(db: Session) -> dict:
     """One step per call: engine -> memory model -> each candidate -> test -> choose. Safe to stop at any point and go on later."""
     from . import bench
@@ -361,9 +383,6 @@ def tick(db: Session) -> dict:
         st["ready"] = bool(settings.get(db, K_MODEL))
         left = len([m for m in (EMBED, *candidates(db)) if m not in installed(db) and m not in (st.get("skip") or {})])
         done["left"] = left
-        if done.get("models") or done.get("installed") or done.get("tested"):
-            from ..jobs.core import enqueue
-            enqueue(db, "ai_local", {}, priority=5, trigger="event")
     except Wait as e:
         done["waiting"] = str(e)
     except (RuntimeError, OSError, httpx.HTTPError, tarfile.TarError, zipfile.BadZipFile, ValueError) as e:

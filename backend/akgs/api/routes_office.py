@@ -182,7 +182,7 @@ def local_ai_set(body: LocalAi, db: Session = Depends(get_db)):
         settings.set_(db, local.K_STATE, {**(settings.get(db, local.K_STATE) or {}), "skip": {}})
     if body.retest:
         settings.set_(db, local.K_BENCH, {})
-    enqueue(db, "ai_local", {}, priority=6, trigger="owner")
+    enqueue(db, "ai_local", {}, priority=6, dedupe_key="sched:ai_local", trigger="owner")
     return local.status(db)
 
 

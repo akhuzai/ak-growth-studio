@@ -875,7 +875,7 @@ def h_ai_local(ctx: JobContext):
     ctx.require("recommend")
     from ..ai import local
     awake = local.keep_awake(ctx.db)
-    return {**local.tick(ctx.db), "awake": awake}
+    return {**local.work(ctx.db), "awake": awake}
 
 
 @handler("office_index")

@@ -223,3 +223,10 @@ def test_his_voice_becomes_text_on_this_computer(client, db, pc, tmp_path, monke
     assert client.post("/api/office/voice", content=clip).json() == {"text": "شنو صار اليوم؟"}
     assert client.post("/api/office/voice", content=b"x" * 2000).status_code == 503 and client.post("/api/office/voice", content=b"").status_code == 400
     assert not (local.root() / "voice.tmp").exists()
+
+
+def test_one_setup_at_a_time_and_all_steps_in_one_job(db, pc):
+    r = local.work(db)
+    assert r["models"] >= 2 and r["tested"] == 2 and settings.get(db, local.K_MODEL) == "good:4b"
+    with local._setup:
+        assert local.work(db) == {"already_running": True}
