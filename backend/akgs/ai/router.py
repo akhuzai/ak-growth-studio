@@ -119,6 +119,8 @@ def resolve_route(db: Session, purpose: str) -> tuple[str, str] | None:
         model = (settings.get(db, local.K_ROUTES) or {}).get(purpose) or settings.get(db, local.K_MODEL)
         if not model or (purpose == "comment_reply" and not settings.get(db, "ai.local_replies")):
             return None                       # words in public only after he approved its sample replies
+        if purpose == "comment_classification" and ((settings.get(db, local.K_BENCH) or {}).get(model) or {}).get("comments", 100) < 70:
+            return None                       # it misjudged too many of his real comments: the fixed rules are safer
         provider = "ollama"
     if not provider:
         return None

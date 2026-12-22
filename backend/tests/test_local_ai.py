@@ -65,7 +65,7 @@ class Machine:
             d = {"answer": "ABCD"[i if good else (i + 1) % 4]}
         elif "calls" in props:
             want = next((sorted(w)[0] for q, w in bench.TOOL_CASES if q in user), None)
-            d = {"say": "أنا مساعدك وأشتغل على جهازك", "calls": [{"tool": want if good else "none", "args": "{}"}] if want else [], "done": True}
+            d = {"say": "أنا مساعدك، وأقدر أجهز لك شنو تبي", "calls": [{"tool": want if good else "none", "args": "{}"}] if want else [], "done": True}
         elif "facts" in props:
             d = {"facts": [{"topic": "style", "fact": "يحب صوت العادم أعلى من الموسيقى", "quote": "أحب صوت العادم أكثر"}, {"topic": "person", "fact": "يحب القهوة", "quote": "أحب القهوة وايد"}]}
         else:

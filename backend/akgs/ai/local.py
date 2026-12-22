@@ -339,7 +339,7 @@ def work(db: Session, minutes: float = 25) -> dict:
             for k in ("installed", "models", "tested", "samples"):
                 if r.get(k):
                     total[k] = total.get(k, 0) + 1
-            if not (r.get("installed") or r.get("models") or r.get("tested")):
+            if not (r.get("installed") or r.get("models") or r.get("tested") or r.get("skipped")):
                 break
         return {**r, **total}
     finally:
@@ -370,6 +370,7 @@ def tick(db: Session) -> dict:
                 done["models"] = 1
             except (RuntimeError, httpx.HTTPStatusError) as e:      # a wrong name must not block the others
                 st["skip"] = {**(st.get("skip") or {}), m: str(e)[:200]}
+                done["skipped"] = 1
         else:
             for m in candidates(db):
                 if m in have and bench.due(db, m):

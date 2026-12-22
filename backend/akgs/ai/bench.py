@@ -15,7 +15,9 @@ from .. import activity, settings
 from ..models import Comment, utcnow
 from . import local, router
 
-VERSION = 1
+VERSION = 2
+EGYPT = re.compile(r"\b(مفيش|إزاي|ازاي|عايز|عاوز|دلوقتي|كده|بتاع\w*|أهو|حاجة|دي|ده|إيه|ايه)\b")      # not his dialect
+GULF = re.compile(r"\b(شنو|جم|هال\w+|أبي|تبي|يبي|وايد|الحين|باجر|عشان|جذي|مو|ما في|لين|شلون|أقدر|اللي)\b")
 MIN_SPEED = 6.0                    # tokens per second; slower than this is not usable in a chat
 # Bahraini question -> the tools that are a right first move
 TOOL_CASES = [
@@ -126,13 +128,15 @@ def run(db: Session, model: str) -> dict:
         valid += d is not None
         read += (d or {}).get("answer") == "ABCD"[ans]
         db.commit()
-    d = _ask(db, model, brain.PERSONA, "Task: عرف بنفسك وقول شنو تقدر تسوي لي، في جملتين.", brain.SCHEMA, 400)
-    sample = str((d or {}).get("say") or "")[:400]
+    said = [str((_ask(db, model, brain.PERSONA, f"Task: {q}", brain.SCHEMA, 400) or {}).get("say") or "") for q in
+            ("عرف بنفسك وقول شنو تقدر تسوي لي، في جملتين.", "آخر ريل جاب 12 ألف مشاهدة والمعتاد 30 ألف. شنو تنصحني؟ جملتين.", "وافقت على ريل البورش. شنو بيصير الحين؟ جملة وحدة.")]
+    sample = "\n".join(said)[:900]
+    gulf, egypt = sum(bool(GULF.search(x)) for x in said), len(EGYPT.findall(sample))
     letters = re.findall(r"[^\W\d_]", sample)
     arabic = round(sum("\u0600" <= x <= "\u06ff" for x in letters) / len(letters), 2) if letters else 0.0
     cm = comments(db, model)
-    parts = {"tools": right / len(TOOL_CASES), "dialect": read / len(READ), "json": valid / (len(TOOL_CASES) + len(READ)), "arabic": min(1.0, arabic / 0.85)}
-    w = {"tools": 0.35, "dialect": 0.25, "json": 0.10, "arabic": 0.10}
+    parts = {"tools": right / len(TOOL_CASES), "dialect": read / len(READ), "json": valid / (len(TOOL_CASES) + len(READ)), "arabic": min(1.0, arabic / 0.85) * max(0.0, gulf / len(said) - 0.15 * egypt)}
+    w = {"tools": 0.30, "dialect": 0.20, "json": 0.10, "arabic": 0.20}
     if cm["score"] is not None:
         parts["comments"], w["comments"] = cm["score"], 0.20
     total = sum(parts[k] * w[k] for k in w) / sum(w.values())
