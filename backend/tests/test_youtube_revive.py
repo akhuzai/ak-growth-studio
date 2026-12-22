@@ -253,3 +253,12 @@ def test_revive_routes(client, cfg):
     assert client.post("/api/crosspost/youtube/revive/apply", json={"limit": 5}).status_code == 400   # not connected
     assert client.post("/api/crosspost/youtube/revive/rollback", json={}).status_code == 400
     assert re.search(r"publishing\.youtube_revive_per_day", open(settings.__file__).read())
+
+
+def test_tag_only_titles_get_a_real_title_and_his_words_stay():
+    parts = {"title": "Ferrari 488 | onboard POV session (25 Nov 2025)", "block": revive.SESSION_MARK + "\nnew"}
+    t, d, _ = revive.compose("@insta360 #insta360x5", "x\n" + revive.SESSION_MARK + "\nold", [], parts)
+    assert t == parts["title"] and d.count(revive.SESSION_MARK) == 1
+    assert revive.compose("F430 Scuderia @insta360", "", [], parts)[0] == "F430 Scuderia @insta360"
+    assert revive.compose("#MyOwnWord @insta360", "", [], parts)[0] == "#MyOwnWord @insta360"
+    assert revive._no_repeat(["Porsche GT3", "GT3", "BMW M4"]) == ["Porsche GT3", "BMW M4"]

@@ -114,7 +114,8 @@ def test_title_parsing_helpers():
     assert inventory.parse_duration("bad") is None
     for t, k in [("20261218 160021 036 037", "file"), ("VID_20261218_171529_00_038", "file"), ("13 May 2023", "date"),
                  ("2026-07-05", "date"), ("", "empty"), ("GTR 35 400m 297km/h", None), ("gtr35 rolling race 12-11-2026", None),
-                 ("@insta360 #insta360", None)]:
+                 ("@insta360 #insta360", "tags"), ("@insta360 #insta360x5 i", "tags"),
+                 ("911.2 GT3 @insta360 #insta360x5", None), ("F430 Scuderia 🔥🔥 @insta360", None)]:
         assert inventory.title_kind(t) == k, t
     assert inventory.title_date("gtr35 rolling race 12-11-2026") == (date(2026, 11, 12), "title")
 

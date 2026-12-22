@@ -1,5 +1,10 @@
 # Changelog
 
+
+## Hot patch 2026-12-22
+- YouTube: titles made only of #tags/@mentions now count as raw titles, so old videos get a real title (his own words stay).
+- Long videos: a theme whose clip lengths are not known yet is judged by his other Reels, instead of counting as 0 s and being skipped.
+
 ## Video editor (studio/) - agent/editor, 21 Dec 2026
 - New package `backend/akgs/studio/`: `moments.py` (loudness per 0.25 s, onsets, motion, sharpness, exposure,
   stability, cuts on ~320 px frames at 6 fps; kinds launch/rev/flyby/possible_flames/calm, heuristic documented;

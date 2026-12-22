@@ -172,7 +172,7 @@ def _month3(s: str) -> int | None:
 
 
 def title_kind(title: str | None) -> str | None:
-    """'empty' | 'file' (camera file name) | 'date' (only a date) | None (a real title)."""
+    """'empty' | 'file' (camera file name) | 'date' (only a date) | 'tags' (only #tags/@mentions) | None (a real title)."""
     t = (title or "").strip()
     if not t:
         return "empty"
@@ -183,6 +183,10 @@ def title_kind(title: str | None) -> str | None:
         rest = t[:span[0]] + t[span[1]:]
         if not re.search(r"[A-Za-z0-9\u0600-\u06FF]", rest):
             return "date"
+    if re.search(r"[#@]\w", t):
+        rest = re.sub(r"[#@][\w.]+", " ", t)
+        if not re.search(r"[A-Za-z0-9\u0600-\u06FF]{2,}", rest):      # "@insta360 #insta360x5 i"
+            return "tags"
     return None
 
 

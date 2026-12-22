@@ -419,6 +419,8 @@ def plan(db: Session, key: str, *, now: datetime | None = None, days: int | None
         members.append(c)
     members.sort(key=lambda c: (c.tier,) + c.score, reverse=True)
     known = [c.seconds for c in members if c.seconds]
+    if not known:                                     # no length known in this theme: judge by his other Reels
+        known = [c.seconds for c in cat if c.seconds]
     typical = median(known) if known else None
     picked: list[Clip] = []
     total = 0.0

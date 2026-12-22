@@ -417,19 +417,36 @@ def _hashtags(reels: list[Media], n: int = 4) -> list[str]:
 
 
 # --------------------------------------------------------------------------- proposals
+SESSION_MARK = "Clips from this session on Instagram:"
+
+
 def full_session_line(long_id: str) -> str:
     return f"Full session: https://youtu.be/{long_id}"
+
+
+def _keeps_info(title: str) -> bool:
+    """A tags-only title naming something we cannot read as a car (his own word) is left alone."""
+    return inv.title_kind(title) == "tags" and any(
+        t.lower() not in xp._GENERIC_TAGS and t.lower() not in xp._NOT_TITLE_TAGS and not car_tag(t)
+        for t in xp.HASHTAG.findall(title or ""))
+
+
+def _no_repeat(cars: list[str]) -> list[str]:
+    """"Porsche GT3" + "GT3" -> "Porsche GT3"."""
+    ws = [set(c.lower().split()) for c in cars]
+    return [c for i, c in enumerate(cars)
+            if not any(j != i and (ws[i] < w or (ws[i] == w and j < i)) for j, w in enumerate(ws))]
 
 
 def compose(title: str, desc: str, tags: list[str], parts: dict) -> tuple[str, str, list[str]]:
     """New snippet text from the current one. Idempotent; his text always stays."""
     new_title = title or ""
-    if parts.get("title") and inv.title_kind(title) is not None:
+    if parts.get("title") and inv.title_kind(title) is not None and not _keeps_info(title):
         new_title = _clean(parts["title"]).strip()[:100] or new_title
     d = desc or ""
     line = full_session_line(parts["full_session"]) if parts.get("full_session") else ""
     block = _clean(parts.get("block") or "").strip()
-    if block and block not in d:
+    if block and block not in d and not (SESSION_MARK in block and SESSION_MARK in d):   # one session list only
         room = 4900 - _bytes(d) - _bytes(line) - 4
         if room > 40:
             while _bytes(block) > room:
@@ -508,6 +525,9 @@ def proposal(db: Session, v: dict, transport=None, ev: dict | None = None, sessi
         return _result(v, "short", parts, conf, reels=matched[:1], date=ev.get("date"), date_source=ev.get("date_source"),
                        ambiguous=ambiguous, cars=[], full_session=parts["full_session"])
     cars = car_words(db, reels)
+    own = [w for w in (car_tag(t) for t in xp.HASHTAG.findall(v.get("title") or "")) if w]   # his own "#Viper" stays
+    low = {w.lower() for w in own}
+    cars = _no_repeat(list(dict.fromkeys(own + [c for c in cars if c.lower() not in low])))[:3]
     day = fmt_day(d) if d else ""
     title = f"{' · '.join(cars) + ' | ' if cars else ''}onboard POV session ({day})" if day else ""
     while len(title) > 100 and cars:
@@ -519,7 +539,7 @@ def proposal(db: Session, v: dict, transport=None, ev: dict | None = None, sessi
     lines = []
     if cars:
         lines += [f"In this session: {', '.join(cars)}", ""]
-    lines.append("Clips from this session on Instagram:")
+    lines.append(SESSION_MARK)
     for r, m in pairs:
         if m.permalink:
             fl = _clean(r.get("first_line") or "").strip()

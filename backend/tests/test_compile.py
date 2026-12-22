@@ -316,3 +316,16 @@ def test_api_long_overview_settings_and_compilation(client):
     assert r.status_code == 200 and r.json()["queued"] and r.json()["theme"] == "ferrari"
     assert client.post("/api/crosspost/youtube/compilation", json={}).json() == {"queued": False, "already_queued": True}
     assert client.get("/api/crosspost/youtube/long", params={"theme": "best_of_month"}).json()["next"]["theme"].startswith("month:")
+
+
+def test_theme_with_no_known_length_is_judged_by_other_reels(db, tmp_path):
+    _porsche(db, tmp_path)
+    now = utcnow()
+    cat = xc.catalog(db)
+    for c in cat:
+        c.seconds = None
+    p = xc.plan(db, "porsche_gt", now=now, cat=cat)
+    assert p.clips and p.estimate is None and not p.enough            # nothing known anywhere: no guess
+    other = xc.Clip(**{**cat[0].__dict__, "blob": "nothing", "seconds": 30.0})
+    p = xc.plan(db, "porsche_gt", now=now, cat=cat + [other])
+    assert p.estimate == round(30.0 * len(p.clips), 1)
