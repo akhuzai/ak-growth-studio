@@ -357,6 +357,11 @@ def make(db: Session, series: str, car: str | None = None, *, width: int = 1080,
     return side
 
 
+def old_cut(side: dict) -> bool:
+    """A thrown away edit in the format he no longer wants (short pieces of one race): the Reel itself may be used again."""
+    return side.get("status") == "discarded" and bool(side.get("sources")) and not any(c.get("role") == "whole" for c in side["sources"])
+
+
 def discard(rid: str) -> dict:
     side = load(rid)
     if side.get("status") in ("published", "uploading"):

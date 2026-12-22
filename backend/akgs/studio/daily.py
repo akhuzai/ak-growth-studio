@@ -187,7 +187,7 @@ def candidates(db: Session, rows: list[Media]) -> list[Media]:
     """Analysed older Reels, the most watched first, one per take, never one that already became a new edit."""
     from ..crosspost import core as xp
     group = dupes.clusters(rows)
-    used = {group.get(s["media_id"]) for s in recut.all_recuts() if s.get("series") in (SERIES, "rescue") and s.get("media_id")}
+    used = {group.get(s["media_id"]) for s in recut.all_recuts() if s.get("series") in (SERIES, "rescue") and s.get("media_id") and not recut.old_cut(s)}
     used |= worn(rows, group)
     old = (utcnow() - timedelta(days=30)).isoformat()
     out = []
@@ -231,7 +231,7 @@ def make(db: Session, m: Media, rows: list[Media], *, client=None, acct_id: str 
         out.unlink(missing_ok=True)
         raise rescue.Refused("too close to the original - " + "; ".join(bad))
     car = (score.car_of(db, m) or {}).get("label")
-    used = {_plain((x.caption or "").strip().split("\n")[0]) for x in rows if x.caption} | {_plain(s.get("title") or "") for s in sides()}
+    used = {_plain((x.caption or "").strip().split("\n")[0]) for x in rows if x.caption} | {_plain(s.get("title") or "") for s in sides() if not recut.old_cut(s)}
     line, cap = caption(db, m, car, clips[0]["kind"], used)
     people, tags = people_for(db, m, car, client, acct_id)
     db.commit()                                                  # looked-up accounts are kept; no write lock during the checks
@@ -277,7 +277,7 @@ def run(db: Session, *, media_id: int | None = None, client=None, acct_id: str =
             raise ValueError("no such Reel")
         if group.get(m.id) in old_takes:
             return {"made": 0, "refused": 1, "reason": "his followers saw this footage in the last 90 days, or three times already"}
-        if any(s.get("media_id") == m.id for s in sides()):
+        if any(s.get("media_id") == m.id and not recut.old_cut(s) for s in sides()):
             return {"made": 0, "refused": 1, "reason": "this Reel already has a new edit"}
         try:
             s = make(db, m, rows, client=client, acct_id=acct_id, width=width, height=height)

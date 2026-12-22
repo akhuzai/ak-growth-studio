@@ -106,7 +106,7 @@ def _loud(p):
     return y
 
 
-def test_a_rescue_is_a_different_tight_edit_that_loops(db, cfg, tmp_path):
+def test_a_rescue_opens_strong_and_then_shows_the_whole_race(db, cfg, tmp_path):
     src = _video(tmp_path / "r.mp4")
     before = src.read_bytes()
     m = _reel(db, 1, 1_000_000, path=src)
@@ -116,17 +116,17 @@ def test_a_rescue_is_a_different_tight_edit_that_loops(db, cfg, tmp_path):
     assert r["made"] == 1, r
     side = recut.load(r["drafts"][0]["id"])
     assert side["status"] == "ready", side["qc"]["reasons"]
-    assert 12 <= side["duration"] <= 35 and side["media_id"] == m.id and side["original"]["video_id"] == "yt1"
+    assert abs(side["duration"] - 25) < 0.6 and side["media_id"] == m.id and side["original"]["video_id"] == "yt1"
     d = side["difference"]
-    assert d["start_in_original_s"] >= 1 and abs(d["original_duration_s"] - d["duration_s"]) >= 1.9
+    assert d["start_in_original_s"] >= 1 and d["original_duration_s"] - d["longest_unchanged_s"] < 0.3
     segs = side["sources"]
     assert segs[0]["role"] == "opening" and min(abs(segs[0]["in"] - x) for x in (6, 14)) < 0.6
-    assert segs[-1]["role"] == "loop" and segs[-1]["out"] == segs[0]["in"] and side["loop"] == "continuous"
+    assert [s["role"] for s in segs] == ["opening", "whole"] and segs[1]["in"] == 0 and abs(segs[0]["out"] - segs[0]["in"] - 3) < 0.2
     assert all(s["label"] is None for s in segs)                                    # nothing written on the picture
     st = _probe_streams(side["file"])
     assert abs(st["video"] - st["audio"]) < 0.04
     y = _loud(side["file"])
-    assert np.sqrt((y[1600:8000] ** 2).mean()) > 5 * np.sqrt((y[-8000:-1600] ** 2).mean())    # loud hook, quiet lead-in
+    assert np.sqrt((y[1600:8000] ** 2).mean()) > 5 * np.sqrt((y[-8000:-1600] ** 2).mean())    # loud hook, and the quiet end is still there
     first = "Late night pulls 🔥 | GTR35"
     assert side["title"] == "GTR35 | Wait for the second launch" and side["title"] != first
     assert "@" not in side["description"] and "instagram.com" not in side["description"]
@@ -141,23 +141,23 @@ def _entry(dur, peaks, **kw):
 
 
 def test_plan_refuses_what_cannot_be_different():
-    for e, why in ((_entry(13, [(5, 80)]), "only 13.0 s long"), (_entry(30, []), "no strong moment"),
-                   (_entry(30, [(0.5, 90)]), "already the opening"), (_entry(30, [(9, 90)], width=1920, height=1080), "landscape"),
+    for e, why in ((_entry(5, [(4.5, 80)]), "5.0 s long"), (_entry(120, [(50, 80)]), "120.0 s long"), (_entry(30, []), "no strong moment"),
+                   (_entry(30, [(0.5, 90)]), "already in the first seconds"), (_entry(30, [(9, 90)], width=1920, height=1080), "landscape"),
                    (_entry(30, [(9, 90)], has_audio=False), "no sound")):
         with pytest.raises(rescue.Refused, match=why):
             rescue.plan(e)
 
 
-def test_plan_is_tight_inside_the_file_and_off_the_cuts_of_the_original():
-    for dur, peaks in ((14.5, [(4, 90), (10, 50)]), (30, [(0.5, 95), (12, 90), (20, 70), (25, 60)]),
-                       (90, [(i * 7 + 3, 50 + i) for i in range(12)])):
-        pl = rescue.plan(_entry(dur, peaks, cuts=[dur / 2]))
-        segs = pl["segments"]
-        assert rescue.MIN_S <= pl["duration"] <= min(rescue.MAX_S, dur - rescue.DUR_DIFF_S) + 0.05
-        assert segs[0]["in"] >= rescue.START_MIN_S and segs[0]["role"] == "opening"
-        assert all(0 <= s["in"] < s["out"] <= dur + 0.04 and s["out"] - s["in"] <= rescue.SEG_MAX + 0.2 for s in segs)
-        spans = sorted((s["in"], s["out"]) for s in segs)
-        assert all(a[1] <= b[0] + 1e-6 for a, b in zip(spans, spans[1:]))              # no footage twice
+def test_plan_is_three_strong_seconds_and_then_the_complete_clip():
+    for dur, peaks in ((14.5, [(4.4, 90), (10, 50)]), (30, [(0.5, 95), (12, 90), (20, 70)]), (85, [(i * 7 + 3, 50 + i) for i in range(12)])):
+        hook, whole = rescue.plan(_entry(dur, peaks))["segments"]
+        assert (hook["role"], whole["role"]) == ("opening", "whole") and 2 <= hook["out"] - hook["in"] <= 3.05
+        assert whole["in"] == 0 and whole["out"] >= dur - 0.1 and hook["in"] >= rescue.HOOK_S + 1 and hook["out"] <= dur
+    # the Reel already opened with such a teaser: the race starts at the cut, never two openings in a row
+    assert rescue.plan(_entry(30, [(12, 90)], cuts=[3.0]))["segments"][1]["in"] == 3.0
+    assert rescue.plan(_entry(30, [(12, 90)], cuts=[3.0, 15.0]))["segments"][1]["in"] == 0
+    two = [rescue.plan(_entry(30, [(12, 90), (20, 70)], ), skip=s)["segments"][0]["in"] for s in ([], [11.7])]
+    assert two[1] - two[0] >= rescue.HOOK_S
     assert rescue._off_cuts(5.0, 9.0, [5.2, 8.9]) == (5.2, pytest.approx(8.9 - 1 / 6))
 
 
@@ -165,7 +165,9 @@ def test_a_rendered_edit_that_looks_like_the_original_is_refused(tmp_path):
     src = _video(tmp_path / "s.mp4")
     pl = {"segments": [{"in": 0.0, "out": 22.0}]}
     _d, checks = rescue.difference(src, src, pl)
-    assert {n for n, ok, _ in checks if not ok} == {"different_start", "different_duration", "different_opening", "no_long_copy"}
+    assert {n for n, ok, _ in checks if not ok} == {"different_start", "different_opening"}
+    pieces = {"segments": [{"in": 6.0, "out": 9.0}, {"in": 0.0, "out": 8.0}]}
+    assert "race_shown_whole" in {n for n, ok, _ in rescue.difference(src, src, pieces)[1] if not ok}
 
 
 def test_texts_use_only_his_words_and_refuse_when_there_are_no_others(db, cfg):

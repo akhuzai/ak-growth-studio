@@ -64,7 +64,7 @@ def test_versions_differ_only_in_the_opening_and_wait_for_him(db, test_card):
     sides = [recut.load(v["rid"]) for v in vs]
     assert p.status == "pending" and p.body == sides[0]["caption"] and len({s["caption"] for s in sides}) == 1
     at = sorted(v["at"] for v in vs)
-    assert all(b - a >= rescue.PRE + 1.2 for a, b in zip(at, at[1:]))
+    assert all(b - a >= rescue.HOOK_S for a, b in zip(at, at[1:]))
     assert daily.waiting() == [] and db.query(PublishItem).count() == 0                 # not offered twice, nothing queued
     with pytest.raises(ValueError):
         daily.approve(db, vs[0]["rid"], caption="x", collaborators=[], user_tags=[])

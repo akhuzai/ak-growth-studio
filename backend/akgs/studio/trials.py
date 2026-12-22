@@ -56,7 +56,7 @@ def build(db: Session, side: dict, *, client=None) -> list[dict]:
     made, looks = [{"rid": side["id"], "at": first["in"], "kind": first["kind"]}], [rescue._opening(Path(side["file"]))]
     for pl in _versions(entry):
         s0 = pl["segments"][0]
-        if len(made) >= MOST or any(abs(s0["in"] - v["at"]) < rescue.PRE + 1.2 for v in made):
+        if len(made) >= MOST or any(abs(s0["in"] - v["at"]) < rescue.HOOK_S for v in made):
             continue
         clips = [{**s, "key": f"media:{m.id}", "media_id": m.id, "asset_id": None, "path": str(path), "has_audio": True, "label": None,
                   "car_source": None, "caption": recut._first_line(m.caption)} for s in pl["segments"]]

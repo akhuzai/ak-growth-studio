@@ -118,3 +118,11 @@ def test_a_take_he_posted_recently_or_three_times_is_never_used(db, cfg, tmp_pat
     ts = [utcnow() - timedelta(days=d) for d in (500, 400, 300)]
     three = [_reel(db, 30 + i, 1, timestamp=t, caption="x") for i, t in enumerate(ts)]
     assert daily.worn(three, {x.id: 1 for x in three}) == {1} and daily.worn(three[:2], {x.id: 1 for x in three}) == set()
+
+
+def test_a_reel_whose_old_chopped_edit_was_thrown_away_gets_a_new_one(db, made):
+    m, s, c = made
+    recut.discard(s["id"])
+    assert daily.run(db, client=c, acct_id="u", width=108, height=192)["made"] == 0        # he said no to this one
+    recut.save({**recut.load(s["id"]), "sources": [{**x, "role": "moment"} for x in s["sources"]]})
+    assert daily.run(db, client=c, acct_id="u", width=108, height=192)["made"] == 1

@@ -4,11 +4,10 @@ Why: Shorts uploaded after ~10 others in the same 24 h got next to no views, amo
 The same file is never uploaded again. Per Reel, one new vertical edit from its own file:
   * candidate = its YouTube copy is a public Short, at least 24 h old when the channel was last fully read, with a known
     view count < 50; ranked by Instagram views. Unknown numbers are never treated as low.
-  * opens on the strongest measured moment (studio/moments.py) that is not already the opening of the original,
-    then the other strong moments, and closes with the footage right before the opening, so the loop is continuous;
-  * 12-35 s, original sound, his own words for the first 2.4 s and then nothing (opening.py);
-  * refused unless it measurably differs from the original: other start, other duration, no long unchanged run, and an
-    opening that does not look the same in the rendered file;
+  * about three seconds of the strongest measured moment (studio/moments.py), then the complete clip from start to end, uncut (his rule, 22 Dec 2026:
+    a race is shown whole; no edits put together from short pieces);
+  * original sound, his own words for the first 2.4 s and then nothing (opening.py);
+  * refused when the clip is missing a piece in the rendered file, or when the opening looks like the original's;
   * other title and description than the first upload, only from his own caption words / known car.
 Files, sidecars, publishing, policy gate and settings are recut.py's (auto-publish off by default).
 """
@@ -36,12 +35,12 @@ MIN_AGE_H = 24
 MAX_PER_DAY = 4
 TRIES_PER_RUN = 6            # a refused Reel must not end the run, nor may a run go through the whole archive
 REFUSED_DAYS = 7             # a refused Reel is looked at again after this
-MIN_S, MAX_S, TARGET_MAX = 12.0, 35.0, 30.0
-START_MIN_S = 1.0            # the new edit starts at least this far into the original
-DUR_DIFF_S = 2.0             # and is at least this much shorter
-RUN_MAX = 0.6                # no unchanged stretch longer than this share of the new edit
+MIN_S, MAX_S = 6.0, 93.0
+HOOK_S = 3.0                 # the strong seconds in front of the complete clip
+TEASER_S = 4.5               # a single cut this early means that the Reel already opened that way
+START_MIN_S = 1.0
 OPENING_DIFF = 2.0           # mean grey-level difference (0-255) of the first 1.5 s
-PRE, SEG, SEG_MAX, SEG_MIN, LEAD, GAP = 0.3, 4.0, 7.0, 1.5, 3.0, 1.0
+PRE = 0.3
 BAHRAIN = timedelta(hours=3)
 
 
@@ -87,7 +86,7 @@ def candidates(db: Session, *, include_refused: bool = False) -> dict:
         return {"items": [], "refused": [], "read_at": None, "note": "The YouTube channel has not been fully read yet"}
     own = recut.published_ids()
     by_id = {v["id"]: v for v in inv["videos"] if v.get("id") and v["id"] not in own}
-    done = {s.get("media_id") for s in recut.all_recuts() if s.get("series") in (SERIES, "daily")}
+    done = {s.get("media_id") for s in recut.all_recuts() if s.get("series") in (SERIES, "daily") and not recut.old_cut(s)}
     rows = db.query(Media).filter(Media.media_type == "VIDEO", Media.is_story.is_(False)).all()
     from . import dupes
     group = dupes.clusters(rows)
@@ -155,78 +154,33 @@ def _off_cuts(a: float, b: float, cuts: list[float], step: float = 1 / 6) -> tup
 
 
 def plan(entry: dict, skip: list[float] | None = None) -> dict:
-    """Segments of one Reel in playing order: {'segments': [{in, out, peak, kind, score, role}], ...}. Raises Refused.
-    skip: openings (start in the original) that another version already uses."""
+    """His rule (22 Dec 2026): a race is shown whole. About three strong seconds first, then the complete clip from start to end, uncut.
+    {'segments': [{in, out, peak, kind, score, role}], ...}. Raises Refused. skip: openings another version already uses."""
     dur, cuts = float(entry.get("duration") or 0), entry.get("cuts") or []
     if (entry.get("width") or 0) > (entry.get("height") or 0) * 1.05:
         raise Refused("the file is landscape: a vertical crop could cut the car out of the picture")
     if not entry.get("has_audio"):
         raise Refused("the file has no sound")
-    if dur - DUR_DIFF_S < MIN_S:
-        raise Refused(f"the Reel is only {dur:.1f} s long: no different edit of at least {MIN_S:.0f} s is possible")
+    # one cut in the first seconds and none after it: the Reel already had such an opening, so the race itself starts at the cut
+    start = _grid(cuts[0]) if len(cuts) == 1 and cuts[0] <= TEASER_S else 0.0
+    if not MIN_S <= dur - start <= MAX_S - HOOK_S:
+        raise Refused(f"the clip is {dur - start:.1f} s long (needs {MIN_S:.0f} to {MAX_S - HOOK_S:.0f} s to be shown whole)")
     strong = sorted((m for m in entry.get("moments") or [] if m["kind"] != "calm"),
                     key=lambda m: (-m["estimate"]["score"], -m.get("strength", 0)))
     if not strong:
         raise Refused("no strong moment was measured in this Reel")
-    target = min(TARGET_MAX, dur - DUR_DIFF_S, max(MIN_S, 0.65 * dur))
-    first = None
     for m in strong:
         # the loudest instant often comes just after the onset of the same event: open on the onset
         hit = min((x["peak"] for x in strong if 0 <= m["peak"] - x["peak"] <= 1.25), default=m["peak"])
-        a, b = _off_cuts(hit - PRE, min(dur, hit - PRE + SEG), cuts)
-        if a >= START_MIN_S and b - a >= SEG_MIN and all(abs(a - x) >= PRE + 1.2 for x in skip or []):
-            first = {"in": _grid(a), "out": _grid(b), "peak": m["peak"], "kind": m["kind"],
-                     "score": m["estimate"]["score"], "role": "opening"}
-            break
-    if not first:
-        raise Refused("its only strong moment is already the opening of the original")
-    segs = [first]
-    la, _ = _off_cuts(max(0.0, first["in"] - LEAD), first["in"], cuts)
-    if first["in"] - la >= SEG_MIN:      # the footage that leads into the opening closes the edit: continuous loop
-        segs.append({"in": _grid(la), "out": first["in"], "peak": first["in"], "kind": "lead_in", "score": first["score"],
-                     "role": "loop"})
-
-    def total() -> float:
-        return sum(s["out"] - s["in"] for s in segs)
-
-    for m in strong:
-        room = target - total()
-        if room < SEG_MIN:
-            break
-        a, b = max(0.0, m["peak"] - recut.PRE_ROLL), min(dur, m["peak"] - recut.PRE_ROLL + min(SEG, room))
-        a, b = _off_cuts(a, b, cuts)
-        if b - a < SEG_MIN or any(a < s["out"] + GAP and b > s["in"] - GAP for s in segs):
-            continue
-        segs.append({"in": _grid(a), "out": _grid(b), "peak": m["peak"], "kind": m["kind"],
-                     "score": m["estimate"]["score"], "role": "moment"})
-    # few moments: longer clips around the same peaks, only up to the minimum length so the edit stays tight
-    # (never across a cut of the original, never overlapping)
-    goal = min(target, MIN_S + 0.2)
-    step = 0.1
-
-    def grow(s: dict, end: str) -> bool:
-        new = s[end] + (step if end == "out" else -step)
-        lo, hi = (s["in"], new) if end == "out" else (new, s["out"])
-        if s["out"] - s["in"] >= SEG_MAX or lo < 0 or hi > dur \
-                or any(lo < c and c - 1 / 6 < hi and not s["in"] < c <= s["out"] for c in cuts) \
-                or any(o is not s and lo < o["out"] + GAP and hi > o["in"] - GAP
-                       and {o["role"], s["role"]} != {"opening", "loop"} for o in segs):
-            return False
-        s[end] = _grid(new)
-        return True
-
-    # after the peaks first, then a longer lead-in; time before a peak (often dead air) only as the last resort
-    for roles, end in ((("opening", "moment"), "out"), (("loop",), "in"), (("moment",), "in")):
-        while total() < goal and any([total() < goal and grow(s, end) for s in segs if s["role"] in roles]):
-            pass
-    if total() < MIN_S:
-        raise Refused(f"only {total():.1f} s of strong footage (needs {MIN_S:.0f} s)")
-    segs = ([s for s in segs if s["role"] == "opening"]
-            + sorted((s for s in segs if s["role"] == "moment"), key=lambda s: s["in"])
-            + [s for s in segs if s["role"] == "loop"])
-    return {"segments": segs, "duration": round(total(), 2), "source_duration": dur,
-            "loop": "continuous" if segs[-1]["role"] == "loop" else "cut",
-            "strongest_opens": first["peak"] == strong[0]["peak"]}
+        a = max(0.0, min(hit - PRE, dur - HOOK_S))
+        a, b = _off_cuts(a, a + HOOK_S, cuts)
+        # not what the viewer sees again a moment later, when the clip starts
+        if a >= start + HOOK_S + START_MIN_S and b - a >= HOOK_S - 1 and all(abs(a - x) >= HOOK_S for x in skip or []):
+            hook = {"in": _grid(a), "out": _grid(min(b, dur)), "peak": m["peak"], "kind": m["kind"], "score": m["estimate"]["score"], "role": "opening"}
+            whole = {"in": start, "out": _grid(dur - 0.05), "peak": m["peak"], "kind": m["kind"], "score": m["estimate"]["score"], "role": "whole"}
+            return {"segments": [hook, whole], "duration": round(sum(x["out"] - x["in"] for x in (hook, whole)), 2), "source_duration": dur,
+                    "loop": "cut", "strongest_opens": m["peak"] == strong[0]["peak"]}
+    raise Refused("its strong moments are already in the first seconds of the clip")
 
 
 # --------------------------------------------------------------------------- is it really different?
@@ -255,9 +209,8 @@ def difference(out: Path, source: Path, pl: dict) -> tuple[dict, list[tuple[str,
          "opening_difference": round(look, 1), "longest_unchanged_s": round(best, 2)}
     return d, [
         ("different_start", start >= START_MIN_S, f"starts {start:.1f} s into the original"),
-        ("different_duration", abs(old_s - new_s) >= DUR_DIFF_S - 0.1, f"{new_s:.1f} s, original {old_s:.1f} s"),
         ("different_opening", look >= OPENING_DIFF, f"first 1.5 s differ by {look:.1f} of 255 (needs {OPENING_DIFF})"),
-        ("no_long_copy", best <= RUN_MAX * new_s, f"longest unchanged stretch {best:.1f} s"),
+        ("race_shown_whole", old_s - best <= TEASER_S + 0.3, f"{best:.1f} s in one piece, original {old_s:.1f} s"),
     ]
 
 
