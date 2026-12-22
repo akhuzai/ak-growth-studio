@@ -9,6 +9,8 @@ const AR: Record<string, string> = {
   "Local AI replies": "ردود ذكاءك المحلي",
   "This window does not allow the microphone. Open the app in Chrome or Safari and allow it.": "هالنافذة ما تسمح بالمايك. افتح البرنامج من كروم أو سفاري واسمح له.",
   "I heard nothing. Try again closer to the microphone.": "ما سمعت شي. جرب مرة ثانية وقرب من المايك.", "Turning your voice into text…": "أحول صوتك لكتابة…",
+  "This phone may not approve updates yet. On the computer, open App updates and press Allow next to this phone. Once is enough.": "هالتلفون للحين ما يقدر يوافق على التحديثات. افتح تحديثات البرنامج على الماك واضغط اسمح جنب اسمه. مرة وحدة بس.",
+  "Phones that may approve updates": "تلفونات تقدر توافق على التحديثات", "Allow": "اسمح",
   "One decision waits for you": "قرار واحد ينتظرك", "{n}+ decisions wait for you": "{n}+ قرار ينتظرك",
   "{n} decisions wait for you": "{n} قرارات تنتظرك",
   "Nothing needs you now": "ما في شي يحتاجك الحين",

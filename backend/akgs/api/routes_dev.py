@@ -1,7 +1,8 @@
 """Developer page backend: propose / approve / revert hot patches (see akgs/hotpatch.py).
 
-Proposing is harmless (nothing runs). Approve / revert / enable are owner actions: signed-in session, CSRF,
-and only from this computer (never from the phone or the LAN).
+Proposing is harmless (nothing runs). Approve / reject / revert are owner actions: signed-in session, CSRF, from this computer
+or from a phone that the owner allowed on this computer first (22 Dec 2026: "from the phone I need full access"). New code can
+still only be proposed on this computer, and only this computer can allow a phone or switch developer mode.
 """
 from __future__ import annotations
 
@@ -12,7 +13,8 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from .. import hotpatch
+from .. import hotpatch, settings
+from ..models import AuthSession, Device
 from ..security.core import audit
 from .deps import Auth, client_ip, get_db
 
@@ -24,6 +26,18 @@ def _local(request: Request) -> None:
         raise HTTPException(403, "This page works from the computer that runs the app only")
     if request.headers.get("x-forwarded-for"):
         raise HTTPException(403, "Not allowed through a proxy")
+
+
+K_PHONES = "dev.phones"              # device ids; written only by /phones below, never through the settings API
+
+
+def _owner_device(request: Request, db: Session, s: AuthSession) -> None:
+    if client_ip(request) in ("127.0.0.1", "::1") and not request.headers.get("x-forwarded-for"):
+        return
+    if request.headers.get("x-forwarded-for"):
+        raise HTTPException(403, "Not allowed through a proxy")
+    if s.device_id not in (settings.get(db, K_PHONES) or []):
+        raise HTTPException(403, "This phone is not allowed yet. On the computer, open App updates and allow it once.")
 
 
 def _enabled() -> None:
@@ -46,10 +60,14 @@ class EnableIn(BaseModel):
 
 
 @router.get("/status")
-def status(request: Request):
-    _local(request)
+def status(request: Request, sess: AuthSession = Auth, db: Session = Depends(get_db)):
+    _owner_device(request, db, sess)
     s = hotpatch.load_state()
-    return {"base_version": hotpatch.__version__, "version": hotpatch.effective_version(), "level": s["level"],
+    here = client_ip(request) in ("127.0.0.1", "::1")
+    ok = settings.get(db, K_PHONES) or []
+    phones = [{"id": d.id, "name": d.name, "agent": (d.user_agent or "")[:120], "ip": d.last_ip, "last_seen": d.last_seen.isoformat() + "Z", "allowed": d.id in ok}
+              for d in db.query(Device).filter(Device.revoked.is_(False)).order_by(Device.last_seen.desc()) if d.last_ip not in ("127.0.0.1", "::1", None)][:12] if here else []
+    return {"here": here, "phones": phones, "base_version": hotpatch.__version__, "version": hotpatch.effective_version(), "level": s["level"],
             "enabled": s["enabled"], "unconfirmed": s["unconfirmed"], "active": hotpatch.all_active(),
             "pending": hotpatch.pending(), "history": s["history"][-30:]}
 
@@ -62,6 +80,24 @@ def enable(body: EnableIn, request: Request, db: Session = Depends(get_db)):
     hotpatch.save_state(s)
     audit(db, "dev_mode_changed", client_ip(request), "warning", enabled=body.enabled)
     return {"enabled": body.enabled}
+
+
+class PhoneIn(BaseModel):
+    device_id: int
+    allowed: bool
+
+
+@router.post("/phones")
+def phones(body: PhoneIn, request: Request, db: Session = Depends(get_db)):
+    """Allow one signed-in phone to approve updates, or take it back. Only on this computer."""
+    _local(request)
+    d = db.get(Device, body.device_id)
+    if d is None or d.revoked:
+        raise HTTPException(404, "no such device")
+    ids = {i for i in settings.get(db, K_PHONES) or [] if i != d.id} | ({d.id} if body.allowed else set())
+    settings.set_(db, K_PHONES, sorted(ids))
+    audit(db, "dev_phone_changed", client_ip(request), "warning", device=d.name, allowed=body.allowed)
+    return {"allowed": sorted(ids)}
 
 
 @router.get("/files")
@@ -135,8 +171,8 @@ document.getElementById('s').textContent=r.ok?'Done. The app restarts in a few s
 
 
 @router.post("/approve/{pid}")
-def approve(pid: str, request: Request, db: Session = Depends(get_db)):
-    _local(request)
+def approve(pid: str, request: Request, sess: AuthSession = Auth, db: Session = Depends(get_db)):
+    _owner_device(request, db, sess)
     _enabled()
     try:
         r = hotpatch.approve(pid)
@@ -149,9 +185,9 @@ def approve(pid: str, request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/approve-all")
-def approve_all(request: Request, db: Session = Depends(get_db)):
+def approve_all(request: Request, sess: AuthSession = Auth, db: Session = Depends(get_db)):
     """One approval for every waiting proposal, then a single restart."""
-    _local(request)
+    _owner_device(request, db, sess)
     _enabled()
     done = []
     for pr in hotpatch.pending():
@@ -169,16 +205,16 @@ def approve_all(request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/reject/{pid}")
-def reject(pid: str, request: Request, db: Session = Depends(get_db)):
-    _local(request)
+def reject(pid: str, request: Request, sess: AuthSession = Auth, db: Session = Depends(get_db)):
+    _owner_device(request, db, sess)
     hotpatch.reject(pid)
     audit(db, "dev_patch_rejected", client_ip(request), "info", id=pid)
     return {"ok": True}
 
 
 @router.post("/revert")
-def revert(body: PathIn, request: Request, db: Session = Depends(get_db)):
-    _local(request)
+def revert(body: PathIn, request: Request, sess: AuthSession = Auth, db: Session = Depends(get_db)):
+    _owner_device(request, db, sess)
     _enabled()
     try:
         r = hotpatch.revert(body.path)

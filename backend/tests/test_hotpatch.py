@@ -172,3 +172,28 @@ def test_ui_bundle_api_flow_with_recovery_page(cfg, monkeypatch):
         assert "ui/bundle" in me.get("/api/dev/status").json()["active"]
         assert me.post("/api/dev/revert", json={"path": "ui/bundle"}).status_code == 200
         assert "ui/bundle" not in me.get("/api/dev/status").json()["active"]
+
+
+def test_a_phone_approves_only_after_the_computer_allowed_it(cfg, client, monkeypatch):
+    from fastapi.testclient import TestClient
+    from akgs.api.app import create_app
+    from .conftest import login
+    monkeypatch.setattr(hotpatch, "restart_soon", lambda *_a: None)
+    login(client)                                                                        # 192.168.1.20 = the phone
+    assert client.get("/api/dev/status").status_code == 403
+    with TestClient(create_app(start_background=False), client=("127.0.0.1", 50000)) as mac:
+        login(mac)
+        mac.post("/api/dev/enable", json={"enabled": True})
+        text = mac.get("/api/dev/file?path=akgs/activity.py").json()["content"]
+        mac.post("/api/dev/propose", json={"path": "akgs/activity.py", "content": text + "\n# x\n"})
+        phone = mac.get("/api/dev/status").json()["phones"][0]
+        assert client.post("/api/dev/approve-all").status_code == 403
+        assert client.post("/api/dev/phones", json={"device_id": phone["id"], "allowed": True}).status_code == 403          # it cannot allow itself
+        assert mac.post("/api/dev/phones", json={"device_id": phone["id"], "allowed": True}).status_code == 200
+        assert len(client.get("/api/dev/status").json()["pending"]) == 1
+        for u, b in (("propose", {"path": "akgs/activity.py", "content": "x = 1"}), ("propose-ui", {"name": "abc"}), ("enable", {"enabled": False})):
+            assert client.post(f"/api/dev/{u}", json=b).status_code == 403                                                # new code only on the computer
+        assert client.patch("/api/settings", json={"dev.phones": [1]}).status_code in (400, 403)
+        assert client.post("/api/dev/approve-all").json()["approved"] == ["akgs/activity.py"]
+        mac.post("/api/dev/phones", json={"device_id": phone["id"], "allowed": False})
+        assert client.get("/api/dev/status").status_code == 403

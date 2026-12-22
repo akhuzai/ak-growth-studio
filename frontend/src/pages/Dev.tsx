@@ -1,11 +1,14 @@
 import { useState } from "react";
-import { bh, post, useApi } from "../api";
+import { ago, bh, post, useApi } from "../api";
+import { useI18n } from "../i18n";
 import { Badge, Button, Card, ErrorBox, Page } from "../components/ui";
 
 export default function Dev() {
   const st = useApi<any>("/api/dev/status", [], 4000);
+  const { t } = useI18n();
+  const here = st.data ? st.data.here !== false : !st.error;
   const on = !!st.data?.enabled;
-  const files = useApi<any[]>(on ? "/api/dev/files" : null, [on]);
+  const files = useApi<any[]>(on && here ? "/api/dev/files" : null, [on, here]);
   const [sel, setSel] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [note, setNote] = useState("");
@@ -22,23 +25,34 @@ export default function Dev() {
   };
   const run = async (fn: () => Promise<any>, ok: string) => {
     setMsg(null);
-    try { await fn(); setMsg(ok); st.reload(); files.reload?.(); } catch (e: any) { setMsg(e.message); }
+    try { await fn(); setMsg(ok); st.reload(); files.reload?.(); } catch (e: any) { setMsg(e.message); throw e; }
   };
   const list = (files.data || []).filter((f) => !q || f.path.includes(q));
   const folders: Record<string, any[]> = {};
   list.forEach((f) => { const d = f.path.split("/").slice(0, -1).join("/"); (folders[d] ||= []).push(f); });
 
+  if (!st.data && st.error) return (
+    <Page title={t("App updates")}><p className="max-w-[46ch] text-[16px] leading-[1.8]" dir="auto">{/not allowed yet|computer that runs/.test(st.error) ? t("This phone may not approve updates yet. On the computer, open App updates and press Allow next to this phone. Once is enough.") : st.error}</p></Page>
+  );
   return (
-    <Page title="Developer · المطوّر" subtitle={<>Version <b>{st.data?.version || "…"}</b>. Changes to the backend (Python) go through a proposal. Nothing runs until you press Approve; then the service restarts by itself. Works from this computer only.</>}>
+    <Page title="Developer · المطوّر" subtitle={<>Version <b>{st.data?.version || "…"}</b>. Changes to the backend (Python) go through a proposal. Nothing runs until you press Approve; then the service restarts by itself. </>}>
       <Card title="Developer mode">
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone={on ? "warn" : "muted"}>{on ? "ON" : "OFF"}</Badge>
-          <Button kind={on ? "ghost" : "primary"} onClick={() => run(() => post("/api/dev/enable", { enabled: !on }), on ? "Developer mode off" : "Developer mode on")}>{on ? "Turn off" : "Turn on"}</Button>
+          {here && <Button kind={on ? "ghost" : "primary"} onClick={() => run(() => post("/api/dev/enable", { enabled: !on }), on ? "Developer mode off" : "Developer mode on")}>{on ? "Turn off" : "Turn on"}</Button>}
           <span className="text-[11px] text-muted">Protected and never editable here: policy, security, sign-in, config, this page. Direct Messages stay permanently excluded.</span>
           {st.data?.unconfirmed && <Badge tone="warn">new patch waiting to prove it starts well (45 s)</Badge>}
         </div>
         <div className="mt-2"><ErrorBox error={msg} /></div>
       </Card>
+
+      {here && (st.data?.phones || []).length > 0 && (
+        <Card title={t("Phones that may approve updates")}>
+          <ul className="space-y-2">{(st.data.phones as any[]).map((d) => (
+            <li key={d.id} className="flex flex-wrap items-center gap-3 text-[14px]"><span className="min-w-0 flex-1"><b>{d.name}</b> <span className="text-[12.5px] text-muted"><bdi>{/iPhone|iPad|Android|Mac|Windows/.exec(d.agent)?.[0]} {d.ip}</bdi> · {ago(d.last_seen)}</span></span>
+              <Button kind={d.allowed ? "ghost" : "primary"} onClick={() => run(() => post("/api/dev/phones", { device_id: d.id, allowed: !d.allowed }), "")}>{d.allowed ? t("Take back") : t("Allow")}</Button></li>))}</ul>
+        </Card>
+      )}
 
       {on && (st.data?.pending || []).length > 0 && (
         <Card title="Waiting for your approval">
@@ -74,7 +88,7 @@ export default function Dev() {
         </Card>
       )}
 
-      {on && (
+      {on && here && (
         <div className="grid gap-3 md:grid-cols-[260px_1fr]">
           <Card title="Backend files" pad={false}>
             <div className="p-2"><input placeholder="search" value={q} onChange={(e) => setQ(e.target.value)} /></div>

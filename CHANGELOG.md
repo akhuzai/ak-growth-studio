@@ -1,6 +1,11 @@
 # Changelog
 
 
+## 2.0.46 - 2026-12-22 (installer)
+- **Updates from the phone**: a phone can see, approve, reject and revert updates after the owner allowed that phone once on the Mac (Developer page). New code can still only
+  be proposed on the Mac, and only the Mac can allow a phone or switch developer mode. `api/routes_dev.py` is a protected file, so this needs an installer.
+- Microphone permission for the desktop app (Info.plist). A failed button no longer shows "Done" on the Developer page.
+
 ## 2026-12-22 - The company leads itself
 - **Own rounds** (`office/lead.py`, every 2 h, night included): code finds what the account needs and starts the employee; every 5 h the local AI looks for one thing nobody prepared.
 - **Results** (`office/results.py`): every video judged at the same age against his others, causes written down, the choice of footage follows (`office.strategy`, versioned).
