@@ -96,3 +96,25 @@ def test_a_changed_title_is_left_alone(db, yt):
     yt.store["v0"]["snippet"]["title"] = "He renamed it"
     out = _run(db, {"proposal": p.id})
     assert out["written"] == 4 and "changed" in out["failed"][0] and yt.store["v0"]["localizations"] == {}
+
+
+def test_on_battery_the_work_waits_a_quarter_of_an_hour(db, yt, monkeypatch):
+    from datetime import timedelta
+
+    from akgs.jobs.core import Blocked
+    from akgs.models import utcnow
+    from akgs.office import brain
+    from akgs.office.models import Employee
+
+    def wait(*a, **k):
+        raise ai.AIUnavailable("WAIT: on battery")
+    monkeypatch.setattr(ai, "call", wait)
+    monkeypatch.setattr(brain, "staff_run", wait)
+    db.add(Employee(title="t", mission="m", tools=[], every_hours=24, status="active", next_run_at=utcnow()))
+    db.commit()
+    with pytest.raises(Blocked):
+        _run(db, {})
+    with pytest.raises(Blocked):
+        HANDLERS["office_staff"](JobContext(1, "office_staff", next(a for a in AGENTS.values() if "office_staff" in a.job_kinds), {}, db))
+    e = db.query(Employee).filter_by(title="t").one()
+    assert e.next_run_at < utcnow() + timedelta(minutes=15) and "الشاحن" in e.last_result

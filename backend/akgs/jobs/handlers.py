@@ -360,6 +360,8 @@ def h_youtube_languages(ctx: JobContext):
         try:
             return languages.prepare(ctx.db)
         except ai.AIUnavailable as e:
+            if "WAIT:" in str(e):
+                raise Blocked(str(e)[:150], until_s=900) from e
             return {"prepared": 0, "waiting": str(e)[:150]}
     p = ctx.db.get(Proposal, int(pid))
     if p is None or p.kind != "languages" or p.status != "done" or p.decided_at is None:
@@ -947,6 +949,9 @@ def h_office_staff(ctx: JobContext):
     from ..office import brain
     r = brain.staff_tick(ctx.db)
     ctx.add_cost(float(r.get("cost") or 0))
+    if not r["runs"] and "WAIT:" in str(r.get("paused")):
+        ctx.db.commit()
+        raise Blocked(r["paused"], until_s=900)
     return r
 
 

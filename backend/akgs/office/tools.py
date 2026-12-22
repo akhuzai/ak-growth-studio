@@ -23,7 +23,8 @@ SAFE_JOBS = {"ig_incremental_sync": "يحدّث البوستات من انستق
              "studio_daily": "يجهز ريلز الانستا الجاية", "studio_recut": "يصنع شورتس من أقوى اللحظات", "studio_rescue": "يعيد مونتاج ريل ضعيف على يوتيوب",
              "office_market": "يبحث في المنافسين والترندات", "competitors_refresh": "يحدّث أرقام المنافسين", "trends_refresh": "يقرا الأخبار",
              "office_library": "يحلل ليش الريلز تنجح", "office_ideas": "يطلع أفكار تصوير", "office_partners": "يجهز عروض رعاية", "video_doctor": "يشخص الريلز",
-             "audience_requests": "يجمع طلبات الجمهور", "health_check": "يفحص صحة النظام", "youtube_analytics": "يحدّث أرقام يوتيوب", "report_generate": "يطلع تقرير الشهر"}
+             "audience_requests": "يجمع طلبات الجمهور", "health_check": "يفحص صحة النظام", "youtube_analytics": "يحدّث أرقام يوتيوب", "report_generate": "يطلع تقرير الشهر",
+             "youtube_languages": "يترجم عناوين يوتيوب ويحطها لموافقته"}
 KINDS = ("idea", "collab", "setting", "hire", "rule")
 
 

@@ -213,7 +213,9 @@ def staff_tick(db: Session) -> dict:
             r = staff_run(db, e)
         except (ai.AIUnavailable, ai.BudgetExceeded) as x:
             e = db.get(Employee, eid)
-            e.next_run_at, e.last_result = utcnow() + timedelta(hours=3), f"ما اشتغل: {str(x)[:200]}"
+            wait = "WAIT:" in str(x)                                 # battery or busy computer: his turn stays, a quarter of an hour later
+            e.next_run_at = utcnow() + (timedelta(minutes=14) if wait else timedelta(hours=3))
+            e.last_result = ("ينتظر الشاحن: الماك على البطارية" if "battery" in str(x) else "ينتظر الجهاز يفضى") if wait else f"ما اشتغل: {str(x)[:200]}"
             out["paused"] = str(x)[:200]
             continue
         out["runs"] += 1
