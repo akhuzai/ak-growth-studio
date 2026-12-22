@@ -401,3 +401,11 @@ def test_the_insta360_word_is_added_once_and_an_empty_sky_is_not_taken_for_it(tm
     clip = [{"path": black, "in": 0, "out": 5, "has_audio": True, "label": None}]
     assert logo.on(recut.render(clip, tmp_path / "with.mp4", width=540, height=960, mark=True))
     assert not logo.on(recut.render(clip, tmp_path / "without.mp4", width=540, height=960))
+
+
+def test_an_old_promo_line_never_becomes_the_title(db, cfg):
+    m = _reel(db, 1, 900, caption="Will the driver save it? Watch till the end 🤓\nGrab your 360 Camera with this code: ABC123🔥\n#ferrari488 #pista")
+    tx = rescue.texts(db, m, "Will the driver save it? Watch till the end 🤓 | Ferrari 488")
+    assert "code" not in (tx["title"] + tx["description"]).lower()
+    for ok in ("Full send 🚀", "Code Red 🔥", "Gone in seconds", "How is the GT3 Sound? 😍"):
+        assert not recut.PROMO.search(ok), ok

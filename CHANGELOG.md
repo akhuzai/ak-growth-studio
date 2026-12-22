@@ -1,6 +1,12 @@
 # Changelog
 
 
+## Update (23 Dec 2026): his 4K originals
+- `studio/album.py`: the iCloud album he shared (link in the setting `media.album`) is measured from Apple's small copies and matched to his Reels by sound.
+  One original at a time is fetched for an edit and deleted right after. Videos he never posted take turns with the best of the archive.
+- When iCloud does not answer, or the file is HDR, the edit is made from Instagram's copy as before.
+- YouTube: stitched montages never go up by themselves, and old promo lines never become a title.
+
 ## Update (22 Dec 2026): Insta360 word on every edit
 - Daily Reels, trial versions and new YouTube edits get the Insta360 word when the source does not already show it (checked on 19 of his Reels by eye: 5 have it, all 5 found, none of the others).
 - New edit format: three strong seconds, then the whole clip uncut.

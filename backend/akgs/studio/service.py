@@ -6,7 +6,7 @@ from datetime import timedelta
 from sqlalchemy.orm import Session
 
 from ..models import Job, LocalAsset, Media, utcnow
-from . import dupes, moments, recut, score
+from . import album, dupes, moments, recut, score
 
 RETRY_AFTER_H = 24
 
@@ -80,6 +80,6 @@ def status(db: Session) -> dict:
             "failed": sum(1 for m in reels if (m.features or {}).get("moments_error") and
                           ((m.features or {}).get("moments") or {}).get("version") != moments.VERSION),
             "queue": [{"id": j.id, "kind": j.kind, "status": j.status} for j in q],
-            "recuts": counts, "auto_publish": bool(settings.get(db, recut.K_AUTO)),
+            "album": album.status(db), "recuts": counts, "auto_publish": bool(settings.get(db, recut.K_AUTO)),
             "recuts_per_day": int(settings.get(db, recut.K_PER_DAY) or 0), "published_today": recut.published_today(),
             "weights": w.get("weights") or score.DEFAULT_WEIGHTS, "weights_n": w.get("n"), "series": list(recut.SERIES)}

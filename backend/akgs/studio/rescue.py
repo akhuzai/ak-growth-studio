@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from .. import activity, settings
 from ..media import probe as P
 from ..models import Media, utcnow
-from . import logo, moments, opening, qc, recut, score
+from . import album, logo, moments, opening, qc, recut, score
 
 SERIES = "rescue"
 MAX_VIEWS = 50
@@ -231,7 +231,7 @@ def texts(db: Session, m: Media, first_title: str | None) -> dict:
     lines = []
     for ln in re.sub(r"@[\w.]*", "", xp.HASHTAG.sub("", m.caption or "")).splitlines():
         ln = recut._first_line(ln)                         # drops credits, dots, < >
-        if ln and not xp._weak(ln) and ln not in lines:
+        if ln and not xp._weak(ln) and not recut.PROMO.search(ln) and ln not in lines:
             lines.append(ln)
     words = " · ".join(xp._title_words(tags, "", 3))
     options = []
@@ -270,7 +270,9 @@ def make(db: Session, cand: dict, *, width: int = 1080, height: int = 1920, clie
     rid = hashlib.sha1(sig.encode()).hexdigest()[:16]
     out = recut.recuts_dir() / f"{rid}.mp4"
     first_line = opening.line(recut._first_line(m.caption), sound=clips[0]["kind"] in ("rev", "flyby", "highlight"))
-    recut.render(clips, out, width=width, height=height, first_line=first_line, mark=not logo.on(path))
+    with album.best_file(db, m, path) as (best, better):
+        recut.render([{**c, "path": str(best)} for c in clips], out, width=width, height=height, first_line=first_line, mark=not logo.on(best),
+                     crf=17 if better else 20)
     diff, checks = difference(out, path, pl)
     bad = [f"{n}: {d}" for n, ok, d in checks if not ok]
     if bad:
@@ -279,7 +281,7 @@ def make(db: Session, cand: dict, *, width: int = 1080, height: int = 1920, clie
     yt = cand["youtube"]
     side = {"id": rid, "series": SERIES, "car": (entry.get("car") or {}).get("label"), "media_id": m.id,
             "created_at": utcnow().isoformat(timespec="seconds"), "file": str(out), "width": width, "height": height,
-            "duration": diff["duration_s"], "loop": pl["loop"], "difference": diff,
+            "duration": diff["duration_s"], "footage": better or "instagram_copy", "loop": pl["loop"], "difference": diff,
             "original": {"video_id": yt["id"], "url": yt.get("url"), "title": yt.get("title"), "views": yt.get("views"),
                          "instagram_views": cand["instagram_views"], "permalink": m.permalink},
             "sources": [{k: c[k] for k in ("key", "media_id", "asset_id", "in", "out", "peak", "kind", "score", "label",

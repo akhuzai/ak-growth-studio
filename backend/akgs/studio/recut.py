@@ -51,6 +51,8 @@ _NOT_TAGS = {"insta360", "insta360x6", "insta360x5", "insta360x4", "insta360x3",
              "foryoupage", "trending", "instagood", "shorts", "youtubeshorts"}
 MENTION = re.compile(r"(?<![\w.])@[A-Za-z0-9_.]{2,30}")
 HASHTAG = re.compile(r"(?<![\w&])#([\w\u0600-\u06FF]+)")
+# lines that advertise something: they belong to that one post, never into the title of a new edit
+PROMO = re.compile(r"\b(?:promo|discount|coupon|giveaway|sponsored|use (?:my|the|this) code|(?:with|my|this) code|code\s*[:=]|grab your|order now|link in (?:my )?bio|% off)\b|كود|خصم|رابط في البايو", re.I)
 FLAME_WORDS = re.compile(r"flame|backfire|afterfire|spit\w* fire|لهب|\bنار\b", re.I)
 
 
@@ -229,7 +231,7 @@ def _label_png(text: str, out: Path, width: int) -> Path:
     return out
 
 
-def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 1920, first_line: str = "", mark: bool = False) -> Path:
+def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 1920, first_line: str = "", mark: bool = False, crf: int = 20) -> Path:
     cmd = [P.ffmpeg_bin(), "-v", "error", "-y"]
     # whole frames only, so picture and sound of every clip have exactly the same length (no drift at the cuts)
     frames = [max(1, round((c["out"] - c["in"]) * FPS)) for c in clips]
@@ -280,7 +282,7 @@ def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 192
                        f"[{last}][op]overlay=x=(W-w)/2:y=H*0.19:eof_action=pass:enable='lt(t,{opening.SECONDS})'[ov]")
         last = "ov"
     cmd += ["-filter_complex", ";".join(filters), "-map", f"[{last}]", "-map", "[ao]", "-c:v", "libx264",
-            "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "192k",
+            "-preset", "veryfast" if crf >= 20 else "medium", "-crf", str(crf), "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "192k",
             "-movflags", "+faststart", str(out)]
     r = P.run(cmd, 1800)
     for png in out.parent.glob(out.stem + ".label*.png"):
@@ -364,7 +366,8 @@ def make(db: Session, series: str, car: str | None = None, *, width: int = 1080,
 
 def old_cut(side: dict) -> bool:
     """A thrown away edit in the format he no longer wants (short pieces of one race): the Reel itself may be used again."""
-    return side.get("status") == "discarded" and bool(side.get("sources")) and not any(c.get("role") == "whole" for c in side["sources"])
+    return side.get("status") == "discarded" and bool(side.get("sources")) and (
+        not any(c.get("role") == "whole" for c in side["sources"]) or bool(PROMO.search(side.get("title") or "")))
 
 
 def discard(rid: str) -> dict:
@@ -406,7 +409,8 @@ def auto_due(db: Session) -> list[dict]:
     from . import rescue
     # his standing approval (2026-12-22, in chat): YouTube takes everything by itself; Instagram videos never pass here
     ready = sorted((s for s in all_recuts() if s.get("status") == "ready" and s.get("target") != "instagram"
-                    and not rescue.outdated(db, s)), key=lambda s: (s.get("series") != "edit", -(s.get("estimate") or 0)))
+                    and s.get("series") not in SERIES              # stitched from short pieces: only when he presses it himself (22 Dec 2026)
+                    and not PROMO.search(s.get("title") or "") and not rescue.outdated(db, s)), key=lambda s: (s.get("series") != "edit", -(s.get("estimate") or 0)))
     return ready[:max(0, room)]
 
 

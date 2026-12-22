@@ -252,6 +252,8 @@ def test_publish_goes_through_policy_quietly_and_only_once(db, cfg, monkeypatch)
     settings.set_(db, recut.K_AUTO, True)
     settings.set_(db, "autopilot.enabled", True)
     db.commit()
+    assert recut.auto_due(db) == []                              # stitched from short pieces: never by itself
+    recut.save({**recut.load("0123456789abcdef"), "series": "edit"})
     assert [s["id"] for s in recut.auto_due(db)] == ["0123456789abcdef"]
     seen = []
 

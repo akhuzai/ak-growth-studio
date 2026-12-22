@@ -15,13 +15,14 @@ import json
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 from sqlalchemy.orm import Session
 
 from .. import activity, settings
 from ..media import probe as P
 from ..models import LocalAsset, Media, PublishItem, utcnow
-from . import dupes, logo, moments, qc, recut, rescue, score
+from . import album, dupes, logo, moments, qc, recut, rescue, score
 
 SERIES = "daily"
 MAX_PARTNERS = 3               # resumable upload: "up to 3 Instagram usernames" (Meta docs, 2026-12)
@@ -219,28 +220,44 @@ def make(db: Session, m: Media, rows: list[Media], *, client=None, acct_id: str 
     entry, _now = moments.for_media(db, m, path=path, source=source)
     db.commit()
     entry = score.score_entry(db, copy.deepcopy(entry), m=m, ctx=None)
-    pl = rescue.plan(entry)
-    clips = [{**s, "key": f"media:{m.id}", "media_id": m.id, "asset_id": None, "path": str(path), "has_audio": True,
+    with album.best_file(db, m, path) as (best, better):
+        return _finish(db, m, entry, path, best, better, rows, client=client, acct_id=acct_id, width=width, height=height)
+
+
+def make_new(db: Session, rid: str, rows: list[Media], *, client=None, acct_id: str = "", width: int = 1080, height: int = 1920) -> dict:
+    """A video of his album that he never posted. Nobody told us which car it is, so the caption does not name one."""
+    entry = score.score_entry(db, album.entry_of(rid), m=None, ctx=None)
+    db.commit()
+    rescue.plan(entry)                                           # Refused before anything is downloaded
+    m = SimpleNamespace(id=int(hashlib.sha1(rid.encode()).hexdigest()[:6], 16), caption="", permalink=None, timestamp=None)
+    with album.original(db, rid) as best:
+        return _finish(db, m, entry, best, best, "icloud_original", rows, album_id=rid, client=client, acct_id=acct_id, width=width, height=height)
+
+
+def _finish(db: Session, m, entry: dict, path: Path, best: Path, better: str, rows: list[Media], *, album_id: str | None = None, client=None,
+            acct_id: str = "", width: int, height: int) -> dict:
+    pl, mid, key = rescue.plan(entry), None if album_id else m.id, f"album:{album_id}" if album_id else f"media:{m.id}"
+    clips = [{**s, "key": key, "media_id": mid, "asset_id": None, "path": str(best), "has_audio": True,
               "label": None, "car_source": None, "caption": recut._first_line(m.caption)} for s in pl["segments"]]
-    rid = hashlib.sha1(json.dumps([SERIES, m.id, width, [(c["in"], c["out"]) for c in clips]]).encode()).hexdigest()[:16]
+    rid = hashlib.sha1(json.dumps([SERIES, album_id or m.id, width, [(c["in"], c["out"]) for c in clips]]).encode()).hexdigest()[:16]
     out = recut.recuts_dir() / f"{rid}.mp4"
-    recut.render(clips, out, width=width, height=height, mark=not logo.on(path))
+    recut.render(clips, out, width=width, height=height, mark=not logo.on(best), crf=17 if better else 20)
     diff, checks = rescue.difference(out, path, pl)
     bad = [f"{n}: {d}" for n, ok, d in checks if not ok]
     if bad:
         out.unlink(missing_ok=True)
         raise rescue.Refused("too close to the original - " + "; ".join(bad))
-    car = (score.car_of(db, m) or {}).get("label")
+    car = None if album_id else (score.car_of(db, m) or {}).get("label")
     used = {_plain((x.caption or "").strip().split("\n")[0]) for x in rows if x.caption} | {_plain(s.get("title") or "") for s in sides() if not recut.old_cut(s)}
     line, cap = caption(db, m, car, clips[0]["kind"], used)
     people, tags = people_for(db, m, car, client, acct_id)
     db.commit()                                                  # looked-up accounts are kept; no write lock during the checks
-    side = {"id": rid, "series": SERIES, "target": "instagram", "car": car, "media_id": m.id,
+    side = {"id": rid, "series": SERIES, "target": "instagram", "car": car, "media_id": mid, "album_id": album_id, "footage": better or "instagram_copy",
             "created_at": utcnow().isoformat(timespec="microseconds"), "file": str(out), "width": width, "height": height,
             "duration": diff["duration_s"], "loop": pl["loop"], "difference": diff, "title": line, "caption": cap,
             "collaborators": people, "user_tags": tags,
             "description": "#Shorts", "tags": [],                 # only the shared checks read this; it never goes to YouTube
-            "original": {"instagram_views": score.views(db, m), "permalink": m.permalink,
+            "original": {"instagram_views": None if album_id else score.views(db, m), "permalink": m.permalink,
                          "posted": m.timestamp.isoformat() if m.timestamp else None},
             "sources": [{k: c[k] for k in ("key", "media_id", "asset_id", "in", "out", "peak", "kind", "score", "label",
                                             "car_source", "caption", "role")} for c in clips], "status": "draft"}
@@ -248,7 +265,7 @@ def make(db: Session, m: Media, rows: list[Media], *, client=None, acct_id: str 
     side["status"] = "ready" if side["qc"]["passed"] else "draft"
     recut.save(side)
     activity.log(db, "editor", f"Daily Reel ready: {line}", "ok" if side["qc"]["passed"] else "warn", source="ffmpeg",
-                 result=side["status"], evidence={"recut": rid, "media_id": m.id, "qc": side["qc"]["reasons"][:5]})
+                 result=side["status"], evidence={"recut": rid, "media_id": mid, "album_id": album_id, "footage": side["footage"], "qc": side["qc"]["reasons"][:5]})
     return side
 
 
@@ -260,7 +277,7 @@ def run(db: Session, *, media_id: int | None = None, client=None, acct_id: str =
     group = dupes.clusters(rows)
     old_takes = worn(rows, group)
     for s in waiting():                                           # a change of the names also reaches the ones already waiting
-        m = db.get(Media, s["media_id"])
+        m = db.get(Media, s["media_id"]) if s.get("media_id") else None
         if m is not None and group.get(m.id) in old_takes:        # found out after it was made: he never has to see it
             recut.discard(s["id"])
             activity.log(db, "editor", f"Daily Reel dropped: {s['title']}", "ok", result="the same footage was posted recently or three times")
@@ -286,6 +303,28 @@ def run(db: Session, *, media_id: int | None = None, client=None, acct_id: str =
         db.commit()
         return {"made": 1, "refused": 0, "title": s["title"], "ready": s["status"] == "ready"}
     pool = candidates(db, rows) if want > 0 else []
+    # what nobody saw yet takes turns with the best of his archive
+    fresh = album.unseen(db, {s["album_id"] for s in recut.all_recuts() if s.get("album_id")}, rows) if want > 0 else []
+    while fresh and len(made) < want and len(waiting()) < KEEP:
+        if len(made) >= (want + 1) // 2 and pool:
+            break
+        rid, _it = fresh.pop(0)
+        try:
+            made.append(make_new(db, rid, rows, client=client, acct_id=acct_id, width=width, height=height))
+            db.commit()
+        except album.Unusable as e:
+            db.rollback()
+            album.refuse(rid, str(e))
+        except album.NoAlbum as e:                                # iCloud does not answer: his archive goes on
+            db.rollback()
+            activity.log(db, "editor", "The iCloud album did not answer", "warn", result=str(e)[:200])
+            break
+        except Exception as e:  # noqa: BLE001 - one video must not stop the others
+            db.rollback()
+            refused += 1
+            album.refuse(rid, str(e) or type(e).__name__)
+            if refused >= 8:
+                break
     while pool and len(made) < want and refused < 8:
         last = [s.get("car") for s in sides()[-2:]]
         m = next((x for x in pool[:25] if (score.car_of(db, x) or {}).get("label") not in last or not last), pool[0])

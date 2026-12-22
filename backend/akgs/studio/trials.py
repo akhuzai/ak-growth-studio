@@ -20,7 +20,7 @@ from .. import activity, settings
 from ..ig import onelink
 from ..media import probe as P
 from ..models import LocalAsset, Media, PublishItem, utcnow
-from . import daily, logo, moments, qc, recut, rescue, score
+from . import album, daily, logo, moments, qc, recut, rescue, score
 
 SERIES, KIND = "trial", "trials"
 MOST, LEAST = 5, 2
@@ -46,28 +46,42 @@ def _versions(entry: dict) -> list[dict]:
 def build(db: Session, side: dict, *, client=None) -> list[dict]:
     """The daily Reel itself and its other openings, as finished files that really look different from each other."""
     from ..crosspost import core as xp
+    if side.get("album_id"):
+        entry = score.score_entry(db, album.entry_of(side["album_id"]), m=None, ctx=None)
+        db.commit()
+        if len(_versions(entry)) < LEAST:                        # no second opening: do not fetch gigabytes for nothing
+            return [{"rid": side["id"], "at": side["sources"][0]["in"], "kind": side["sources"][0]["kind"]}]
+        with album.original(db, side["album_id"]) as best:
+            return _build(db, side, entry, best, best, "icloud_original")
     m = db.get(Media, side["media_id"])
     path, source, _ = xp.source_file(db, m, client=client)
     db.commit()
     entry, _now = moments.for_media(db, m, path=path, source=source)
     db.commit()
     entry = score.score_entry(db, copy.deepcopy(entry), m=m, ctx=None)
+    with album.best_file(db, m, path) as (best, better):
+        return _build(db, side, entry, path, best, better)
+
+
+def _build(db: Session, side: dict, entry: dict, path: Path, best: Path, better: str) -> list[dict]:
+    mid, src = side.get("media_id"), side["sources"][0]
     first = side["sources"][0]
     made, looks = [{"rid": side["id"], "at": first["in"], "kind": first["kind"]}], [rescue._opening(Path(side["file"]))]
+    marked = not logo.on(best)
     for pl in _versions(entry):
         s0 = pl["segments"][0]
         if len(made) >= MOST or any(abs(s0["in"] - v["at"]) < rescue.HOOK_S for v in made):
             continue
-        clips = [{**s, "key": f"media:{m.id}", "media_id": m.id, "asset_id": None, "path": str(path), "has_audio": True, "label": None,
-                  "car_source": None, "caption": recut._first_line(m.caption)} for s in pl["segments"]]
-        rid = hashlib.sha1(json.dumps([SERIES, m.id, side["width"], [(c["in"], c["out"]) for c in clips]]).encode()).hexdigest()[:16]
+        clips = [{**s, "key": src["key"], "media_id": mid, "asset_id": None, "path": str(best), "has_audio": True, "label": None,
+                  "car_source": None, "caption": src.get("caption") or ""} for s in pl["segments"]]
+        rid = hashlib.sha1(json.dumps([SERIES, side.get("album_id") or mid, side["width"], [(c["in"], c["out"]) for c in clips]]).encode()).hexdigest()[:16]
         out = recut.recuts_dir() / f"{rid}.mp4"
-        recut.render(clips, out, width=side["width"], height=side["height"], mark=not logo.on(path))
+        recut.render(clips, out, width=side["width"], height=side["height"], mark=marked, crf=17 if better else 20)
         diff, checks = rescue.difference(out, path, pl)
         look = rescue._opening(out)
         same = any(float(np.abs(look[:n] - o[:n]).mean()) < rescue.OPENING_DIFF for o in looks if (n := min(len(look), len(o))))
         new = {**{k: side[k] for k in ("car", "media_id", "width", "height", "title", "caption", "description", "tags", "original", "target")},
-               "id": rid, "series": SERIES, "created_at": utcnow().isoformat(timespec="microseconds"), "file": str(out), "duration": diff["duration_s"],
+               "id": rid, "series": SERIES, "album_id": side.get("album_id"), "footage": better or "instagram_copy", "created_at": utcnow().isoformat(timespec="microseconds"), "file": str(out), "duration": diff["duration_s"],
                "loop": pl["loop"], "difference": diff, "collaborators": [], "user_tags": [], "status": "draft",
                "sources": [{k: c[k] for k in ("key", "media_id", "asset_id", "in", "out", "peak", "kind", "score", "label", "car_source", "caption", "role")} for c in clips]}
         if not same:

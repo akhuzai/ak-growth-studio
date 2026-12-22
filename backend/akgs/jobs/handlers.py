@@ -817,6 +817,12 @@ def h_studio_analyze(ctx: JobContext):
         raise Blocked("comment queue busy - deferring video analysis", until_s=300)
     n = max(1, min(20, int(ctx.payload.get("limit") or 20)))
     r = studio.analyze_batch(ctx.db, n)
+    from ..studio import album
+    try:
+        ctx.db.commit()
+        r = {**r, "album": album.look_through(ctx.db)}
+    except album.NoAlbum as e:                                         # the album is a better source, never a must
+        r = {**r, "album": {"error": str(e)[:200]}}
     if r["analysed"]:
         ctx.log("Moments analysed", result=f"{r['analysed']} video(s), {r['left']} left", source="local_file")
     return r
