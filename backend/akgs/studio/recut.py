@@ -18,6 +18,7 @@ import hashlib
 import json
 import re
 from collections import Counter
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -41,12 +42,16 @@ MAX_PER_SOURCE = 2
 CLIP_MIN, CLIP_MAX = 2.5, 6.0
 TARGET_S = 24.0
 PRE_ROLL = 0.5
+FPS = 30
+FADE_S = 0.012           # per clip: a hard cut in a loud engine sound is an audible click
+STALE_UPLOAD_H = 2       # an 'uploading' state older than this was interrupted
 TRANSPORT = None   # tests inject an httpx mock transport for YouTube here
 _NOT_TAGS = {"insta360", "insta360x6", "insta360x5", "insta360x4", "insta360x3", "theghostmount", "ghostmount",
              "risingtalents", "reels", "reel", "reelsinstagram", "explore", "explorepage", "viral", "fyp", "foryou",
              "foryoupage", "trending", "instagood", "shorts", "youtubeshorts"}
 MENTION = re.compile(r"(?<![\w.])@[A-Za-z0-9_.]{2,30}")
 HASHTAG = re.compile(r"(?<![\w&])#([\w\u0600-\u06FF]+)")
+FLAME_WORDS = re.compile(r"flame|backfire|afterfire|spit\w* fire|لهب|\bنار\b", re.I)
 
 
 def recuts_dir() -> Path:
@@ -73,7 +78,7 @@ def library(db: Session, ctx: score.Context | None = None) -> list[dict]:
     out: list[dict] = []
     for m in rows:
         e = (m.features or {}).get("moments")
-        if not e or xp.deleted(m) or m.is_trial:
+        if not e or xp.deleted(m) or m.is_trial or (m.audio_type or "").upper() == "MUSIC":
             continue
         e = score.score_entry(db, dict(e), m=m, ctx=ctx)
         car = e.get("car")
@@ -190,6 +195,9 @@ def texts(series: str, car: str | None, clips: list[dict]) -> dict:
     spec = SERIES[series]
     cars = list(dict.fromkeys(c["label"] for c in clips if c.get("label")))
     title = spec["title"].format(car=car or "")
+    if series == "flames" and not any(FLAME_WORDS.search(" ".join([c.get("caption") or "", *(c.get("tags") or [])]))
+                                      for c in clips):
+        title = "Best moments 🔥"          # "possible_flames" is only a signal: flames are claimed when he said so
     if series != "car" and cars:
         title += " | " + " · ".join(cars[:2])
     title = MENTION.sub("", title).replace("#", "").strip()[:100]
@@ -207,7 +215,7 @@ def texts(series: str, car: str | None, clips: list[dict]) -> dict:
 # --------------------------------------------------------------------------- rendering
 def _label_png(text: str, out: Path, width: int) -> Path:
     from PIL import Image, ImageDraw, ImageFont
-    size = max(10, width // 30)
+    size = max(10, width // 22)
     try:
         font = ImageFont.load_default(size=size)
     except TypeError:  # Pillow < 10.1
@@ -223,15 +231,18 @@ def _label_png(text: str, out: Path, width: int) -> Path:
 
 def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 1920) -> Path:
     cmd = [P.ffmpeg_bin(), "-v", "error", "-y"]
-    for c in clips:
-        cmd += ["-ss", f"{c['in']:.3f}", "-t", f"{c['out'] - c['in']:.3f}", "-i", str(c["path"])]
+    # whole frames only, so picture and sound of every clip have exactly the same length (no drift at the cuts)
+    frames = [max(1, round((c["out"] - c["in"]) * FPS)) for c in clips]
+    for c, nf in zip(clips, frames):
+        cmd += ["-ss", f"{c['in']:.3f}", "-t", f"{nf / FPS + 0.2:.3f}", "-i", str(c["path"])]
     n = len(clips)
     extra = n
     filters = []
     for i, c in enumerate(clips):
-        d = f"{c['out'] - c['in']:.3f}"
+        d = f"{frames[i] / FPS:.5f}"
         filters.append(f"[{i}:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
-                       f"setsar=1,fps=30,format=yuv420p,trim=duration={d},setpts=PTS-STARTPTS[v{i}]")
+                       f"setsar=1,fps={FPS},format=yuv420p,setpts=PTS-STARTPTS,"
+                       f"tpad=stop_mode=clone:stop_duration=0.2,trim=end_frame={frames[i]},setpts=PTS-STARTPTS[v{i}]")
         if c.get("has_audio"):
             src = f"[{i}:a]"
         else:
@@ -239,16 +250,18 @@ def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 192
             src = f"[{extra}:a]"
             extra += 1
         filters.append(f"{src}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration={d},"
-                       f"asetpts=PTS-STARTPTS,apad=whole_dur={d}[a{i}]")
+                       f"asetpts=PTS-STARTPTS,apad=whole_dur={d},afade=t=in:d={FADE_S},"
+                       f"afade=t=out:st={frames[i] / FPS - FADE_S:.5f}:d={FADE_S}[a{i}]")
     filters.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[vc][ac]")
-    filters.append("[ac]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[ao]")
+    # loudnorm pads its output to 100 ms blocks: cut the sound back to the length of the picture
+    filters.append(f"[ac]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,atrim=duration={sum(frames) / FPS:.5f}[ao]")
     last, t = "vc", 0.0
     for i, c in enumerate(clips):
-        d = c["out"] - c["in"]
+        d = frames[i] / FPS
         if c.get("label"):
             png = _label_png(c["label"], out.with_suffix(f".label{i}.png"), width)
             cmd += ["-i", str(png)]
-            filters.append(f"[{last}][{extra}:v]overlay=x={width // 24}:y=H-h-{height // 9}:"
+            filters.append(f"[{last}][{extra}:v]overlay=x={width // 24}:y=H-h-{height // 4}:"
                            f"enable='between(t,{t:.3f},{t + d:.3f})'[o{i}]")
             last = f"o{i}"
             extra += 1
@@ -348,11 +361,27 @@ def published_today() -> int:
     return sum(1 for s in all_recuts() if s.get("status") == "published" and str(s.get("published_at", "")).startswith(today))
 
 
+_IDS: dict = {"key": None, "ids": frozenset()}
+
+
+def published_ids() -> frozenset:
+    """YouTube ids of the editor's own uploads (new edits, so never "the copy" of a Reel). Cached by folder mtime."""
+    d = get_config().sub("studio") / "recuts"
+    try:
+        key = (str(d), d.stat().st_mtime_ns)
+    except OSError:
+        return frozenset()
+    if _IDS["key"] != key:
+        _IDS.update(key=key, ids=frozenset(s["video_id"] for s in all_recuts() if s.get("video_id")))
+    return _IDS["ids"]
+
+
 def auto_due(db: Session) -> list[dict]:
     if not settings.get(db, K_AUTO):
         return []
     room = max(0, int(settings.get(db, K_PER_DAY) or 0)) - published_today()
-    ready = sorted((s for s in all_recuts() if s.get("status") == "ready"), key=lambda s: -s.get("estimate", 0))
+    from . import rescue
+    ready = sorted((s for s in all_recuts() if s.get("status") == "ready" and not rescue.outdated(db, s)), key=lambda s: -s.get("estimate", 0))
     return ready[:max(0, room)]
 
 
@@ -369,17 +398,59 @@ def request_publish(db: Session, rid: str, *, owner: bool) -> dict:
     return {"queued": True}
 
 
+def _find_uploaded(db: Session, side: dict, transport) -> str | None:
+    """An earlier upload of this recut was interrupted: is it on the channel after all? (same title, newer than its start)"""
+    from ..crosspost import core as xp
+    from ..crosspost import youtube
+    from ..crosspost.inventory import parse_ts
+    uploads = (settings.get(db, xp.K_YT_CHANNEL) or {}).get("uploads")
+    if not uploads:
+        raise xp.PublishError("Could not check YouTube for the interrupted upload", retry=True, delay_s=3600)
+    since = datetime.fromisoformat(side["upload_started_at"]) - timedelta(minutes=5)
+    j = youtube._get(db, "playlistItems", {"part": "snippet,contentDetails", "playlistId": uploads, "maxResults": 50}, transport)
+    for it in j.get("items") or []:
+        sn = it.get("snippet") or {}
+        at = parse_ts(sn.get("publishedAt"))
+        vid = (sn.get("resourceId") or {}).get("videoId") or (it.get("contentDetails") or {}).get("videoId")
+        if vid and at and at >= since and (sn.get("title") or "").strip() == side["title"].strip() \
+                and vid not in published_ids():
+            return vid
+    return None
+
+
+def _published(db: Session, side: dict, video_id: str, url: str | None) -> dict:
+    side.update(status="published", video_id=video_id, url=url or f"https://youtube.com/shorts/{video_id}", error=None,
+                published_at=utcnow().isoformat(timespec="seconds"))
+    save(side)
+    activity.log(db, "editor", f"Recut published on YouTube: {side['title']}", "ok", source="youtube_api",
+                 result=side["url"], evidence={"recut": side["id"], "video_id": video_id}, external_write=True)
+    return {"published": True, "video_id": video_id, "url": side["url"]}
+
+
 def publish(db: Session, rid: str, *, transport=None) -> dict:
+    from ..crosspost import core as xp
     from ..crosspost import youtube
     transport = transport or TRANSPORT
     side = load(rid)
     if side.get("status") == "published" and side.get("video_id"):
         return {"already": True, "video_id": side["video_id"], "url": side.get("url")}
-    if side.get("status") == "uploading":
-        return {"busy": "an earlier upload of this recut was interrupted - check YouTube Studio before trying again"}
-    if side.get("status") != "ready" or not (side.get("qc") or {}).get("passed"):
+    if side.get("status") not in ("ready", "uploading") or not (side.get("qc") or {}).get("passed"):
         return {"skipped": "not QC-passed"}
-    side["status"] = "uploading"
+    started = side.get("upload_started_at")
+    if side["status"] == "uploading" and not started:        # written before upload times were kept: cannot be checked
+        return {"busy": "an earlier upload of this recut was interrupted - check YouTube Studio before trying again"}
+    if started:                                              # an earlier try failed or was cut off: look before any retry
+        vid = _find_uploaded(db, side, transport)
+        if vid:
+            return _published(db, side, vid, None)
+        left = datetime.fromisoformat(started) + timedelta(hours=STALE_UPLOAD_H) - utcnow()
+        if side["status"] == "uploading" and left.total_seconds() > 0:
+            raise xp.PublishError("an earlier upload was interrupted; checking YouTube again before retrying",
+                                  retry=True, delay_s=int(left.total_seconds()) + 60)
+    room = getattr(xp, "upload_room", None)                  # pacing lives in crosspost.core; falsy = wait
+    if room is not None and not room(db, utcnow()):
+        raise xp.Gate("enough videos went up on YouTube for now - this one waits")
+    side["status"], side["upload_started_at"] = "uploading", utcnow().isoformat(timespec="seconds")
     save(side)                                               # survives a crash mid-upload: never uploaded twice
     caps = {"title": side["title"], "youtube_description": side["description"], "tags": side.get("tags", []), "notify": False}
     try:
@@ -388,10 +459,5 @@ def publish(db: Session, rid: str, *, transport=None) -> dict:
         side["status"], side["error"] = "ready", str(e)[:300]
         save(side)
         raise
-    side.update(status="published", video_id=res["id"], url=res.get("url"), error=None,
-                published_at=utcnow().isoformat(timespec="seconds"))
-    save(side)
-    activity.log(db, "editor", f"Recut published on YouTube: {side['title']}", "ok", source="youtube_api",
-                 result=side["url"], evidence={"recut": rid, "video_id": res["id"]}, external_write=True)
-    return {"published": True, "video_id": res["id"], "url": side["url"]}
+    return _published(db, side, res["id"], res.get("url"))
 

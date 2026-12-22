@@ -36,6 +36,7 @@ def analyze_batch(db: Session, limit: int = 3, *, client=None, fps: float = 6.0,
     for m in _todo(db)[:limit]:
         try:
             path, source, _ = xp.source_file(db, m, client=client)
+            db.commit()   # a fresh download wrote to the row: release the write lock before the FFmpeg work
             _e, now = moments.for_media(db, m, path=path, source=source, fps=fps, width=width)
             done.append(m.id) if now else None
             cached += 0 if now else 1
@@ -65,7 +66,7 @@ def status(db: Session) -> dict:
     reels = [m for m in db.query(Media).filter(Media.media_type == "VIDEO", Media.is_story.is_(False)).all()
              if xp.is_reel(m) and not xp.deleted(m)]
     analysed = sum(1 for m in reels if ((m.features or {}).get("moments") or {}).get("version") == moments.VERSION)
-    q = db.query(Job).filter(Job.kind.in_(("studio_analyze", "studio_recut", "studio_publish")),
+    q = db.query(Job).filter(Job.kind.in_(("studio_analyze", "studio_recut", "studio_rescue", "studio_publish")),
                              Job.status.in_(("queued", "running"))).all()
     rc = recut.all_recuts()
     counts: dict[str, int] = {}

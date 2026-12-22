@@ -821,21 +821,45 @@ def h_studio_recut(ctx: JobContext):
     return out
 
 
+@handler("studio_rescue")
+def h_studio_rescue(ctx: JobContext):
+    """New, different edits (max 2 drafts a day) of strong Reels whose YouTube Short got almost no views."""
+    ctx.require("recommend")
+    from ..studio import recut, rescue
+    if ctx.db.query(Job.id).filter(Job.status == "queued", Job.priority >= 8, Job.run_after <= utcnow()).count() > 5:
+        raise Blocked("comment queue busy - deferring video editing", until_s=300)
+    out = rescue.run(ctx.db, ctx.payload.get("media_id"))
+    for s in recut.auto_due(ctx.db):
+        recut.request_publish(ctx.db, s["id"], owner=False)
+    return out
+
+
 @handler("studio_publish")
 def h_studio_publish(ctx: JobContext):
     """Upload one QC-passed recut to YouTube (quiet: subscribers not notified). Runs when the owner pressed Publish,
     or when his studio.auto_publish_recuts switch (his standing approval for exactly this) and Autopilot are on."""
     from ..crosspost import core as xp
     from ..crosspost import youtube
-    from ..studio import recut
+    from ..studio import recut, rescue
     owner = bool(ctx.payload.get("owner"))
     if not owner and (not settings.get(ctx.db, recut.K_AUTO) or not settings.get(ctx.db, "autopilot.enabled")):
         return {"skipped": "automatic recut publishing is off"}
+    if not owner and recut.published_today() >= int(settings.get(ctx.db, recut.K_PER_DAY) or 0):
+        return {"skipped": "the daily number of recuts is already published"}
+    if not owner:
+        try:
+            why = rescue.outdated(ctx.db, recut.load(str(ctx.payload.get("recut_id"))))
+        except ValueError as e:
+            return {"skipped": str(e)}
+        if why:
+            return {"skipped": why}
     if not youtube.connected(ctx.db):
         raise Blocked("YouTube is not connected", until_s=3600)
     ctx.require("publish_approved", owner_approved=True)
     try:
         return recut.publish(ctx.db, str(ctx.payload.get("recut_id")))
+    except xp.Gate as e:
+        raise Blocked(str(e), until_s=1800) from e
     except ValueError as e:
         return {"skipped": str(e)}
     except xp.NotConnected as e:
