@@ -276,6 +276,7 @@ def texts(db: Session, m: Media, first_title: str | None) -> dict:
     for ln in lines[1:] + lines[:1]:
         options.append(f"{car} | {ln}" if car and car.lower() not in ln.lower() else ln)
     options += [f"{x} | Sound on 🔊" for x in dict.fromkeys((car, words)) if x]
+    options += [f"{ln} | New edit, sound on 🔊" for ln in lines[:1]]      # a one-line caption and no known car ("too close")
     title = next((t[:100] for t in options if t and all(_similar(t, u) < 0.85 for u in used)), None)
     if not title:
         raise Refused("his caption has no other words for a different title")

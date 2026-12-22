@@ -169,7 +169,7 @@ def test_a_rendered_edit_that_looks_like_the_original_is_refused(tmp_path):
 
 
 def test_texts_use_only_his_words_and_refuse_when_there_are_no_others(db, cfg):
-    m = _reel(db, 1, 10, caption="Late night pulls")
+    m = _reel(db, 1, 10, caption="@friend #reels")
     with pytest.raises(rescue.Refused, match="different title"):
         rescue.texts(db, m, "Late night pulls")
     m2 = _reel(db, 2, 10, caption="Porsche GT3 RS @x #PorscheGT3RS")
@@ -380,3 +380,10 @@ def test_owner_can_save_his_reel_to_movies_without_overwriting(client, db, tmp_p
     out.write_bytes(b"mine")
     assert client.post(f"/api/studio/reels/{m.id}/save").status_code == 200 and out.read_bytes() == b"mine"
     assert client.post("/api/studio/reels/99999/save").status_code == 404
+
+
+def test_one_line_caption_still_gets_a_different_title(db):
+    m = _reel(db, 1, 900)
+    m.caption = "too close"
+    t = rescue.texts(db, m, "too close | Bahrain")
+    assert t["title"].startswith("too close") and "New edit" in t["title"]

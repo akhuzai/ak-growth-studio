@@ -253,8 +253,10 @@ def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 192
                        f"asetpts=PTS-STARTPTS,apad=whole_dur={d},afade=t=in:d={FADE_S},"
                        f"afade=t=out:st={frames[i] / FPS - FADE_S:.5f}:d={FADE_S}[a{i}]")
     filters.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[vc][ac]")
-    # loudnorm pads its output to 100 ms blocks: cut the sound back to the length of the picture
-    filters.append(f"[ac]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,atrim=duration={sum(frames) / FPS:.5f}[ao]")
+    # loudnorm pads its output to 100 ms blocks: cut the sound back to the length of the picture.
+    # The layout is stated on both sides: newer FFmpeg could not choose one itself on his Mac (Reel 304, 2026-12-22)
+    filters.append(f"[ac]aformat=sample_fmts=fltp:channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,"
+                   f"aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration={sum(frames) / FPS:.5f}[ao]")
     last, t = "vc", 0.0
     for i, c in enumerate(clips):
         d = frames[i] / FPS

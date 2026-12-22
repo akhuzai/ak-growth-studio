@@ -15,6 +15,7 @@
   before analysis; a recut on the channel is no longer taken for the YouTube copy of a new Reel (inventory.py).
 
 ## Hot patch 2026-12-22
+- Editor: state the audio layout around loudnorm (render failed on the Mac for Reel 304); a one-line caption still gets a different title.
 - Save one of your own Reels to Movies/AK Reels (official API copy, never overwrites): POST /api/studio/reels/{id}/save.
 - Video editor: an always-loud onboard now gets 'highlight' moments measured against itself (41 of 54 analysed Reels had only 'calm', so no recut or rescue was ever made). Checked on two real 4K files. 10 Reels per analysis run (was 3).
 - Editor page: watch, publish or discard new edits (GET /api/studio/recuts/{id}/file).
