@@ -107,7 +107,20 @@ function YouTubeCard({ d, reload }: { d: any; reload: () => void }) {
               <span>{t("Videos")}: <b className="text-ink"><bdi>{yt.stats.videos ?? 0}</bdi></b></span>
               <span>{t("All-time views")}: <b className="text-ink"><bdi>{(yt.stats.views ?? 0).toLocaleString()}</bdi></b></span>
             </div>
-            <div className="mt-1 text-[11.5px] text-muted">{t("Fan funding: 500 subscribers + 3M Shorts views in 90 days. Ads: 1,000 subscribers + 10M Shorts views in 90 days.")}</div>
+            <div className="mt-2 grid gap-1.5">
+              {([["Watch hours of long videos (365 days)", "long_form_watch_hours_365d"], ["Shorts views (90 days)", "shorts_views_90d"]] as const).map(([label, key]) => {
+                const p = d.ypp?.ads?.progress?.[key];
+                return (
+                  <div key={key}>
+                    <div className="flex justify-between gap-3"><span className="text-muted">{t(label)}</span>
+                      <b><bdi>{p?.have == null ? "N/A" : Number(p.have).toLocaleString()} / {p?.need == null ? "-" : Number(p.need).toLocaleString()}</bdi></b></div>
+                    <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-surface2"><div className="h-full rounded-full bg-accent" style={{ width: `${Math.min(100, p?.percent ?? 0)}%` }} /></div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-2 text-[11.5px] text-muted">{t("One of the two is enough, with 1,000 subscribers. Doubles on 1 Feb 2027. Approximate; the Earn page in YouTube Studio is the official number.")}</div>
+            {d.pacing && <div className="mt-1 text-[11.5px] text-muted">{t("Uploads in the last 24 hours")}: <bdi>{d.pacing.last_24h} / {d.pacing.hard_cap}</bdi>. {t("More than that in one day and the extra videos get almost no views, so they wait.")}</div>}
           </div>
         )}
         {!viaUP && yt.connected && (

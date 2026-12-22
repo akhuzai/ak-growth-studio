@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -488,7 +488,8 @@ def test_refresh_titles_of_posted_shorts(db, tmp_path):
     assert again["updated"] == 0 and again["unchanged"] == 1 and len(sent) == 1   # unchanged text is not sent again
 
 
-def test_backfill_sends_most_liked_older_reels_quietly_each_day(db, tmp_path):
+def test_backfill_sends_most_liked_older_reels_quietly_each_day(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(xp, "upload_room", lambda *a, **k: True)
     _switch_on(db, tiktok_on=False)
     _yt_connected(db)
     ch = dict(settings.get(db, xp.K_YT_CHANNEL)); ch["stats"] = {"subscribers": 1, "at": time.time()}
@@ -503,8 +504,7 @@ def test_backfill_sends_most_liked_older_reels_quietly_each_day(db, tmp_path):
     e = _reel(db, tmp_path, ig="m-e", hours=800); e.like_count = 80000
     e.features = {**e.features, "deleted_on_instagram": True}
     db.commit()
-    out = xp.scan(db)
-    assert out["backfill"] == 2
+    assert xp.scan(db)["backfill"] == 1 and xp.scan(db)["backfill"] == 1      # one at a time
     assert xp.get_ps(b, "youtube")["status"] == "queued" and xp.get_ps(a, "youtube")["status"] == "queued"
     assert xp.get_ps(c, "youtube") == {} and xp.get_ps(d, "youtube") == {} and xp.get_ps(e, "youtube") == {}
     assert xp.scan(db)["backfill"] == 0          # today's 2 are used
@@ -566,3 +566,36 @@ def test_child_caption_uploads_by_default_owner_rule(db, tmp_path):
     with pytest.raises(xp.PublishError):  # not held: it went on to upload (the mocked YouTube answered 503)
         xp.upload(db, m.id, "youtube", transport=httpx.MockTransport(lambda r: httpx.Response(503)))
     assert xp.get_ps(m, "youtube")["status"] != "held"
+
+
+def test_uploads_are_spread_out_and_capped(db, tmp_path):
+    from akgs.crosspost import inventory as yinv
+    noon = datetime(2026, 12, 22, 9, 0)                                   # 12:00 Bahrain
+    ago = lambda h: yinv.iso_utc(noon - timedelta(hours=h))  # noqa: E731
+    vids = lambda *hs: yinv.save({"at": ago(0), "full_at": ago(0), "recent_at": ago(0), "videos": [  # noqa: E731
+        {"id": f"y{i}", "published_at": ago(h), "privacy": "public"} for i, h in enumerate(hs)]})
+    vids()
+    assert xp.upload_room(db, noon)
+    assert not xp.upload_room(db, noon - timedelta(hours=8))              # 04:00 Bahrain: older Reels wait
+    vids(1)
+    assert not xp.upload_room(db, noon) and xp.upload_room(db, noon, old=False)          # 1 h after the last one
+    vids(3, 5, 8, 11, 14, 17)
+    assert not xp.upload_room(db, noon) and xp.upload_room(db, noon, old=False)          # 6 in 24 h
+    vids(3, 5, 8, 11, 14, 17, 30, 40, 50)
+    xp.note_upload(db, "y0", noon - timedelta(hours=3))                   # same video: counted once
+    assert len(xp.recent_uploads(db, noon)) == 6
+    for i in range(3):
+        xp.note_upload(db, f"new{i}", noon - timedelta(hours=1))
+    assert not xp.upload_room(db, noon, old=False)
+
+
+def test_tenth_upload_of_the_day_waits_even_when_pressed(db, tmp_path):
+    _switch_on(db, tiktok_on=False)
+    _yt_connected(db)
+    m = _reel(db, tmp_path, ig="m-wait", hours=200)
+    for i in range(xp.YT_DAY_HARD):
+        xp.note_upload(db, f"v{i}")
+    db.commit()
+    with pytest.raises(xp.Gate, match="almost no views"):
+        xp.upload(db, m.id, "youtube", force=True, transport=Net({}).transport())
+    assert xp.get_ps(m, "youtube")["status"] == "queued"

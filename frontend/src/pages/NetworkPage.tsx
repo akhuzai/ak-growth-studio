@@ -55,7 +55,7 @@ export default function NetworkPage() {
         </Card>
         <Card title="Server" className="lg:col-span-2">
           <div className="space-y-3 text-sm">
-            <div>Status: <Badge tone={sys.data?.scheduler_running ? "ok" : "bad"}>{sys.data?.scheduler_running ? "running" : "stopped"}</Badge> · port {data?.port} · bound to {data?.bind} · uptime {sys.data?.uptime_s ? `${Math.round(sys.data.uptime_s / 60)} min` : "—"}</div>
+            <div>Status: {sys.data ? <Badge tone={sys.data.scheduler_running ? "ok" : "bad"}>{sys.data.scheduler_running ? "running" : "stopped"}</Badge> : "…"} · port {data?.port} · bound to {data?.bind} · uptime {sys.data?.uptime_s ? `${Math.round(sys.data.uptime_s / 60)} min` : "—"}</div>
             <div className="flex flex-wrap gap-4">
               <Toggle on={data?.https} onChange={async (v) => { await post("/api/network", { https_enabled: v }); reload(); alert("Saved. Restart the service (tray > Restart) to apply."); }} label="HTTPS (self-signed LAN certificate)" />
               <Toggle on={data?.mdns} onChange={async (v) => { await post("/api/network", { mdns_enabled: v }); reload(); }} label="mDNS name akgrowth.local" />

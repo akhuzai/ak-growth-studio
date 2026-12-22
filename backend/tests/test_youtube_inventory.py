@@ -191,7 +191,8 @@ def test_upload_skips_reel_already_on_youtube_even_when_owner_presses_post(db, t
     assert sum(1 for c in net.calls if "playlistItems" in str(c.url)) == n     # list was fresh: not read again
 
 
-def test_backfill_needs_channel_read_orders_by_views_and_marks_matches(db, tmp_path):
+def test_backfill_needs_channel_read_orders_by_views_and_marks_matches(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(xp, "upload_room", lambda *a, **k: True)
     _switch_on(db, tiktok_on=False)
     _yt_connected(db)
     settings.set_(db, xp.K_BACKFILL, 2)
@@ -205,7 +206,7 @@ def test_backfill_needs_channel_read_orders_by_views_and_marks_matches(db, tmp_p
     assert xp.scan(db)["backfill"] == 0                          # the channel was never read: nothing goes out
     assert db.query(Job).filter(Job.kind == "youtube_inventory").count() == 1
     _save([_v("yb", "x", 99, "2026-01-01T00:00:00Z", code="M-B")])
-    assert xp.scan(db)["backfill"] == 2
+    assert xp.scan(db)["backfill"] == 1 and xp.scan(db)["backfill"] == 1
     assert xp.get_ps(c, "youtube")["status"] == "queued" and xp.get_ps(a, "youtube")["status"] == "queued"
     assert xp.get_ps(b, "youtube")["status"] == "skipped" and xp.get_ps(b, "youtube")["existing_video_id"] == "yb"
     assert xp.get_ps(d, "youtube") == {}                         # 7,000 likes but no views: after 100k/200k views

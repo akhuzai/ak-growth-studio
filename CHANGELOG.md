@@ -2,6 +2,8 @@
 
 
 ## Hot patch 2026-12-22
+- YouTube uploads are paced: older Reels one at a time (150 min apart, 07-20 Bahrain, under 6 in 24 h) and nothing goes up as the 10th+ video of 24 h. Measured on his channel: 142 Shorts uploaded after 10+ others in 24 h have a median of 6-12 views (correlation, all years).
+- Cross-post page shows real watch hours and Shorts views against the YPP limits. Pages reload by themselves after a restart. Network page no longer says 'stopped' while loading.
 - YouTube: titles made only of #tags/@mentions now count as raw titles, so old videos get a real title (his own words stay).
 - Long videos: a theme whose clip lengths are not known yet is judged by his other Reels, instead of counting as 0 s and being skipped.
 

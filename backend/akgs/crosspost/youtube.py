@@ -324,6 +324,8 @@ def publish(db: Session, m, path: Path, caps: dict, *, platform: str = "youtube"
     vid = (video or {}).get("id")
     if not vid:
         raise PublishError("YouTube did not return the new video id", retry=False)
+    from .core import note_upload
+    note_upload(db, vid)                                    # upload pacing (core.upload_room)
     ch = settings.get(db, K_YT_CHANNEL) or {}
     return {"status": "published", "id": vid, "url": f"https://youtube.com/shorts/{vid}",
             "note": f"{privacy} on {ch.get('title') or 'your channel'}"}

@@ -110,6 +110,11 @@ const AR: Record<string, string> = {
   "price": "السعر", "booking": "الحجز", "safety": "السلامة", "other": "غيره",
   // 2.0.46 cross-post
   "Road to YouTube money": "الطريق لأرباح يوتيوب",
+  "Watch hours of long videos (365 days)": "ساعات مشاهدة الفيديوات الطويلة (سنة)",
+  "Shorts views (90 days)": "مشاهدات الشورتس (90 يوم)",
+  "One of the two is enough, with 1,000 subscribers. Doubles on 1 Feb 2027. Approximate; the Earn page in YouTube Studio is the official number.": "وحدة من الثنتين تكفي مع 1,000 مشترك. تتضاعف في 1 فبراير 2027. الأرقام تقريبية، والرسمي في صفحة Earn في يوتيوب ستوديو.",
+  "Uploads in the last 24 hours": "الرفعات في آخر 24 ساعة",
+  "More than that in one day and the extra videos get almost no views, so they wait.": "إذا زاد العدد في اليوم، الزايد ما ياخذ مشاهدات تقريباً، فينتظر.",
   "Subscribers": "المشتركين",
   "Videos": "الفيديوهات",
   "All-time views": "كل المشاهدات",

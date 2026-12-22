@@ -58,6 +58,13 @@ K_YT_CHANNEL = "publishing.crosspost_youtube_channel"
 K_CHILD_HOLD = "publishing.crosspost_child_hold"   # off by the owner's choice: a possible child is only logged
 K_BACKFILL = "publishing.crosspost_backfill_per_day"   # older Reels (most liked first) sent to YouTube each day
 K_BACKFILL_DAY = "publishing.crosspost_backfill_day"
+K_UPLOADS = "publishing.crosspost_youtube_uploads"     # this app's own YouTube uploads of the last days: [[id, utc]]
+# His channel, 767 Shorts 2023-2026: a Short that went up after 10+ other videos of the same 24 h got a median of
+# 6-12 views (142 Shorts); after 0-9 others about 430-570. So uploads are spread out and capped.
+YT_DAY_HARD = 9            # nothing (new or pressed by him) goes up as the 10th+ video of 24 h: it waits
+YT_DAY_OLD = 6             # older Reels / recuts only while the last 24 h had fewer than this
+YT_GAP_MIN = 150           # minutes between an older Reel / recut and the upload before it
+YT_HOURS_BH = (7, 20)      # older Reels / recuts only between these Bahrain hours
 K_TT_ACCOUNT = "publishing.crosspost_tiktok_account"
 
 
@@ -483,6 +490,37 @@ def scan(db: Session) -> dict:
     return out
 
 
+def note_upload(db: Session, video_id: str | None, now: datetime | None = None) -> None:
+    now = now or utcnow()
+    rows = [r for r in (settings.get(db, K_UPLOADS) or []) if r[1] > (now - timedelta(days=3)).isoformat()]
+    settings.set_(db, K_UPLOADS, rows + [[str(video_id or f"?{now.isoformat()}"), now.isoformat(timespec="seconds")]])
+
+
+def recent_uploads(db: Session, now: datetime | None = None) -> list[datetime]:
+    """When each video of the last 24 h went up on the channel (this app's and his own), oldest first."""
+    from . import inventory
+    now = now or utcnow()
+    got: dict[str, datetime] = {}
+    for v in inventory.load(db).get("videos") or []:
+        t = inventory.parse_ts(v.get("published_at"))
+        if t and v.get("privacy") in (None, "public"):
+            got[v.get("id")] = t
+    for vid, at in settings.get(db, K_UPLOADS) or []:
+        got.setdefault(vid, datetime.fromisoformat(at))
+    return sorted(t for t in got.values() if now - timedelta(hours=24) < t <= now)
+
+
+def upload_room(db: Session, now: datetime | None = None, *, old: bool = True) -> bool:
+    """May another video go up now without being buried? old=True: older Reels and recuts (stricter)."""
+    now = now or utcnow()
+    ups = recent_uploads(db, now)
+    if not old:
+        return len(ups) < YT_DAY_HARD
+    hour = (now + timedelta(hours=3)).hour
+    return (len(ups) < YT_DAY_OLD and YT_HOURS_BH[0] <= hour < YT_HOURS_BH[1]
+            and (not ups or now - ups[-1] >= timedelta(minutes=YT_GAP_MIN)))
+
+
 def _backfill(db: Session, now: datetime) -> int:
     """YouTube monetization push: each day also send N older Reels (most liked first) that are not on YouTube yet.
     Quiet uploads (subscribers are not notified); never deleted, trial, story or Instagram-music Reels."""
@@ -496,9 +534,9 @@ def _backfill(db: Session, now: datetime) -> int:
     today = now.date().isoformat()
     day = dict(settings.get(db, K_BACKFILL_DAY, {}) or {})
     used = int(day.get("n", 0)) if day.get("date") == today else 0
-    room = per_day - used
-    if room <= 0:
+    if used >= per_day or not upload_room(db, now):
         return 0
+    room = 1                                       # one at a time, spread over the day
     since = _since(db) or now
     picked = 0
     from . import inventory
@@ -584,6 +622,10 @@ def upload(db: Session, media_id: int, p: str, *, force: bool = False, client=No
             return found
         if st == "processing" or (st == "uploading" and not _stale(ps, STALE_UPLOAD_H)):
             return {"busy": st}
+    if p == "youtube" and not upload_room(db, old=False):
+        why = f"waiting: {YT_DAY_HARD} videos went up in the last 24 h, one more would get almost no views"
+        set_ps(db, m, p, status="queued", note=why)
+        raise Gate(why)
     attempts = int(ps.get("attempts") or 0) + 1
     if attempts > MAX_ATTEMPTS and not force:
         set_ps(db, m, p, status="failed", error=ps.get("error") or "too many attempts")
@@ -719,6 +761,8 @@ def overview(db: Session) -> dict:
         "compilations": list(settings.get(db, "publishing.crosspost_compilations", []) or [])[:3],
         "items": items, "counts": counts,
         **_yt_extra(db),
+        "pacing": {"last_24h": len(recent_uploads(db)), "hard_cap": YT_DAY_HARD, "older_cap": YT_DAY_OLD,
+                   "gap_minutes": YT_GAP_MIN, "hours_bh": list(YT_HOURS_BH)},
     }
 
 

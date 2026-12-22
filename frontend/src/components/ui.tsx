@@ -227,6 +227,25 @@ export function JsonView({ value }: { value: unknown }) {
 export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: string }, { error: Error | null }> {
   state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidCatch(error: Error) {
+    // the service restarted (update approved) or a new interface was installed: come back by itself once it answers
+    if (!/dynamically imported module|Importing a module script failed/i.test(String(error?.message))) return;
+    let last = 0;
+    try { last = Number(sessionStorage.getItem("akgs-reload") || 0); } catch { /* private mode */ }
+    if (Date.now() - last < 60000) return;
+    let left = 40;
+    const wait = async () => {
+      try {
+        if ((await fetch("/api/auth/state", { cache: "no-store" })).ok) {
+          try { sessionStorage.setItem("akgs-reload", String(Date.now())); } catch { /* private mode */ }
+          window.location.reload();
+          return;
+        }
+      } catch { /* still restarting */ }
+      if (left-- > 0) window.setTimeout(wait, 1500);
+    };
+    void wait();
+  }
   componentDidUpdate(prev: { resetKey?: string }) { if (prev.resetKey !== this.props.resetKey && this.state.error) this.setState({ error: null }); }
   render() {
     if (this.state.error) return <div className="m-6 rounded-[10px] border border-bad/40 bg-bad/10 p-4 text-sm"><b>This page hit an error.</b> The rest of the app and all background agents keep running.<div className="mt-1 text-xs text-muted">{String(this.state.error.message)}</div></div>;
