@@ -178,7 +178,7 @@ function TikTokCard({ d, reload }: { d: any; reload: () => void }) {
             <div className="font-medium">{t("Connect TikTok")}</div>
             <ol className="list-decimal space-y-1 ps-5 text-muted">
               <li>{t("On developers.tiktok.com create an app with Login Kit (Desktop) and the Content Posting API.")}</li>
-              <li>{t("Add this redirect URI in Login Kit:")} <span className="inline-flex items-center gap-1 font-mono text-[12px] text-ink"><bdi>{tt.redirect_uri}</bdi><Copy text={tt.redirect_uri} /></span></li>
+              <li>{t("Add this redirect URI in Login Kit:")} <span className="inline-flex items-center gap-1 font-mono text-[12px] text-ink"><bdi className="break-all">{tt.redirect_uri}</bdi><Copy text={tt.redirect_uri} /></span></li>
               <li>{t("Paste the client key and secret, then press Connect TikTok.")}</li>
             </ol>
             <div className="grid gap-2 md:grid-cols-2">

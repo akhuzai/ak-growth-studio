@@ -50,7 +50,7 @@ def test_caption_people_and_tags_come_from_his_own_posts(db, made):
     assert line != "Flames on the main straight 🔥" and rest == [
         "ما شاء الله", "Camera: @insta360 #insta360x5\nMount: @theghostmount", "#risingtalents #GTR35 #Bahrain #insta360"]
     assert s["collaborators"] == [{"username": "ali.gtr", "why": "same_reel"}]          # never one who did not accept
-    assert [t["username"] for t in s["user_tags"]] == ["insta360", "theghostmount", "ali.gtr", "nissan", "nissaninbahrain"]
+    assert [t["username"] for t in s["user_tags"]] == ["insta360", "theghostmount", "nissan", "nissaninbahrain"]
     assert daily.run(db, client=c, acct_id="u", width=108, height=192)["made"] == 0       # once per Reel
 
 
@@ -105,3 +105,28 @@ def test_no_permission_to_read_partners_is_said_and_does_not_stop_the_edits(db, 
     _reel(db, 1, 100, timestamp=utcnow() - timedelta(days=200))
     db.commit()
     assert "could not be read" in daily.run(db, client=No())["note"]
+
+
+def test_his_regular_partners_lead_and_the_rest_are_tagged(db, cfg):
+    """2026-12-22: Instagram listed theghostmount / drag_bah / drag973 on most Reels, but the drafts showed nobody."""
+    rows = []
+    for i in range(1, 13):
+        m = _reel(db, i, 100, timestamp=utcnow() - timedelta(days=i), caption="x")
+        who = ["theghostmount", "drag_bah", "drag973"][: 3 if i < 11 else 2] + (["super_tuner"] if i < 6 else [])
+        m.features = {**m.features, "collaborators": [{"username": u, "status": "accepted"} for u in who]}
+        rows.append(m)
+    old = _reel(db, 20, 9, timestamp=utcnow() - timedelta(days=300), caption="GTR #GTR35")
+    old.features = {**old.features, "collaborators": [{"username": "the.owner", "status": "accepted"}, {"username": "theghostmount", "status": "accepted"}]}
+    db.commit()
+    who, tags = daily.people_for(db, old, None, [*rows, old], None, "")
+    assert [p["username"] for p in who] == ["theghostmount", "drag_bah", "the.owner"]
+    assert [t["username"] for t in tags] == ["insta360", "drag973", "super_tuner"]
+
+
+def test_the_hour_follows_the_weekday(db, cfg):
+    now = utcnow().replace(hour=20)                                 # 23:00 in Bahrain: tomorrow
+    d = (now + timedelta(hours=3) + timedelta(days=1)).weekday()
+    settings.set_(db, "intel.posting_times", {"windows": [{"dow": d, "start_hour": 9, "n": 3}]})
+    assert (daily.next_slot(db, now) + timedelta(hours=3)).hour == 19                    # three posts prove nothing
+    settings.set_(db, "intel.posting_times", {"windows": [{"dow": (d + 2) % 7, "start_hour": 9, "n": 20}, {"dow": d, "start_hour": 21, "n": 9}]})
+    assert (daily.next_slot(db, now) + timedelta(hours=3)).hour == 21

@@ -55,7 +55,7 @@ export function Stat({ label, value, sub, def, accent, digits = 0 }: { label: st
         {label}
         {def && <span title={def} className="cursor-help"><Info size={12} /></span>}
       </div>
-      <div className={`num mt-0.5 font-semibold ${String(v).length > 12 ? "text-[17px] leading-snug" : "text-[30px] leading-tight"} ${v === "N/A" ? "text-muted" : ""}`}><Flash v={v}><bdi>{v}</bdi></Flash></div>
+      <div className={`num mt-0.5 font-semibold ${String(v).length > 12 ? "text-[14px] leading-snug [overflow-wrap:anywhere]" : "text-[30px] leading-tight"} ${v === "N/A" ? "text-muted" : ""}`}><Flash v={v}><bdi>{v}</bdi></Flash></div>
       {sub && <div className="mt-0.5 text-[12px] text-muted">{sub}</div>}
     </div>
   );
@@ -113,7 +113,7 @@ export function Button({ children, onClick, kind = "default", disabled, small, t
         catch (e: any) { setDone({ ok: false, msg: String(e?.message || e) }); }
         finally { setBusy(false); setTimeout(() => setDone(null), 4000); }
       }}
-      className={`relative inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors disabled:opacity-50 ${small ? "h-7 px-2.5 text-[12.5px]" : "h-9 px-3.5 text-[13.5px]"} ${cls}`}>
+      className={`relative inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[11px] font-medium transition-colors disabled:opacity-50 ${small ? "h-7 px-2.5 text-[12.5px]" : "h-9 px-3.5 text-[13.5px]"} ${cls}`}>
       {busy && <Loader2 size={14} className="spin" />}{children}
       {done && (
         <span dir="auto" title={done.msg}
@@ -313,7 +313,7 @@ export function Gauge({ value, max, label, main, sub, foot, redline, active, ton
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center pt-1 text-center">
         <span className="text-[12px] text-muted">{label}</span>
-        <span className="num text-[38px] font-semibold leading-none"><Flash v={String(main)}><bdi>{main}</bdi></Flash></span>
+        <span className="num text-[31px] font-semibold leading-none"><Flash v={String(main)}><bdi>{main}</bdi></Flash></span>
         {sub && <span className="mt-1 text-[12px] text-muted">{sub}</span>}
       </div>
       <div className="absolute inset-x-0 bottom-[6%] flex items-center justify-center gap-1.5 text-[12px]">

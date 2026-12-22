@@ -74,7 +74,7 @@ export default function Today() {
         </Card>
         <Card title="Today & upcoming">
           <div className="space-y-2 text-sm">
-            {d.tasks_today.map((x: any, i: number) => <div key={i} className="flex justify-between"><span>{x.title}</span><Badge>{x.stage}</Badge></div>)}
+            {d.tasks_today.map((x: any, i: number) => <div key={i} className="flex justify-between gap-2"><span className="min-w-0 truncate" title={x.title}>{x.title}</span><Badge>{x.stage}</Badge></div>)}
             {d.upcoming_events.map((e: any, i: number) => <div key={i} className="flex justify-between text-xs"><span>📍 {e.title}</span><span className="text-muted">{bh(e.start)}</span></div>)}
             {d.sponsor_deadlines.map((e: any, i: number) => <div key={i} className="flex justify-between text-xs"><span>💼 {e.brand}</span><span className="text-warn">{bh(e.deadline)}</span></div>)}
             {!d.tasks_today.length && !d.upcoming_events.length && !d.sponsor_deadlines.length && <div className="text-xs text-muted">No tasks, events or deadlines scheduled. <Link to="/calendar" className="text-accent2">Plan the week →</Link></div>}

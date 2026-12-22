@@ -3,8 +3,9 @@ no effects, original sound), a caption in his format, his usual tags, and Collab
 Nothing is uploaded and nobody is invited before he presses Approve on that one video (POST /api/studio/daily/{id}/approve).
 
 Where names come from (never guessed):
-  collaborators  the Collab partners Instagram lists on his earlier posts: first those of the same Reel, then of the same
-                 car, then the partner he works with most
+  collaborators  the Collab partners Instagram lists on his earlier posts: the two he puts on nearly every Reel, then the
+                 people of this very Reel / car, then his other regulars. The publishing API takes three; the regulars that
+                 do not fit are tagged in the video instead
   tags           his two fixed credits, people he credited in that Reel's caption, what he added himself for this brand
                  the last time, and the maker / its Bahrain dealer - only after Instagram confirmed the account's name
   caption        his format; the car only from his own hashtags/caption or a verified fact"""
@@ -26,6 +27,8 @@ from ..models import LocalAsset, Media, PublishItem, utcnow
 from . import dupes, moments, qc, recut, rescue, score
 
 SERIES = "daily"
+MAX_PARTNERS = 3               # resumable upload: "up to 3 Instagram usernames" (Meta docs, 2026-12)
+MIN_POSTS = 8                  # a posting window measured on 2-3 posts is chance, not a rule
 KEEP = 7                       # a week ahead
 PER_RUN = 4
 OLD_DAYS = 90                  # footage his followers saw at least this long ago
@@ -77,9 +80,9 @@ class NoPeople(Exception):
 
 
 # --------------------------------------------------------------------------- people
-def read_partners(db: Session, client, limit: int = 120) -> int:
+def read_partners(db: Session, client, limit: int = 120, only: list[Media] | None = None) -> int:
     """Who is on his posts as a Collab partner, from Instagram's own list (one small read per Reel, once)."""
-    rows = (db.query(Media).filter(Media.media_type == "VIDEO", Media.is_story.is_(False),
+    rows = only or (db.query(Media).filter(Media.media_type == "VIDEO", Media.is_story.is_(False),
                                    Media.timestamp < utcnow() - timedelta(days=1)).order_by(Media.timestamp.desc()).all())
     n = bad = 0
     for m in rows:
@@ -117,26 +120,43 @@ def brand_of(car: str | None) -> str | None:
     return next((b for b in ACCOUNTS if b in s), None) or next((b for b, pat in BRAND_OF if s and re.search(pat, s)), None)
 
 
+def regulars(rows: list[Media]) -> list[str]:
+    """Partners on at least a quarter of his last 60 Reels that have any partner, the most frequent first."""
+    recent = [p for p in (_accepted(m) for m in sorted(rows, key=lambda m: m.timestamp or datetime.min, reverse=True)) if p][:60]
+    n = Counter(u for p in recent for u in p)
+    return [u for u, k in n.most_common() if k >= 3 and k >= len(recent) / 4]
+
+
 def partners(db: Session, m: Media, car: str | None, rows: list[Media]) -> list[dict]:
     group = dupes.clusters(rows)
+    usual = regulars(rows)
     out: list[dict] = []
 
     def add(names, why):
         for u in names:
-            if len(out) < 3 and u.lower() not in [x["username"].lower() for x in out] and u.lower() not in FIXED:
+            if len(out) < MAX_PARTNERS and u.lower() not in [x["username"].lower() for x in out]:
                 out.append({"username": u, "why": why})
-    for o in sorted(rows, key=lambda o: o.id != m.id):
-        if group.get(o.id) == group.get(m.id):
-            add(_accepted(o), "same_reel")
     learned = (settings.get(db, K_LEARNED) or {}).get("partners") or {}
     if car:
         add(learned.get(car.lower()) or [], "you_added")
+    add(usual[:2], "usual")
+    for o in sorted(rows, key=lambda o: o.id != m.id):
+        if group.get(o.id) == group.get(m.id):
+            add([u for u in _accepted(o) if u not in usual], "same_reel")
+    if car:
         same = Counter(u for o in rows if (score.car_of(db, o) or {}).get("label", "").lower() == car.lower() for u in _accepted(o))
-        add([u for u, _ in same.most_common(2)], "same_car")
-    usual = Counter(u for o in rows for u in _accepted(o)).most_common(1)
-    if usual and usual[0][1] >= 5:
-        add([usual[0][0]], "usual")
+        add([u for u, _ in same.most_common(2) if u not in usual], "same_car")
+    add(usual, "usual")
     return out
+
+
+def people_for(db: Session, m: Media, car: str | None, rows: list[Media], client, acct_id: str) -> tuple[list[dict], list[dict]]:
+    who = partners(db, m, car, rows)
+    names = {p["username"].lower() for p in who}
+    tags = tags_for(db, m, car, client, acct_id)
+    have = {t["username"].lower() for t in tags}
+    tags += [{"username": u, "why": "usual"} for u in regulars(rows) if u.lower() not in have]
+    return who, [t for t in tags if t["username"].lower() not in names][:20]
 
 
 def confirmed(db: Session, client, acct_id: str, handle: str, words: tuple[str, ...]) -> bool:
@@ -263,7 +283,9 @@ def make(db: Session, m: Media, rows: list[Media], *, client=None, acct_id: str 
     car = (score.car_of(db, m) or {}).get("label")
     used = {_plain((x.caption or "").strip().split("\n")[0]) for x in rows if x.caption} | {_plain(s.get("title") or "") for s in sides()}
     line, cap = caption(db, m, car, clips[0]["kind"], used)
-    people, tags = partners(db, m, car, rows), tags_for(db, m, car, client, acct_id)
+    if client is not None and (m.features or {}).get("collaborators") is None:
+        read_partners(db, client, only=[m])
+    people, tags = people_for(db, m, car, rows, client, acct_id)
     db.commit()                                                  # looked-up accounts are kept; no write lock during the checks
     side = {"id": rid, "series": SERIES, "target": "instagram", "car": car, "media_id": m.id,
             "created_at": utcnow().isoformat(timespec="microseconds"), "file": str(out), "width": width, "height": height,
@@ -293,6 +315,15 @@ def run(db: Session, *, client=None, acct_id: str = "", width: int = 1080, heigh
     want = min(PER_RUN, KEEP - len(waiting()))
     made, refused = [], 0
     rows = dupes._library(db)
+    for s in waiting():                                           # names learned since then also reach the ones already waiting
+        m = db.get(Media, s["media_id"])
+        if client is None or m is None:
+            break
+        if (m.features or {}).get("collaborators") is None and note is None:
+            read_partners(db, client, only=[m])
+        s["collaborators"], s["user_tags"] = people_for(db, m, s.get("car"), rows, client, acct_id)
+        recut.save(s)
+    db.commit()
     pool = candidates(db, rows) if want > 0 else []
     while pool and len(made) < want and refused < 8:
         last = [s.get("car") for s in sides()[-2:]]
@@ -320,14 +351,17 @@ def next_slot(db: Session, now: datetime | None = None) -> datetime:
     """The next day (his hour, Bahrain) that has no approved daily Reel yet, in UTC."""
     now = now or utcnow()
     wins = (settings.get(db, "intel.posting_times", {}) or {}).get("windows") or []
-    hour = settings.get(db, K_HOUR)
-    hour = int(hour if hour is not None else (wins[0]["start_hour"] if wins else 19))
+    fixed = settings.get(db, K_HOUR)
+
+    def at(d: datetime) -> datetime:                             # the measured hour of that weekday once enough posts back it, else 19:00
+        hour = fixed if fixed is not None else next((w["start_hour"] for w in wins if w.get("dow") == d.weekday() and (w.get("n") or 0) >= MIN_POSTS), 19)
+        return d.replace(hour=int(hour), minute=0, second=0, microsecond=0)
     taken = {(datetime.fromisoformat(s["goes_up_at"]) + BAHRAIN).date() for s in sides() if s.get("approved_at") and s.get("goes_up_at")}
-    d = (now + BAHRAIN).replace(hour=hour, minute=0, second=0, microsecond=0)
+    d = at(now + BAHRAIN)
     if d <= now + BAHRAIN + timedelta(minutes=5):
-        d += timedelta(days=1)
+        d = at(d + timedelta(days=1))
     while d.date() in taken:
-        d += timedelta(days=1)
+        d = at(d + timedelta(days=1))
     return d - BAHRAIN
 
 
@@ -351,8 +385,8 @@ def approve(db: Session, rid: str, *, caption: str, collaborators: list[str], us
         raise ValueError("the caption must have 1 to 2,200 characters")
     if len(re.findall(r"#[\w\u0600-\u06FF]+", text)) > 30:
         raise ValueError("Instagram allows up to 30 hashtags")
-    if len(_names(collaborators, 99)) > 3:
-        raise ValueError("Instagram allows up to 3 Collab partners")
+    if len(_names(collaborators, 99)) > MAX_PARTNERS:
+        raise ValueError("Instagram allows up to 3 Collab partners for videos posted from an app")
     people, tags, f = _names(collaborators, 3), _names(user_tags, 20), Path(side["file"])
     if not f.is_file():
         raise ValueError("the video file is gone")

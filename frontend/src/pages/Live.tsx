@@ -39,7 +39,7 @@ function QueueGauge({ title, P, verb }: { title: string; P: any; verb: string })
   const leftPct = 100 - pct;
   return (
     <Card title={title} right={P?.failed_1h ? <Badge tone="bad">{t("{n} failed this hour").replace("{n}", n(P.failed_1h))}</Badge> : null}>
-      <Gauge value={total > 0 ? P.done_total : 1} max={Math.max(1, total)} label={t(verb)} main={`${pct.toFixed(1)}%`}
+      <Gauge value={total > 0 ? P.done_total : 1} max={Math.max(1, total)} label={t(verb)} main={`${pct === 100 ? 100 : pct.toFixed(1)}%`}
         sub={t("{n} left").replace("{n}", n(P?.queued))} foot={<span className="text-muted">{t("{p}% left").replace("{p}", leftPct.toFixed(1))}</span>}
         active={!!P?.queued && !!P?.done_10m} />
       <div className="mt-1 border-t border-line pt-2">

@@ -172,6 +172,13 @@ class DailyBody(BaseModel):
     user_tags: list[str] = []
 
 
+@router.post("/daily/refresh")
+def refresh_daily(db: Session = Depends(get_db)):
+    """Prepare the next daily Reels and look up the people again now (never publishes)."""
+    enqueue(db, "studio_daily", {}, priority=4, dedupe_key="studio_daily:owner", trigger="owner")
+    return {"queued": True}
+
+
 @router.post("/daily/{rid}/approve")
 def approve_daily(rid: str, body: DailyBody, db: Session = Depends(get_db)):
     """The owner's approval of one Instagram Reel, with this caption and these people."""
