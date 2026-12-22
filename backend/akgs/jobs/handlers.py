@@ -786,7 +786,7 @@ def h_studio_analyze(ctx: JobContext):
     from ..studio import service as studio
     if ctx.db.query(Job.id).filter(Job.status == "queued", Job.priority >= 8, Job.run_after <= utcnow()).count() > 5:
         raise Blocked("comment queue busy - deferring video analysis", until_s=300)
-    n = max(1, min(10, int(ctx.payload.get("limit") or 3)))
+    n = max(1, min(10, int(ctx.payload.get("limit") or 10)))
     r = studio.analyze_batch(ctx.db, n)
     if r["analysed"]:
         ctx.log("Moments analysed", result=f"{r['analysed']} video(s), {r['left']} left", source="local_file")

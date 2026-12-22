@@ -104,7 +104,7 @@ def candidates(db: Session, *, include_refused: bool = False) -> dict:
              "caption": recut._first_line(m.caption), "instagram_views": int(ig),
              "youtube": {k: v.get(k) for k in ("id", "url", "title", "views", "published_at", "duration_s")}}
         no = (m.features or {}).get("rescue_refused") or {}
-        if no.get("at", "") > old:
+        if no.get("at", "") > old and no.get("version") == moments.VERSION:      # measured differently now: look again
             c["refused"] = no.get("reason")
             refused.append(c)
             if not include_refused:
@@ -336,7 +336,7 @@ def _refuse(db: Session, media_id: int, reason: str) -> None:
     m = db.get(Media, media_id)
     db.refresh(m)
     f = dict(m.features or {})
-    f["rescue_refused"] = {"at": utcnow().isoformat(timespec="seconds"), "reason": reason[:200]}
+    f["rescue_refused"] = {"at": utcnow().isoformat(timespec="seconds"), "reason": reason[:200], "version": moments.VERSION}
     m.features = f
     db.commit()
 

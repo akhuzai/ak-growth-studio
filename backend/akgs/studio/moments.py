@@ -12,6 +12,8 @@ Kinds (signal heuristics, not a trained classifier - labelled as such):
   possible_flames  a clear bright orange/yellow burst: >= 1.5 % of pixels bright (V>=200), orange-yellow hue
                    (R>=200, B<=120, R>G>B, G-B>=40), at least 4x the clip's median share and >= 2 % absolute,
                    lasting <= 1.5 s, together with a loudness peak OR rise. Only "possible": never claimed as fact.
+  highlight        only when a file has fewer than 3 of the events above (an onboard is loud from start to end): its own
+                   highest points - louder / faster rising / more motion than the REST OF THE SAME FILE (robust z)
   calm             the quietest, steadiest stretch (used as a contrast / never as a hook)
 Cache: Media.features["moments"] / LocalAsset.analysis["studio_moments"], keyed by VERSION + file size/mtime, so an
 unchanged file is never analysed again.
@@ -28,7 +30,7 @@ import numpy as np
 from ..media.analyze import _decode_audio, _decode_frames, detect_cuts, frame_metrics
 from ..media import probe as P
 
-VERSION = 1
+VERSION = 2
 BIN = 0.25
 SR = 16000
 
@@ -121,6 +123,36 @@ def _onset(db: np.ndarray) -> np.ndarray:
     return db - prev
 
 
+def _z(x: np.ndarray, floor: float) -> np.ndarray:
+    """Robust z; floor = the smallest spread that counts, so noise in a flat file never looks like a peak."""
+    med = float(np.median(x))
+    return np.clip((x - med) / max(floor, 1.4826 * float(np.median(np.abs(x - med)))), -3, 3)
+
+
+def highlights(f: dict, taken: list[float], limit: int = 6) -> list[tuple[int, str, float]]:
+    """The strongest points of a file compared with itself: throttle back on after a lift, a loud pull, a fast stretch."""
+    n, db = f["n"], f["db"]
+    if n < 12 or not f["audio"]:
+        return []
+    live = db > -60                                           # padding / silence never counts
+    if live.sum() < 12 or float(np.median(db[live])) < -35:    # nothing loud in this file at all
+        return []
+    smooth = np.convolve(np.pad(db, 1, mode="edge"), np.ones(3) / 3, mode="valid")
+    dip = np.array([smooth[i] - smooth[max(0, i - 6):i + 1].min() for i in range(n)])
+    mo = np.convolve(np.pad(f["motion"], 2, mode="edge"), np.ones(5) / 5, mode="valid")
+    c = _z(smooth, 0.7) + _z(dip, 0.7) + 0.7 * _z(mo, max(0.5, 0.08 * float(np.median(mo)))) + 0.3 * _z(np.log1p(f["sharp"]), 0.1)
+    c[~live] = -99
+    out: list[tuple[int, str, float]] = []
+    for i in np.argsort(-c):
+        t = i * BIN
+        if len(out) >= limit or c[i] <= 1.5:
+            break
+        if t > f["dur"] - 1.5 or any(abs(t - x) < 3.0 for x in taken) or any(abs(i - o[0]) * BIN < 3.0 for o in out):
+            continue
+        out.append((int(i), "highlight", round(min(5.9, float(c[i])), 2)))   # below every absolute event (>= 6)
+    return out
+
+
 def detect(f: dict) -> list[dict]:
     n, db, mo, fl = f["n"], f["db"], f["motion"], f["flame"]
     med_db = float(np.median(db))
@@ -149,6 +181,8 @@ def detect(f: dict) -> list[dict]:
             sound_hit = f["audio"] and (db[k:j + 2].max() >= med_db + 4 or on[k:j + 2].max() >= 6)
             if (j - k) * BIN <= 1.5 and sound_hit:
                 events.append((i, "possible_flames", float(fl[i]) * 100))
+    if len(events) < 3:
+        events += highlights(f, [e[0] * BIN for e in events])
     events.sort(key=lambda e: -e[2])
     out: list[dict] = []
     for i, kind, strength in events:

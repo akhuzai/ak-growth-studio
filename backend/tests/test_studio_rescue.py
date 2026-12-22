@@ -15,6 +15,8 @@ from akgs.crosspost import inventory
 from akgs.models import IGAccount, Job, Media, MetricSnapshot, utcnow
 from akgs.studio import moments, qc, recut, rescue
 
+from .conftest import login
+
 CAPTION = "Late night pulls 🔥\nWait for the second launch @someone\nCamera: @insta360\n#GTR35 #DragRace #Bahrain"
 
 
@@ -330,4 +332,34 @@ def test_job_api_and_flames_wording(client, db, monkeypatch):
     clip = {"caption": "Night run", "tags": [], "label": None}
     assert "Flames" not in recut.texts("flames", None, [clip])["title"]
     assert "Flames" in recut.texts("flames", None, [{**clip, "caption": "Spitting flames"}])["title"]
-    assert moments.VERSION == 1
+    assert moments.VERSION == 2
+
+
+def test_always_loud_onboard_still_has_highlights_and_absolute_events_win():
+    import numpy as np
+    from akgs.studio import moments
+    n = 240
+    rng = np.random.default_rng(1)
+    db = -13 + rng.normal(0, 0.8, n)
+    db[100:104] -= 5                                          # lift, then back on throttle
+    db[104:112] += 2
+    base = {"n": n, "dur": n * 0.25, "audio": True, "db": db, "motion": 10 + rng.normal(0, 0.5, n),
+            "sharp": np.full(n, 100.0), "bright": np.full(n, 110.0), "hi": np.zeros(n), "jitter": np.zeros(n), "flame": np.zeros(n)}
+    got = [m for m in moments.detect(base) if m["kind"] == "highlight"]
+    assert 1 <= len(got) <= 6 and any(25.5 <= m["peak"] <= 28.5 for m in got)
+    assert all(m["strength"] <= 5.9 for m in got)
+    assert not [m for m in moments.detect({**base, "audio": False}) if m["kind"] == "highlight"]
+
+
+def test_draft_file_is_served_only_from_the_recuts_folder(client, tmp_path):
+    from akgs.studio import recut
+    login(client)
+    f = recut.recuts_dir() / "0123456789abcdee.mp4"
+    f.write_bytes(b"video")
+    recut.save({"id": "0123456789abcdee", "file": str(f), "status": "ready"})
+    assert client.get("/api/studio/recuts/0123456789abcdee/file").content == b"video"
+    out = tmp_path / "secret.mp4"
+    out.write_bytes(b"x")
+    recut.save({"id": "0123456789abcdef", "file": str(out), "status": "ready"})
+    assert client.get("/api/studio/recuts/0123456789abcdef/file").status_code == 403
+    assert client.get("/api/studio/recuts/0000000000000000/file").status_code == 404

@@ -3,12 +3,14 @@ Owner-only (session + CSRF), like the cross-post routes. Publishing only queues 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from .. import activity, settings
 from ..jobs.core import enqueue
 from ..studio import recut, rescue, service
+from ..security.core import PathNotAllowed, safe_resolve
 from .deps import Auth, get_db
 
 router = APIRouter(prefix="/api/studio", dependencies=[Auth])
@@ -91,6 +93,20 @@ def rescue_make(body: RescueBody | None = None, db: Session = Depends(get_db)):
             dedupe_key=f"studio_rescue:{mid or 'next'}", trigger="owner")
     activity.log(db, "editor", "Owner asked for a rescue edit", "ok", evidence={"media_id": mid})
     return {"queued": True}
+
+
+@router.get("/recuts/{rid}/file")
+def recut_file(rid: str):
+    """The finished draft itself, to watch it before publishing."""
+    try:
+        p = safe_resolve(recut.load(rid).get("file") or "", [recut.recuts_dir()])
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    except PathNotAllowed as e:
+        raise HTTPException(403) from e
+    if not p.is_file():
+        raise HTTPException(404, "the file is gone")
+    return FileResponse(p, media_type="video/mp4", headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.post("/recuts/{rid}/publish")

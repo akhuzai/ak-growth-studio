@@ -30,10 +30,10 @@ from ..models import LocalAsset, Media, utcnow
 from . import qc, score
 
 SERIES = {
-    "engine_sound": {"title": "Pure engine sound 🔊", "kinds": ("rev", "flyby"), "key": "sound"},
+    "engine_sound": {"title": "Pure engine sound 🔊", "kinds": ("rev", "flyby", "highlight"), "key": "sound"},
     "launches": {"title": "Best launches 🚀", "kinds": ("launch",), "key": None},
     "flames": {"title": "Flames 🔥", "kinds": ("possible_flames",), "key": None},
-    "car": {"title": "{car} moments 🔥", "kinds": ("launch", "rev", "flyby", "possible_flames"), "key": None},
+    "car": {"title": "{car} moments 🔥", "kinds": ("launch", "rev", "flyby", "possible_flames", "highlight"), "key": None},
 }
 K_AUTO = "studio.auto_publish_recuts"
 K_PER_DAY = "studio.recuts_per_day"
