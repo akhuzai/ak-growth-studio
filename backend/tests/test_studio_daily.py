@@ -17,11 +17,6 @@ class Client:
     def __init__(self):
         self.asked = []
 
-    def get(self, path, **_):
-        assert path.endswith("/collaborators")
-        return {"data": [{"username": "ali.gtr", "invite_status": "Accpeted"}, {"username": "no.answer", "invite_status": "Pending"}]
-                if path.startswith("RSC1/") else []}
-
     def business_discovery(self, _acct, handle):
         self.asked.append(handle)
         known = {"nissan": "Nissan", "nissaninbahrain": "Nissan Bahrain"}
@@ -34,12 +29,12 @@ class Client:
 def made(db, cfg, tmp_path):
     from akgs.studio import service
     m = _reel(db, 1, 3_000_000, path=_video(tmp_path / "r.mp4"), caption=CAP, timestamp=utcnow() - timedelta(days=200))
-    _reel(db, 2, 9_000_000, path=_video(tmp_path / "n.mp4", seconds=21), timestamp=utcnow() - timedelta(days=5))     # too new
+    _reel(db, 2, 9_000_000, path=_video(tmp_path / "n.mp4", seconds=11), timestamp=utcnow() - timedelta(days=5))     # too new
     db.commit()
     service.analyze_batch(db, 5)
     c = Client()
     r = daily.run(db, client=c, acct_id="u", width=108, height=192)
-    assert r["made"] == 1 and r["note"] is None, r
+    assert r["made"] == 1, r
     return m, daily.sides()[0], c
 
 
@@ -49,8 +44,8 @@ def test_caption_people_and_tags_come_from_his_own_posts(db, made):
     line, *rest = s["caption"].split("\n\n")
     assert line != "Flames on the main straight 🔥" and rest == [
         "ما شاء الله", "Camera: @insta360 #insta360x5\nMount: @theghostmount", "#risingtalents #GTR35 #Bahrain #insta360"]
-    assert s["collaborators"] == [{"username": "ali.gtr", "why": "same_reel"}]          # never one who did not accept
-    assert [t["username"] for t in s["user_tags"]] == ["insta360", "theghostmount", "nissan", "nissaninbahrain"]
+    assert [c["username"] for c in s["collaborators"]] == ["drag_bah", "drag973", "theghostmount"]      # his three, always
+    assert [t["username"] for t in s["user_tags"]] == ["insta360", "ali.gtr", "nissan", "nissaninbahrain"]
     assert daily.run(db, client=c, acct_id="u", width=108, height=192)["made"] == 0       # once per Reel
 
 
@@ -96,33 +91,6 @@ def test_a_failed_upload_comes_back_with_the_reason(db, made):
     assert daily.waiting()[0]["error"] == "invalid user tag"
 
 
-def test_no_permission_to_read_partners_is_said_and_does_not_stop_the_edits(db, cfg):
-    class No:
-        def get(self, *_a, **_k):
-            e = RuntimeError("no permission")
-            e.kind = "permission"
-            raise e
-    _reel(db, 1, 100, timestamp=utcnow() - timedelta(days=200))
-    db.commit()
-    assert "could not be read" in daily.run(db, client=No())["note"]
-
-
-def test_his_regular_partners_lead_and_the_rest_are_tagged(db, cfg):
-    """2026-12-22: Instagram listed theghostmount / drag_bah / drag973 on most Reels, but the drafts showed nobody."""
-    rows = []
-    for i in range(1, 13):
-        m = _reel(db, i, 100, timestamp=utcnow() - timedelta(days=i), caption="x")
-        who = ["theghostmount", "drag_bah", "drag973"][: 3 if i < 11 else 2] + (["super_tuner"] if i < 6 else [])
-        m.features = {**m.features, "collaborators": [{"username": u, "status": "accepted"} for u in who]}
-        rows.append(m)
-    old = _reel(db, 20, 9, timestamp=utcnow() - timedelta(days=300), caption="GTR #GTR35")
-    old.features = {**old.features, "collaborators": [{"username": "the.owner", "status": "accepted"}, {"username": "theghostmount", "status": "accepted"}]}
-    db.commit()
-    who, tags = daily.people_for(db, old, None, [*rows, old], None, "")
-    assert [p["username"] for p in who] == ["theghostmount", "drag_bah", "the.owner"]
-    assert [t["username"] for t in tags] == ["insta360", "drag973", "super_tuner"]
-
-
 def test_the_hour_follows_the_weekday(db, cfg):
     now = utcnow().replace(hour=20)                                 # 23:00 in Bahrain: tomorrow
     d = (now + timedelta(hours=3) + timedelta(days=1)).weekday()
@@ -130,3 +98,19 @@ def test_the_hour_follows_the_weekday(db, cfg):
     assert (daily.next_slot(db, now) + timedelta(hours=3)).hour == 19                    # three posts prove nothing
     settings.set_(db, "intel.posting_times", {"windows": [{"dow": (d + 2) % 7, "start_hour": 9, "n": 20}, {"dow": d, "start_hour": 21, "n": 9}]})
     assert (daily.next_slot(db, now) + timedelta(hours=3)).hour == 21
+
+
+def test_a_take_he_posted_recently_or_three_times_is_never_used(db, cfg, tmp_path, made):
+    """2026-12-22: a 2025 Reel looked old enough, but its footage was posted again in November."""
+    from akgs.studio import dupes
+    m, s, c = made
+    newer = _reel(db, 7, 10, timestamp=utcnow() - timedelta(days=24), caption="again")
+    newer.features = {**newer.features, "same_footage": {"v": dupes.V, "with": {str(m.id): 25.0}}}
+    db.commit()
+    rows = dupes._library(db)
+    assert daily.candidates(db, rows) == []
+    r = daily.run(db, client=c, acct_id="u", width=108, height=192)
+    assert r["waiting"] == 0 and recut.load(s["id"])["status"] == "discarded"
+    ts = [utcnow() - timedelta(days=d) for d in (500, 400, 300)]
+    three = [_reel(db, 30 + i, 1, timestamp=t, caption="x") for i, t in enumerate(ts)]
+    assert daily.worn(three, {x.id: 1 for x in three}) == {1} and daily.worn(three[:2], {x.id: 1 for x in three}) == set()

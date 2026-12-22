@@ -54,12 +54,17 @@ export default function Desk() {
   const list: any[] = [...daily, ...(data?.waiting || [])];
   const cur = list.find((s) => s.id === sel) || list[0];
   const ig = cur?.target === "instagram";
+  // each field follows the server (new Collab names arrive while the page is open) until he changes that field himself
+  const mine = useRef<Record<string, boolean>>({});
+  useEffect(() => { setArm(null); setErr(null); mine.current = {}; }, [cur?.id]);
+  const server = cur ? JSON.stringify([cur.id, cur.caption, cur.collaborators, cur.user_tags]) : "";
   useEffect(() => {
-    setArm(null); setErr(null);
-    if (cur) { setCap(cur.caption || ""); setCollab(names(cur.collaborators)); setTags(names(cur.user_tags)); }
-    // a refresh of the same video must not overwrite what he is typing
+    if (!cur) return;
+    if (!mine.current.cap) setCap(cur.caption || "");
+    if (!mine.current.collab) setCollab(names(cur.collaborators));
+    if (!mine.current.tags) setTags(names(cur.user_tags));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur?.id]);
+  }, [server]);
   useEffect(() => { const e = words.current; if (e) { e.style.height = "auto"; e.style.height = `${e.scrollHeight + 2}px`; } }, [cap, cur?.id]);
 
   // the server sends UTC without a zone
@@ -108,10 +113,10 @@ export default function Desk() {
             </p>
             {ig ? (
               <div className="mt-5 space-y-5">
-                <textarea ref={words} dir="ltr" value={cap} onChange={(e) => setCap(e.target.value)} aria-label={t("Caption")} rows={8}
+                <textarea ref={words} dir="ltr" value={cap} onChange={(e) => { mine.current.cap = true; setCap(e.target.value); }} aria-label={t("Caption")} rows={8}
                   className="!rounded-[18px] !border-transparent !bg-surface !p-4 !text-[14.5px] leading-[1.7]" />
-                <People label={t("Collab invites")} value={collab} onChange={setCollab} max={3} />
-                <People label={t("Tagged in the video")} value={tags} onChange={setTags} max={20} />
+                <People label={t("Collab invites")} value={collab} onChange={(v) => { mine.current.collab = true; setCollab(v); }} max={3} />
+                <People label={t("Tagged in the video")} value={tags} onChange={(v) => { mine.current.tags = true; setTags(v); }} max={20} />
               </div>
             ) : <p className="mt-5 text-[20px] font-medium"><bdi>{cur.title}</bdi></p>}
             <button disabled={busy} onClick={approve} className="approve mt-7 h-[60px] w-full max-w-[430px] rounded-[20px] text-[19px] font-bold disabled:opacity-60">{t("Approve")}</button>

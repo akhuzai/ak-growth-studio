@@ -3,9 +3,7 @@ no effects, original sound), a caption in his format, his usual tags, and Collab
 Nothing is uploaded and nobody is invited before he presses Approve on that one video (POST /api/studio/daily/{id}/approve).
 
 Where names come from (never guessed):
-  collaborators  the Collab partners Instagram lists on his earlier posts: the two he puts on nearly every Reel, then the
-                 people of this very Reel / car, then his other regulars. The publishing API takes three; the regulars that
-                 do not fit are tagged in the video instead
+  collaborators  the three he chose (settings studio.daily_partners; his picture, 2026-12-22), the same on every Reel
   tags           his two fixed credits, people he credited in that Reel's caption, what he added himself for this brand
                  the last time, and the maker / its Bahrain dealer - only after Instagram confirmed the account's name
   caption        his format; the car only from his own hashtags/caption or a verified fact"""
@@ -15,7 +13,6 @@ import copy
 import hashlib
 import json
 import re
-from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -33,6 +30,7 @@ KEEP = 7                       # a week ahead
 PER_RUN = 4
 OLD_DAYS = 90                  # footage his followers saw at least this long ago
 K_HOUR = "studio.daily_hour"   # Bahrain hour
+K_PARTNERS = "studio.daily_partners"
 K_KNOWN = "studio.known_accounts"
 K_LEARNED = "studio.learned_tags"
 BAHRAIN = timedelta(hours=3)
@@ -75,88 +73,20 @@ LINES = {
 }
 
 
-class NoPeople(Exception):
-    """Instagram does not list Collab partners for this connection."""
-
-
 # --------------------------------------------------------------------------- people
-def read_partners(db: Session, client, limit: int = 120, only: list[Media] | None = None) -> int:
-    """Who is on his posts as a Collab partner, from Instagram's own list (one small read per Reel, once)."""
-    rows = only or (db.query(Media).filter(Media.media_type == "VIDEO", Media.is_story.is_(False),
-                                   Media.timestamp < utcnow() - timedelta(days=1)).order_by(Media.timestamp.desc()).all())
-    n = bad = 0
-    for m in rows:
-        f = m.features or {}
-        if n >= limit:
-            break
-        if f.get("collaborators") is not None or f.get("collaborators_unreadable") or f.get("deleted_on_instagram"):
-            continue
-        try:
-            got = client.get(f"{m.ig_media_id}/collaborators").get("data") or []
-        except Exception as e:  # noqa: BLE001 - this information is an extra; the edit is made without it
-            bad += 1
-            if getattr(e, "kind", "") in ("permission", "token", "throttled", "network", "transient") or (bad >= 5 and bad > n):
-                db.commit()
-                raise NoPeople(str(e)[:200]) from e
-            m.features = {**f, "collaborators_unreadable": True}
-            got = None
-        n += 1
-        if got is not None:
-            m.features = {**(m.features or {}), "collaborators": [
-                {"username": c["username"], "status": str(c.get("invite_status") or "").lower()} for c in got if c.get("username")]}
-        if n % 20 == 0:
-            db.commit()
-    db.commit()
-    return n
-
-
-def _accepted(m: Media) -> list[str]:
-    # Instagram's own documentation spells it "Accpeted": anything but pending / declined counts
-    return [c["username"] for c in (m.features or {}).get("collaborators") or [] if c["status"] not in ("pending", "declined")]
-
-
 def brand_of(car: str | None) -> str | None:
     s = (car or "").lower()
     return next((b for b in ACCOUNTS if b in s), None) or next((b for b, pat in BRAND_OF if s and re.search(pat, s)), None)
 
 
-def regulars(rows: list[Media]) -> list[str]:
-    """Partners on at least a quarter of his last 60 Reels that have any partner, the most frequent first."""
-    recent = [p for p in (_accepted(m) for m in sorted(rows, key=lambda m: m.timestamp or datetime.min, reverse=True)) if p][:60]
-    n = Counter(u for p in recent for u in p)
-    return [u for u, k in n.most_common() if k >= 3 and k >= len(recent) / 4]
+def partners(db: Session) -> list[dict]:
+    return [{"username": u, "why": "always"} for u in (settings.get(db, K_PARTNERS) or [])[:MAX_PARTNERS]]
 
 
-def partners(db: Session, m: Media, car: str | None, rows: list[Media]) -> list[dict]:
-    group = dupes.clusters(rows)
-    usual = regulars(rows)
-    out: list[dict] = []
-
-    def add(names, why):
-        for u in names:
-            if len(out) < MAX_PARTNERS and u.lower() not in [x["username"].lower() for x in out]:
-                out.append({"username": u, "why": why})
-    learned = (settings.get(db, K_LEARNED) or {}).get("partners") or {}
-    if car:
-        add(learned.get(car.lower()) or [], "you_added")
-    add(usual[:2], "usual")
-    for o in sorted(rows, key=lambda o: o.id != m.id):
-        if group.get(o.id) == group.get(m.id):
-            add([u for u in _accepted(o) if u not in usual], "same_reel")
-    if car:
-        same = Counter(u for o in rows if (score.car_of(db, o) or {}).get("label", "").lower() == car.lower() for u in _accepted(o))
-        add([u for u, _ in same.most_common(2) if u not in usual], "same_car")
-    add(usual, "usual")
-    return out
-
-
-def people_for(db: Session, m: Media, car: str | None, rows: list[Media], client, acct_id: str) -> tuple[list[dict], list[dict]]:
-    who = partners(db, m, car, rows)
+def people_for(db: Session, m: Media, car: str | None, client, acct_id: str) -> tuple[list[dict], list[dict]]:
+    who = partners(db)
     names = {p["username"].lower() for p in who}
-    tags = tags_for(db, m, car, client, acct_id)
-    have = {t["username"].lower() for t in tags}
-    tags += [{"username": u, "why": "usual"} for u in regulars(rows) if u.lower() not in have]
-    return who, [t for t in tags if t["username"].lower() not in names][:20]
+    return who, [t for t in tags_for(db, m, car, client, acct_id) if t["username"].lower() not in names]
 
 
 def confirmed(db: Session, client, acct_id: str, handle: str, words: tuple[str, ...]) -> bool:
@@ -243,17 +173,26 @@ def waiting() -> list[dict]:
     return [s for s in sides("ready") if not s.get("approved_at")]
 
 
+def worn(rows: list[Media], group: dict[int, int]) -> set[int]:
+    """Takes his followers know too well: any Reel with that take is newer than OLD_DAYS, or he posted it three times already."""
+    now, times = utcnow(), {}
+    for m in rows:
+        times.setdefault(group[m.id], []).append(m.timestamp or now)
+    return {g for g, t in times.items() if len(t) >= 3 or max(t) > now - timedelta(days=OLD_DAYS)}
+
+
 def candidates(db: Session, rows: list[Media]) -> list[Media]:
     """Analysed older Reels, the most watched first, one per take, never one that already became a new edit."""
     from ..crosspost import core as xp
     group = dupes.clusters(rows)
     used = {group.get(s["media_id"]) for s in recut.all_recuts() if s.get("series") in (SERIES, "rescue") and s.get("media_id")}
-    old, now = (utcnow() - timedelta(days=30)).isoformat(), utcnow()
+    used |= worn(rows, group)
+    old = (utcnow() - timedelta(days=30)).isoformat()
     out = []
     for m in rows:
         f = m.features or {}
         if (not f.get("moments") or not xp.is_reel(m) or xp.deleted(m) or m.is_trial or (m.audio_type or "").upper() == "MUSIC"
-                or group.get(m.id) in used or (m.timestamp or now) > now - timedelta(days=OLD_DAYS)
+                or group.get(m.id) in used
                 or (f.get("daily_refused") or {}).get("at", "") > old):
             continue
         out.append(m)
@@ -283,9 +222,7 @@ def make(db: Session, m: Media, rows: list[Media], *, client=None, acct_id: str 
     car = (score.car_of(db, m) or {}).get("label")
     used = {_plain((x.caption or "").strip().split("\n")[0]) for x in rows if x.caption} | {_plain(s.get("title") or "") for s in sides()}
     line, cap = caption(db, m, car, clips[0]["kind"], used)
-    if client is not None and (m.features or {}).get("collaborators") is None:
-        read_partners(db, client, only=[m])
-    people, tags = people_for(db, m, car, rows, client, acct_id)
+    people, tags = people_for(db, m, car, client, acct_id)
     db.commit()                                                  # looked-up accounts are kept; no write lock during the checks
     side = {"id": rid, "series": SERIES, "target": "instagram", "car": car, "media_id": m.id,
             "created_at": utcnow().isoformat(timespec="microseconds"), "file": str(out), "width": width, "height": height,
@@ -306,24 +243,23 @@ def make(db: Session, m: Media, rows: list[Media], *, client=None, acct_id: str 
 
 def run(db: Session, *, client=None, acct_id: str = "", width: int = 1080, height: int = 1920) -> dict:
     """The studio_daily job: keep a week of finished Reels waiting for him."""
-    note = None
-    if client is not None:
-        try:
-            read_partners(db, client)
-        except NoPeople as e:
-            note = f"Collab partners could not be read: {e}"
-    want = min(PER_RUN, KEEP - len(waiting()))
     made, refused = [], 0
+    dupes.index_missing(db, 200)
     rows = dupes._library(db)
-    for s in waiting():                                           # names learned since then also reach the ones already waiting
+    group = dupes.clusters(rows)
+    old_takes = worn(rows, group)
+    for s in waiting():                                           # a change of the names also reaches the ones already waiting
         m = db.get(Media, s["media_id"])
+        if m is not None and group.get(m.id) in old_takes:        # found out after it was made: he never has to see it
+            recut.discard(s["id"])
+            activity.log(db, "editor", f"Daily Reel dropped: {s['title']}", "ok", result="the same footage was posted recently or three times")
+            continue
         if client is None or m is None:
-            break
-        if (m.features or {}).get("collaborators") is None and note is None:
-            read_partners(db, client, only=[m])
-        s["collaborators"], s["user_tags"] = people_for(db, m, s.get("car"), rows, client, acct_id)
+            continue
+        s["collaborators"], s["user_tags"] = people_for(db, m, s.get("car"), client, acct_id)
         recut.save(s)
     db.commit()
+    want = min(PER_RUN, KEEP - len(waiting()))
     pool = candidates(db, rows) if want > 0 else []
     while pool and len(made) < want and refused < 8:
         last = [s.get("car") for s in sides()[-2:]]
@@ -343,7 +279,7 @@ def run(db: Session, *, client=None, acct_id: str = "", width: int = 1080, heigh
     if waiting():
         activity.notify(db, "daily_reel", "فيديو اليوم جاهز لموافقتك", waiting()[0]["title"], dedupe_key=f"daily_reel:{day}")
         db.commit()
-    return {"made": len(made), "refused": refused, "waiting": len(waiting()), "note": note}
+    return {"made": len(made), "refused": refused, "waiting": len(waiting())}
 
 
 # --------------------------------------------------------------------------- approve -> Instagram
@@ -403,15 +339,12 @@ def approve(db: Session, rid: str, *, caption: str, collaborators: list[str], us
     db.add(item)
     db.flush()
     enqueue(db, "publish_execute", {}, priority=6, dedupe_key=f"publish_execute:{item.id}", run_after=when, trigger="owner")
-    # what he changed is what he wants next time for this brand / car
+    # what he changed in the tags is what he wants next time for this brand
     learned = dict(settings.get(db, K_LEARNED) or {})
     brand, before = brand_of(side.get("car")), {t["username"].lower() for t in side["user_tags"]}
     if brand and {t.lower() for t in tags} != before:
         own = {h.lower() for h in HANDLE.findall(text)} | set(FIXED)
         learned["tags"] = {**(learned.get("tags") or {}), brand: [t for t in tags if t.lower() not in own]}
-    new = [p for p in people if p.lower() not in {c["username"].lower() for c in side["collaborators"]}]
-    if side.get("car") and new:
-        learned["partners"] = {**(learned.get("partners") or {}), side["car"].lower(): new}
     settings.set_(db, K_LEARNED, learned)
     side.update(caption=text, title=text.split("\n")[0][:100], approved_at=utcnow().isoformat(timespec="microseconds"),
                 goes_up_at=when.isoformat(timespec="minutes"), publish_item_id=item.id, error=None,
