@@ -1,4 +1,4 @@
-"""The multi-agent operating system: 24 specialised agents with enforced boundaries.
+"""The multi-agent operating system: specialised agents with enforced boundaries.
 
 An agent is a named principal that owns a set of job kinds (its *tools*), a set of policy
 actions it may request, a daily AI budget, retry rules and execution limits. The scheduler
@@ -33,6 +33,24 @@ def _a(key, title, resp, jobs, actions=(), budget=0.25, runtime=600, ai=False) -
 AGENTS: dict[str, AgentSpec] = {a.key: a for a in [
     _a("chief_of_staff", "AI Chief of Staff", "Coordinates agents, prioritises the queue, avoids duplicate work, builds the daily brief and decides what needs the owner.",
        ["daily_brief", "coordinate"], ["recommend", "generate_reports"], 0.30, ai=True),
+    _a("central_ai", "Central AI", "Talks with the owner, understands the task, plans it, gives it to the employees, checks the results and reviews every day.",
+       ["office_chat", "office_missions", "office_day"], ["recommend"], 1.50, runtime=900, ai=True),
+    _a("chief_executive", "Executive Director", "Checks what each employee really produced, repairs failures, gives idle time to useful work, hires for proven gaps.",
+       ["office_direct"], ["recommend", "recover_jobs"], 0.0),
+    _a("success_analyst", "Success Analyst", "Measures over the whole library which traits go with more or fewer views, and keeps the clear ones in memory.",
+       ["office_library"], ["read_analytics", "recommend"], 0.0),
+    _a("memory_keeper", "Memory Keeper", "Turns the owner's approvals, rejections and edits into lasting knowledge that the other employees use.",
+       ["office_learn"], ["recommend"], 0.0),
+    _a("market_scout", "Market Scout", "Finds similar accounts through the people he works with, and the popular car videos on YouTube per country.",
+       ["office_market"], ["monitor_trends", "read_analytics"], 0.0),
+    _a("content_planner", "Content Planner", "Proposes what to film next, each idea from a number: audience requests, his winning cars, posts that exploded elsewhere.",
+       ["office_ideas"], ["recommend"], 0.0),
+    _a("partnerships", "Partnerships Manager", "Prepares sponsor offers with his real numbers. The owner sends them; the app never does.",
+       ["office_partners"], ["recommend"], 0.0),
+    _a("operations", "Approvals Office", "Has two colleagues check every proposal before it reaches the owner, and carries out what he approved.",
+       ["office_review"], ["recommend"], 0.0),
+    _a("staff", "Hired Specialists", "Runs the specialists the company hired for itself, each with its own mission, tools, rhythm and budget.",
+       ["office_staff"], ["recommend"], 0.40, runtime=900, ai=True),
     _a("growth_director", "Growth Director", "Maintains the versioned strategy and 7/14/30/90-day plans from measured evidence.",
        ["strategy_review", "plan_generate"], ["update_draft_strategy", "recommend"], 0.40, ai=True),
     _a("account_auditor", "Instagram Account Auditor", "Historical discovery, incremental media sync, new-post detection, account snapshots.",

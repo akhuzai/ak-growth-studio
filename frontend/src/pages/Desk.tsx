@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, Plus, X } from "lucide-react";
 import { fmt, post, useApi } from "../api";
+import { ProposalCard } from "../components/Proposal";
 import { Loading } from "../components/ui";
 import { useI18n } from "../i18n";
 
@@ -42,6 +43,9 @@ function People({ label, value, onChange, max }: { label: string; value: string[
 export default function Desk() {
   const { t, lang } = useI18n();
   const { data, loading, error, reload } = useApi<any>("/api/studio/desk", [], 20000);
+  const box = useApi<any>("/api/office/inbox", [], 20000);
+  const props: any[] = (box.data?.items || []).filter((x: any) => x.reviews);
+  const links: any[] = (box.data?.items || []).filter((x: any) => x.kind === "link");
   const [sel, setSel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [arm, setArm] = useState<string | null>(null);
@@ -87,6 +91,7 @@ export default function Desk() {
   };
   const approve = () => (ig ? call(`daily/${cur.id}/approve`, { caption: cap, collaborators: collab, user_tags: tags }, cur.id) : call(`recuts/${cur.id}/approve`, {}, cur.id));
   const discard = (id: string, next?: string) => (arm === id ? call(`recuts/${id}/discard`, {}, next) : setArm(id));
+  const WHY: [string, string][] = [["clip", "The clip"], ["caption", "The caption"], ["car", "The car"], ["duplicate", "Repeated"], ["quality", "The quality"]];
 
   if (loading && !data) return <Loading />;
   if (!data) return <div className="p-8 text-center text-muted">{error}</div>;
@@ -122,7 +127,13 @@ export default function Desk() {
             <button disabled={busy} onClick={approve} className="approve mt-7 h-[60px] w-full max-w-[430px] rounded-[20px] text-[19px] font-bold disabled:opacity-60">{t("Approve")}</button>
             {ig && collab.length > 0 && <p className="mt-2 text-[12.5px] text-muted">{t("The Collab invites go out when it is posted.")}</p>}
             <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-[14px]">
-              <button disabled={busy} onClick={() => discard(cur.id, cur.id)} className={arm === cur.id ? "text-bad" : "text-muted hover:text-fg"}>{arm === cur.id ? t("Press again to delete this edit") : t("Not this one")}</button>
+              {arm === cur.id ? (
+                <div className="flex w-full flex-wrap items-center gap-2" role="group" aria-label={t("What is wrong with it?")}>
+                  <span className="w-full text-[13px] text-muted">{t("What is wrong with it? The editors learn from your answer.")}</span>
+                  {WHY.map(([k, l]) => <button key={k} disabled={busy} onClick={() => call(`recuts/${cur.id}/discard`, { reason: k }, cur.id)} className="h-10 rounded-full bg-surface2 px-4 text-[13.5px]">{t(l)}</button>)}
+                  <button onClick={() => setArm(null)} className="h-10 px-3 text-[13.5px] text-muted hover:text-fg">{t("Back")}</button>
+                </div>
+              ) : <button disabled={busy} onClick={() => setArm(cur.id)} className="text-muted hover:text-fg">{t("Not this one")}</button>}
               {cur.original?.permalink && (
                 <a href={cur.original.permalink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-muted hover:text-fg">
                   {t("Made from a Reel with {n} views").replace("{n}", fmt(cur.original.instagram_views))}<ExternalLink size={14} /></a>
@@ -144,8 +155,16 @@ export default function Desk() {
         </section>
       ) : (
         <section className="flex min-h-[40vh] flex-col justify-center">
-          <h1 className="text-[32px] font-semibold tracking-[-0.02em] md:text-[46px]">{t("Nothing waits for you")}</h1>
+          <h1 className="text-[32px] font-semibold tracking-[-0.02em] md:text-[46px]">{props.length ? t("No video waits for you") : t("Nothing waits for you")}</h1>
           <p className="mt-3 text-[15px] text-muted">{t("The next edits are being made from your Reels.")}</p>
+        </section>
+      )}
+
+      {(props.length > 0 || links.length > 0) && (
+        <section className="mt-12">
+          <h2 className="mb-3 text-[17px] font-semibold">{t("Other decisions")}</h2>
+          <div className="grid items-start gap-4 md:grid-cols-2">{props.map((p) => <ProposalCard key={p.id} p={p} onDone={box.reload} />)}</div>
+          {links.length > 0 && <ul className="mt-4 space-y-2 text-[14px]">{links.map((l) => <li key={l.id} dir="auto"><a href={`#${l.to}`} className="underline underline-offset-4">{l.title}</a></li>)}</ul>}
         </section>
       )}
 

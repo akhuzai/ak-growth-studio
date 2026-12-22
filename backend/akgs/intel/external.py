@@ -66,8 +66,9 @@ def parse_feed(raw: bytes) -> list[dict]:
         title = (get("title").text or "").strip() if get("title") is not None else ""
         link_el = get("link")
         link = (link_el.get("href") or link_el.text) if link_el is not None else None
-        pub = get("pubDate") or get("published") or get("updated")
-        desc = get("description") or get("summary")
+        first = lambda *names: next((e for e in map(get, names) if e is not None), None)  # noqa: E731 - an element without children is falsy
+        pub = first("pubDate", "published", "updated")
+        desc = first("description", "summary")
         items.append({"title": title[:500], "url": (link or "").strip() or None, "published": _date(pub.text if pub is not None else None),
                       "summary": re.sub("<[^>]+>", "", (desc.text or "") if desc is not None else "")[:600]})
     return items
@@ -198,6 +199,7 @@ def competitors_refresh(db: Session) -> dict:
     if not acct or acct.login_type != "facebook":
         set_cap(db, "business_discovery", "unavailable", "Requires Instagram API with Facebook Login")
         return {"skipped": "business discovery unavailable"}
+    from ..office.research import outliers
     client = client_for(db, acct)
     done = 0
     for c in db.query(Competitor).all():
@@ -225,6 +227,7 @@ def competitors_refresh(db: Session) -> dict:
                   "posts_per_week": round(len(media) / days * 7, 1) if days else None,
                   "reels_share": round(len(reels) / len(media), 2) if media else None,
                   "median_visible_likes": sorted(likes)[len(likes) // 2] if likes else None,
+                  "outliers": outliers(media),
                   "top_hashtags": sorted(tags, key=lambda k: -tags[k])[:10], "sample_size": len(media),
                   "source": "Instagram Business Discovery API (public professional accounts only)"}
         c.status, c.last_checked = "ok", utcnow()

@@ -111,6 +111,8 @@ def approve(db: Session, rid: str) -> dict:
     if side.get("status") != "ready":
         raise ValueError("only an edit that passed every check can be approved")
     side.update(approved_at=utcnow().isoformat(timespec="microseconds"), tries=0, error=None)
+    from ..office import memory
+    memory.decide(db, "video", rid, "approved", features=memory.features_of(side))
     activity.log(db, "editor", f"Owner approved: {side['title']}", "ok", evidence={"recut": rid})
     return recut.save(side)
 

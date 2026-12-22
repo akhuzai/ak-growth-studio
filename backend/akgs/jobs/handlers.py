@@ -582,8 +582,10 @@ def h_experiments(ctx: JobContext):
 
 @handler("ideas_generate")
 def h_ideas(ctx: JobContext):
+    """The old template engine wrote hundreds of empty lines; ideas come from office_ideas now, each with its number."""
     ctx.require("recommend")
-    return plan.ideas_generate(ctx.db)
+    enqueue(ctx.db, "office_ideas", {}, priority=3, dedupe_key="sched:office_ideas")
+    return {"moved_to": "office_ideas"}
 
 
 @handler("series_engine")
@@ -600,9 +602,9 @@ def h_daily(ctx: JobContext):
 
 @handler("coordinate")
 def h_coordinate(ctx: JobContext):
-    """Chief of Staff: dedupe stuck work and surface what needs attention."""
-    stuck = ctx.db.query(Job).filter(Job.status == "queued", Job.attempts >= 3).count()
-    return {"stuck": stuck}
+    """Kept for old queue rows: the executive director does this now, every half hour."""
+    from ..office import director
+    return director.round_(ctx.db)
 
 
 @handler("trends_refresh")
@@ -840,7 +842,109 @@ def h_studio_daily(ctx: JobContext):
         client = client_for(ctx.db, acct) if acct else None
     except GraphError:                       # reconnect needed: edits are still made, names come next time
         client = None
-    return daily.run(ctx.db, client=client, acct_id=acct.ig_user_id if acct else "")
+    return daily.run(ctx.db, media_id=ctx.payload.get("media_id"), client=client, acct_id=acct.ig_user_id if acct else "")
+
+
+# --------------------------------------------------------------------------- the office (office/)
+def _office_client(ctx: JobContext):
+    from ..ig.account import active_account, client_for
+    acct = active_account(ctx.db)
+    try:
+        return (client_for(ctx.db, acct) if acct else None), (acct.ig_user_id if acct else "")
+    except GraphError:
+        return None, ""
+
+
+@handler("office_chat")
+def h_office_chat(ctx: JobContext):
+    ctx.require("recommend")
+    from ..office import brain
+    r = brain.answer(ctx.db, int(ctx.payload["q"]), int(ctx.payload["a"]))
+    ctx.add_cost(float(r.get("cost") or 0))
+    return r
+
+
+@handler("office_missions")
+def h_office_missions(ctx: JobContext):
+    ctx.require("recommend")
+    from ..office import brain
+    return brain.missions_tick(ctx.db)
+
+
+@handler("office_day")
+def h_office_day(ctx: JobContext):
+    ctx.require("recommend")
+    from ..office import brain
+    r = brain.day_review(ctx.db)
+    ctx.add_cost(float((r or {}).get("cost") or 0))
+    return r or {"skipped": "not the end of the day yet, or already done"}
+
+
+@handler("office_staff")
+def h_office_staff(ctx: JobContext):
+    ctx.require("recommend")
+    from ..office import brain
+    r = brain.staff_tick(ctx.db)
+    ctx.add_cost(float(r.get("cost") or 0))
+    return r
+
+
+@handler("office_direct")
+def h_office_direct(ctx: JobContext):
+    ctx.require("recover_jobs")
+    from ..office import director
+    return director.round_(ctx.db)
+
+
+@handler("office_learn")
+def h_office_learn(ctx: JobContext):
+    ctx.require("recommend")
+    from ..office import memory
+    return memory.learn(ctx.db)
+
+
+@handler("office_library")
+def h_office_library(ctx: JobContext):
+    ctx.require("read_analytics")
+    from ..office import research
+    return research.why(ctx.db)
+
+
+@handler("office_market")
+def h_office_market(ctx: JobContext):
+    ctx.require("monitor_trends")
+    from ..office import research
+    client, uid = _office_client(ctx)
+    r = research.market(ctx.db, client, uid)
+    if (r.get("accounts") or {}).get("added"):
+        enqueue(ctx.db, "competitors_refresh", {}, priority=4, dedupe_key="sched:competitors_refresh")
+    enqueue(ctx.db, "trends_refresh", {}, priority=3, dedupe_key="sched:trends_refresh")
+    return r
+
+
+@handler("office_ideas")
+def h_office_ideas(ctx: JobContext):
+    ctx.require("recommend")
+    from ..office import research
+    from ..office.models import Proposal, ensure
+    ensure(ctx.db)
+    cleaned = research.clean_ideas(ctx.db)
+    open_ = ctx.db.query(Proposal).filter(Proposal.kind == "idea", Proposal.status.in_(("new", "pending"))).count()
+    return {"proposed": research.content_ideas(ctx.db, room=max(0, 4 - open_)), "waiting": open_, "blocked": cleaned}
+
+
+@handler("office_partners")
+def h_office_partners(ctx: JobContext):
+    ctx.require("recommend")
+    from ..office import research
+    return {"proposed": research.partner_offers(ctx.db)}
+
+
+@handler("office_review")
+def h_office_review(ctx: JobContext):
+    ctx.require("recommend")
+    from ..office import inbox
+    return inbox.review_new(ctx.db)
 
 
 @handler("studio_publish")

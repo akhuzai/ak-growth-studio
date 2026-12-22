@@ -214,6 +214,17 @@ DEFAULT_SCHEDULES = [
     ("studio_rescue", "studio_rescue", 6 * 3600, 2),   # video editor: new edits of Reels whose Short got no views (max 4/day)
     ("studio_queue", "studio_queue", 10 * 60, 4),      # YouTube edits go up at the next free time
     ("studio_daily", "studio_daily", 3 * 3600, 3),     # one Reel a day for Instagram, waiting for his approval
+    # the office (office/): director, memory, research, proposals, hired specialists
+    ("office_direct", "office_direct", 30 * 60, 6),
+    ("office_missions", "office_missions", 2 * 60, 7),
+    ("office_review", "office_review", 10 * 60, 5),
+    ("office_learn", "office_learn", 6 * 3600, 3),
+    ("office_library", "office_library", 24 * 3600, 3),
+    ("office_market", "office_market", 24 * 3600, 3),
+    ("office_ideas", "office_ideas", 12 * 3600, 3),
+    ("office_partners", "office_partners", 24 * 3600, 2),
+    ("office_staff", "office_staff", 60 * 60, 3),
+    ("office_day", "office_day", 30 * 60, 4),          # does its work once, after 21:00 Bahrain
     ("monthly_report", "report_generate", 30 * 24 * 3600, 1),
 ]
 

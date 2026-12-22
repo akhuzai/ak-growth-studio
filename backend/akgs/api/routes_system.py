@@ -585,7 +585,8 @@ async def activity_stream(request: Request, after: int = 0):
 def agents(db: Session = Depends(get_db)):
     since = utcnow() - timedelta(days=1)
     stats = {a: (c, cost) for a, c, cost in db.query(Job.agent, func.count(), func.sum(Job.cost_usd)).filter(Job.created_at >= since).group_by(Job.agent)}
-    status = {(a, s): c for a, s, c in db.query(Job.agent, Job.status, func.count()).group_by(Job.agent, Job.status)}
+    # failures of the last day only: an old, repaired fault must not look like a new one
+    status = {(a, s): c for a, s, c in db.query(Job.agent, Job.status, func.count()).filter((Job.status != "failed") | (Job.finished_at >= since)).group_by(Job.agent, Job.status)}
     out = []
     for k, sp in AGENTS.items():
         last = db.query(ActivityLog).filter_by(agent=k).order_by(ActivityLog.id.desc()).first()

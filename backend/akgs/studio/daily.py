@@ -152,9 +152,11 @@ def caption(db: Session, m: Media, car: str | None, kind: str, used: set[str]) -
     groups += ["car"] if car else []
     groups += ["sound"] if kind in ("rev", "flyby", "highlight") else []
     groups = [groups[(m.id + i) % len(groups)] for i in range(len(groups))] + ["any"]
+    from ..office import memory
+    mine = [x for x in memory.own_lines(db) if "{c}" in x][:6]    # lines he wrote himself come before ours
     options = []
     for g in groups:
-        ls = [x.format(c=car or "") for x in LINES[g]]
+        ls = [x.format(c=car or "") for x in (*mine, *LINES[g]) if car or "{c}" not in x]
         options += ls[m.id % len(ls):] + ls[:m.id % len(ls)]
     line = next((x for x in options if _plain(x) not in used), options[0])
     cam = re.search(r"insta360\s?x\d", m.caption or "", re.I)
@@ -196,7 +198,15 @@ def candidates(db: Session, rows: list[Media]) -> list[Media]:
                 or (f.get("daily_refused") or {}).get("at", "") > old):
             continue
         out.append(m)
-    out.sort(key=lambda m: -(score.views(db, m) or 0))
+    from ..office import memory
+    liked: dict = {}                                              # his approvals and rejections move a car up or down the list
+
+    def rank(m: Media) -> float:
+        b = brand_of((score.car_of(db, m) or {}).get("label"))
+        if b not in liked:
+            liked[b] = memory.weight(db, b, None)
+        return -(score.views(db, m) or 0) * liked[b]
+    out.sort(key=rank)
     seen: set = set()
     return [m for m in out if not (group[m.id] in seen or seen.add(group[m.id]))]
 
@@ -241,7 +251,7 @@ def make(db: Session, m: Media, rows: list[Media], *, client=None, acct_id: str 
     return side
 
 
-def run(db: Session, *, client=None, acct_id: str = "", width: int = 1080, height: int = 1920) -> dict:
+def run(db: Session, *, media_id: int | None = None, client=None, acct_id: str = "", width: int = 1080, height: int = 1920) -> dict:
     """The studio_daily job: keep a week of finished Reels waiting for him."""
     made, refused = [], 0
     dupes.index_missing(db, 200)
@@ -260,6 +270,20 @@ def run(db: Session, *, client=None, acct_id: str = "", width: int = 1080, heigh
         recut.save(s)
     db.commit()
     want = min(PER_RUN, KEEP - len(waiting()))
+    if media_id is not None:                                      # he (or an employee) asked for this Reel by name
+        m = db.get(Media, int(media_id))
+        if m is None:
+            raise ValueError("no such Reel")
+        if group.get(m.id) in old_takes:
+            return {"made": 0, "refused": 1, "reason": "his followers saw this footage in the last 90 days, or three times already"}
+        if any(s.get("media_id") == m.id for s in sides()):
+            return {"made": 0, "refused": 1, "reason": "this Reel already has a new edit"}
+        try:
+            s = make(db, m, rows, client=client, acct_id=acct_id, width=width, height=height)
+        except rescue.Refused as e:
+            return {"made": 0, "refused": 1, "reason": str(e)[:200]}
+        db.commit()
+        return {"made": 1, "refused": 0, "title": s["title"], "ready": s["status"] == "ready"}
     pool = candidates(db, rows) if want > 0 else []
     while pool and len(made) < want and refused < 8:
         last = [s.get("car") for s in sides()[-2:]]
@@ -346,6 +370,12 @@ def approve(db: Session, rid: str, *, caption: str, collaborators: list[str], us
         own = {h.lower() for h in HANDLE.findall(text)} | set(FIXED)
         learned["tags"] = {**(learned.get("tags") or {}), brand: [t for t in tags if t.lower() not in own]}
     settings.set_(db, K_LEARNED, learned)
+    from ..office import memory
+    was, now_ = side["caption"].strip(), text
+    changes = {"line": {"from": was.split("\n")[0], "to": text.split("\n")[0]}} if was.split("\n")[0] != text.split("\n")[0] else {"caption": True} if was != now_ else {}
+    if {t.lower() for t in tags} != before:
+        changes["tags"] = tags
+    memory.decide(db, "video", rid, "edited" if changes else "approved", features=memory.features_of(side), changes=changes)
     side.update(caption=text, title=text.split("\n")[0][:100], approved_at=utcnow().isoformat(timespec="microseconds"),
                 goes_up_at=when.isoformat(timespec="minutes"), publish_item_id=item.id, error=None,
                 collaborators=[{"username": p, "why": "approved"} for p in people], user_tags=[{"username": t, "why": "approved"} for t in tags])

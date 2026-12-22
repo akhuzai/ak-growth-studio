@@ -19,7 +19,7 @@ const pages = {
   editor: P(() => import("./pages/Editor")), captions: P(() => import("./pages/Captions")), dna: P(() => import("./pages/Dna")),
   calendar: P(() => import("./pages/Calendar")), trial: P(() => import("./pages/TrialReels")),
   comments: P(() => import("./pages/Comments")), crosspost: P(() => import("./pages/CrossPost")), brain: P(() => import("./pages/Brain")), audience: P(() => import("./pages/Audience")), requests: P(() => import("./pages/Requests")),
-  voice: P(() => import("./pages/Voice")), chat: P(() => import("./pages/Chat")), trends: P(() => import("./pages/Trends")),
+  voice: P(() => import("./pages/Voice")), assistant: P(() => import("./pages/Assistant")), company: P(() => import("./pages/Company")), trends: P(() => import("./pages/Trends")),
   competitors: P(() => import("./pages/Competitors")), experiments: P(() => import("./pages/Experiments")),
   planner: P(() => import("./pages/Planner")), sponsors: P(() => import("./pages/Sponsors")), reports: P(() => import("./pages/Reports")),
   activity: P(() => import("./pages/ActivityPage")), agents: P(() => import("./pages/Agents")), health: P(() => import("./pages/Health")),
@@ -34,6 +34,9 @@ type Place = { key: string; label: string; icon: any; items: NavItem[] };
 const NAV: Place[] = [
   { key: "desk", label: "Approvals", icon: BadgeCheck, items: [
     { to: "/", label: "Approvals", icon: BadgeCheck, page: "desk", hint: "watch, approve, done" }] },
+  { key: "assistant", label: "Assistant", icon: Sparkles, items: [
+    { to: "/assistant", label: "Assistant", icon: Sparkles, page: "assistant", hint: "tell it what you want, by text or voice" },
+    { to: "/company", label: "Company", icon: Building2, page: "company", hint: "employees, memory, market, log" }] },
   { key: "videos", label: "Videos", icon: Film, items: [
     { to: "/reels", label: "Reels", icon: Film, page: "reels", hint: "hook, skip rate, watch time" },
     { to: "/crosspost", label: "YouTube", icon: Repeat2, page: "crosspost", hint: "Instagram to YouTube and TikTok" },
@@ -60,8 +63,7 @@ const NAV: Place[] = [
     { to: "/trends", label: "Trends", icon: TrendingUp, page: "trends" },
     { to: "/competitors", label: "Competitors", icon: Target, page: "competitors" },
     { to: "/experiments", label: "Experiments", icon: FlaskConical, page: "experiments" },
-    { to: "/reports", label: "Reports", icon: ClipboardList, page: "reports" },
-    { to: "/chat", label: "AI chat", icon: Sparkles, page: "chat" }] },
+    { to: "/reports", label: "Reports", icon: ClipboardList, page: "reports" }] },
   { key: "engine", label: "Engine room", icon: Gauge, items: [
     { to: "/live", label: "Live", icon: Activity, page: "live", hint: "rings, speed, live log" },
     { to: "/today", label: "Today", icon: Home, page: "today", hint: "what to do today" },
@@ -79,7 +81,8 @@ const NAV: Place[] = [
 const ALL = NAV.flatMap((g) => g.items);
 // The side list (owner, 22 Dec: "the important things there, so I don't go looking"): what he opens daily, one press away.
 const SIDE: { to: string; label: string; icon: any }[] = [
-  { to: "/", label: "Approvals", icon: BadgeCheck }, { to: "/dev", label: "App updates", icon: Download },
+  { to: "/", label: "Approvals", icon: BadgeCheck }, { to: "/assistant", label: "Assistant", icon: Sparkles },
+  { to: "/company", label: "Company", icon: Building2 }, { to: "/dev", label: "App updates", icon: Download },
   { to: "/live", label: "Live", icon: Activity }, { to: "/comments", label: "Comments", icon: MessageCircle },
   { to: "/reels", label: "Videos", icon: Film }, { to: "/crosspost", label: "YouTube", icon: Repeat2 },
   { to: "/analytics", label: "Numbers", icon: BarChart3 }, { to: "/automation", label: "Automation", icon: Settings },
@@ -100,13 +103,15 @@ function Shell({ mode, onLogout, appName = "AK Growth Studio" }: { mode: string;
   const place = NAV.find((g) => g.items.some((i) => i.to === loc.pathname)) || null;
   const desk = useApi<any>("/api/studio/desk", [], 60000);
   const count = (desk.data?.waiting?.length || 0) + (desk.data?.daily?.length || 0);
+  const box = useApi<any>("/api/office/inbox", [loc.pathname], 30000);
+  const team = useApi<any>("/api/office/company", [], 120000);
   const dev = useApi<any>("/api/dev/status", [], 30000);      // answers on his computer only
   const updates = dev.data?.pending?.length || 0;
   const stats = useApi<any>("/api/comments/stats", [], 30000);
   const health = useApi<any>("/api/health", [], 60000);
   // red number = something there needs him to look or decide; no number = nothing to do
   const needs: Record<string, number> = {
-    "/": count, "/dev": updates, "/comments": stats.data?.needs_attention || 0, "/crosspost": desk.data?.youtube_needs_you || 0,
+    "/": count + (box.data?.counts?.proposals || 0), "/company": (team.data?.team || []).filter((x: any) => x.status === "failing").length, "/dev": updates, "/comments": stats.data?.needs_attention || 0, "/crosspost": desk.data?.youtube_needs_you || 0,
     "/live": health.data?.verified_problems?.length || 0, "/automation": status.data && !status.data.autopilot ? 1 : 0,
   };
   const tab = useRef<HTMLAnchorElement>(null);
@@ -173,6 +178,7 @@ function Shell({ mode, onLogout, appName = "AK Growth Studio" }: { mode: string;
           <ErrorBoundary resetKey={loc.pathname}><Suspense fallback={<Loading />}>
             <Routes>
               {ALL.map((i) => { const C = pages[i.page]; return <Route key={i.to} path={i.to} element={<C />} />; })}
+              <Route path="/chat" element={<Navigate to="/assistant" replace />} />
               <Route path="/notifications" element={<pages.notifications />} />
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>

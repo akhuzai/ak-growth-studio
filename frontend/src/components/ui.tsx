@@ -217,7 +217,10 @@ export function Field({ label, hint, children }: { label: ReactNode; hint?: Reac
 
 export function Copy({ text }: { text: string }) {
   const [ok, setOk] = useState(false);
-  return <Button small onClick={async () => { await navigator.clipboard.writeText(text); setOk(true); setTimeout(() => setOk(false), 1500); }}>{ok ? "Copied" : "Copy"}</Button>;
+  const { t } = useI18n();
+  return <Button small onClick={async () => { try { await navigator.clipboard.writeText(text); } catch {
+    const a = document.createElement("textarea"); a.value = text; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove();
+  } setOk(true); setTimeout(() => setOk(false), 1500); }}>{t(ok ? "Copied" : "Copy")}</Button>;
 }
 
 export function JsonView({ value }: { value: unknown }) {

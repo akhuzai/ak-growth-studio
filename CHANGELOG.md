@@ -1,6 +1,16 @@
 # Changelog
 
 
+## 2026-12-22 - The company and the central AI
+- **Central AI** (`office/brain.py`, page Assistant, text and voice): reads real data, starts employees through 19 tools, remembers, follows a task until it is
+  finished and reports back. Works with any provider routed to `chat`. Runs as background jobs, so no page has to stay open. It cannot publish, message or change settings.
+- **Approvals center** (`office/inbox.py`): every proposal is checked by quality_assurance and brand_voice first; approve / edit / reject with a reason; approval carries it out.
+- **Memory** (`office/memory.py`): his rules, his decisions (including the reason of a "no") and measured facts. They change which car comes next and how the caption starts.
+- **Research** (`office/research.py`): why Reels win (bootstrap interval), similar accounts, YouTube chart, ideas with a number behind each, sponsor offers with real numbers.
+- **Director** (`office/director.py`): every 30 min measures real output, retries failed reads once, moves capacity, hires specialists for proven gaps (max 6), lets go after 10 useless rounds.
+- **Day review** after 21:00 Bahrain. Failures on the Agents page are now the last 24 hours only. `studio.auto_publish_recuts` switched off on his Mac: YouTube edits wait for him too.
+- Fixed: RSS items lost their date and summary; old template ideas are dismissed.
+
 ## 2026-12-22 - A Reel a day, YouTube by itself, new look "Titanium"
 - **Daily Instagram Reel** (`studio/daily.py`, job `studio_daily`): a week of finished new edits of his own older footage. Clean picture,
   original sound, caption in his format, his fixed tags, maker / Bahrain dealer tags only after Instagram confirmed the account, Collab

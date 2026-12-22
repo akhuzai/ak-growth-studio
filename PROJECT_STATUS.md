@@ -1,6 +1,8 @@
 # Project status — 2026-11-28
 
 ## Now (2026-12-22)
+`akgs/office/` (central AI, director, memory, approvals, research) is built and tested with a mocked AI; it reaches the Mac through the Developer page. Newest owner rule: nothing is published, sent or changed without his approval, YouTube edits included.
+
 Daily Instagram Reel, automatic YouTube line, duplicate detection and the "Titanium" interface are built and tested; they reach the Mac through
 the Developer page (one approval). Owner's rules: Instagram = real footage only and his approval for every video; YouTube = everything, by
 itself; text only in the first seconds. Photo tags on old posts are not available from the API, so only caption credits are learned.

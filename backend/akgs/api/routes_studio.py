@@ -226,12 +226,20 @@ def publish(rid: str, db: Session = Depends(get_db)):
     return out
 
 
+class DiscardBody(BaseModel):
+    reason: str | None = None
+
+
 @router.post("/recuts/{rid}/discard")
-def discard(rid: str):
+def discard(rid: str, body: DiscardBody | None = None, db: Session = Depends(get_db)):
+    """His "not this one". The reason is what the editors learn from."""
+    from ..office import memory
     try:
-        return _public(recut.discard(rid))
+        side = recut.discard(rid)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    memory.decide(db, "video", rid, "rejected", features=memory.features_of(side), note=body.reason if body else None)
+    return _public(side)
 
 
 @router.post("/settings")

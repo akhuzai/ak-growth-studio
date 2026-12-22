@@ -10,7 +10,7 @@ export default function Agents() {
   const jobs = useApi<any[]>("/api/jobs?limit=150", [], 10000);
   const sch = useApi<any[]>("/api/schedules");
   return (
-    <Page title={t("Agent Management")} subtitle="24 specialised agents. Each owns allowlisted tools (job kinds) and policy actions enforced by the backend; routine work is deterministic, AI only where reasoning is needed.">
+    <Page title={t("Agent Management")} subtitle={`${ag.data?.length ?? ""} specialised agents. Each owns allowlisted tools (job kinds) and policy actions enforced by the backend; routine work is deterministic, AI only where reasoning is needed.`}>
       <Tabs tabs={[{ key: "agents", label: "Agents" }, { key: "jobs", label: "Job queue" }, { key: "schedules", label: "Schedules" }]} value={tab} onChange={setTab} />
       {tab === "agents" && (ag.loading ? <Loading /> : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -20,7 +20,7 @@ export default function Agents() {
                 <div className="text-muted">{a.responsibilities}</div>
                 <div><b>Tools:</b> {a.tools.join(", ")}</div>
                 <div><b>Allowed actions:</b> {a.allowed_actions.join(", ") || "none (read/compute only)"}</div>
-                <div className="flex flex-wrap gap-1"><Badge>{a.jobs_24h} jobs 24h</Badge><Badge>${a.cost_24h} 24h</Badge>{a.queued > 0 && <Badge tone="accent">{a.queued} queued</Badge>}{a.running > 0 && <Badge tone="accent">{a.running} running</Badge>}{a.failed > 0 && <Badge tone="bad">{a.failed} failed</Badge>}</div>
+                <div className="flex flex-wrap gap-1"><Badge>{a.jobs_24h} jobs 24h</Badge><Badge>${a.cost_24h} 24h</Badge>{a.queued > 0 && <Badge tone="accent">{a.queued} queued</Badge>}{a.running > 0 && <Badge tone="accent">{a.running} running</Badge>}{a.failed > 0 && <Badge tone="bad">{a.failed} failed 24h</Badge>}</div>
                 {a.last_activity && <div className="text-muted">Last: {a.last_activity.task} · {bh(a.last_activity.ts)}</div>}
               </div>
             </Card>
