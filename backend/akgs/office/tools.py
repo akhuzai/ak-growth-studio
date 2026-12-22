@@ -312,9 +312,10 @@ def run(c: Ctx, name: str, args: str | dict, allowed: tuple[str, ...] | None = N
         sig = f"{name}:{json.dumps(a, sort_keys=True, ensure_ascii=False)}"
         if sig in c.called:
             return {"error": "you already did exactly this; use its result above, do the next thing or finish"}
-        c.called.add(sig)
         with c.db.begin_nested():
             out = TOOLS[name][1](c, **a)
+        if not (isinstance(out, dict) and out.get("error")):
+            c.called.add(sig)
         c.seen.append(out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str))
         return out
     except (TypeError, ValueError, KeyError) as e:
