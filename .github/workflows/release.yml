@@ -27,7 +27,7 @@ jobs:
         env: { ONLY: "${{ inputs.only || 'all' }}" }
         run: |
           win='{"key":"windows","os":"windows-latest","target":"x86_64-pc-windows-msvc","bundles":"nsis","ext":".exe","asset":"AK-Growth-Studio-Windows-x64-Setup.exe"}'
-          arm='{"key":"mac-apple-silicon","os":"macos-15","target":"aarch64-apple-darwin","bundles":"app,dmg","ext":"","asset":"AK-Growth-Studio-macOS-AppleSilicon.dmg"}'
+          arm='{"key":"mac-apple-silicon","os":"macos-26","target":"aarch64-apple-darwin","bundles":"app,dmg","ext":"","asset":"AK-Growth-Studio-macOS-AppleSilicon.dmg"}'
           intel='{"key":"mac-intel","os":"macos-15-intel","target":"x86_64-apple-darwin","bundles":"app,dmg","ext":"","asset":"AK-Growth-Studio-macOS-Intel.dmg"}'
           case "$ONLY" in
             windows) inc="[$win]" ;; mac-apple-silicon) inc="[$arm]" ;; mac-intel) inc="[$intel]" ;; *) inc="[$win,$arm,$intel]" ;;
