@@ -131,6 +131,10 @@ DEFAULTS: dict[str, Any] = {
     "comments.like_guard_last": None,
     "ai.allow_cloud_media": False,  # never send frames/thumbnails to cloud AI without consent
     "ai.allow_cloud_text": True,
+    "ai.free_only": True,            # owner, 22 Dec 2026: 0 dollars - only models on his own computer (ai/local.py)
+    "ai.local_replies": False,       # word replies by the local model, after he approved its samples
+    "ai.local_ctx": 8192,
+    "system.keep_awake": True,       # while plugged in, so the company works while he sleeps
     "ai.daily_budget_usd": 2.0,
     "ai.monthly_budget_usd": 30.0,
     "ai.agent_budgets_usd": {},  # agent -> daily budget override

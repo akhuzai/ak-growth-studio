@@ -855,6 +855,29 @@ def _office_client(ctx: JobContext):
         return None, ""
 
 
+@handler("ai_local")
+def h_ai_local(ctx: JobContext):
+    """The free AI on this computer: engine, models, tests, one step at a time; then it only checks that it is alive."""
+    ctx.require("recommend")
+    from ..ai import local
+    awake = local.keep_awake(ctx.db)
+    return {**local.tick(ctx.db), "awake": awake}
+
+
+@handler("office_index")
+def h_office_index(ctx: JobContext):
+    ctx.require("recommend")
+    from ..ai import router as ai
+    from ..office import knowledge
+    r = knowledge.index(ctx.db)
+    ctx.db.commit()
+    try:
+        r["talk"] = knowledge.learn_from_talk(ctx.db)
+    except ai.AIUnavailable as e:
+        r["talk"] = {"waiting": str(e)[:150]}
+    return r
+
+
 @handler("office_chat")
 def h_office_chat(ctx: JobContext):
     ctx.require("recommend")

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from .. import activity, settings
 from ..ai import router as ai
 from ..models import ChatMessage, Job, utcnow
-from . import memory, tools
+from . import knowledge, memory, tools
 from .models import Decision, Employee, Mission, Proposal, Report, ensure
 
 AGENT = "central_ai"
@@ -49,16 +49,21 @@ def _state(db: Session) -> dict:
 
 
 def think(db: Session, task: str, *, agent: str, purpose: str, allowed: tuple[str, ...], persona: str = PERSONA, history: str = "",
-          owner_spoke: bool = False, steps: int = 6, max_tokens: int = 1400, effort: str = "medium") -> dict:
+          owner_spoke: bool = False, skip: set[str] | None = None, steps: int = 6, max_tokens: int = 1400, effort: str = "medium") -> dict:
     """The loop. Returns {say, calls:[...], ctx, cost}. The database is never locked while a model is thinking."""
     ctx = tools.Ctx(db, agent, owner_spoke=owner_spoke)
     mem = "\n".join(f"- [{m.topic}] {m.statement}" for m in memory.recall(db, task))
     catalog = "\n".join(f"- {tools.TOOLS[t][0]}" for t in allowed)
     system = f"{persona}\n\nYour tools:\n{catalog}\n\nWhat the company knows about him:\n{mem}"
+    past = "\n".join(f"- {knowledge.LABEL.get(h['kind'], h['kind'])}: {h['text'][:260]}" for h in knowledge.search(db, task, 6, ("chat", "decision", "proposal", "reel"), skip or frozenset())
+                     ) if owner_spoke else ""
+    state = json.dumps(_state(db), ensure_ascii=False)
+    # the beginning stays the same in every step, so a local model reads it only once
+    head = f"State: {state}\n{history}\n" + (f"From earlier conversations and work that may matter:\n{past}\n" if past else "") + f"Task: {task}\n"
     log, used, cost, say = "", [], 0.0, ""
     for i in range(steps):
         last = i == steps - 1
-        user = (f"State: {json.dumps(_state(db), ensure_ascii=False)}\n{history}\nTask: {task}\n{log}"
+        user = (head + log
                 + ("\nThis is your last step: no more calls, give the final answer now." if last else ""))
         db.commit()
         r = ai.call(db, agent=agent, purpose=purpose, system=system, user=user, schema=SCHEMA, max_tokens=max_tokens, effort=effort, cache=False)
@@ -106,13 +111,17 @@ def answer(db: Session, qid: int, aid: int) -> dict:
         g = chat.grounding(db)
         a.text, a.grounding = chat.deterministic(q.text, g), {"state": "done", "by": "no AI provider connected"}
         return {"ai": False}
+    tok = ai.INTERACTIVE.set(True)
     try:
-        r = think(db, q.text, agent=AGENT, purpose="chat", allowed=tuple(tools.TOOLS), history=_history(db, qid), owner_spoke=True, steps=7)
+        r = think(db, q.text, agent=AGENT, purpose="chat", allowed=tuple(tools.TOOLS), history=_history(db, qid), owner_spoke=True,
+                  skip={f"chat:{i}" for (i,) in db.query(ChatMessage.id).order_by(ChatMessage.id.desc()).limit(14)}, steps=7)
     except (ai.AIUnavailable, ai.BudgetExceeded) as e:
         a = db.get(ChatMessage, aid)
         a.text, a.grounding = f"ما قدرت أفكر الحين: {e}", {"state": "failed", "by": "ai"}
         activity.log(db, AGENT, "Chat answer failed", "warn", error=str(e)[:300])
         return {"error": str(e)[:200]}
+    finally:
+        ai.INTERACTIVE.reset(tok)
     c = r["ctx"]
     a = db.get(ChatMessage, aid)
     a.text = r["say"] or "خلصت."

@@ -215,6 +215,8 @@ DEFAULT_SCHEDULES = [
     ("studio_queue", "studio_queue", 10 * 60, 4),      # YouTube edits go up at the next free time
     ("studio_daily", "studio_daily", 3 * 3600, 3),     # one Reel a day for Instagram, waiting for his approval
     # the office (office/): director, memory, research, proposals, hired specialists
+    ("ai_local", "ai_local", 5 * 60, 5),
+    ("office_index", "office_index", 10 * 60, 3),
     ("office_direct", "office_direct", 30 * 60, 6),
     ("office_missions", "office_missions", 2 * 60, 7),
     ("office_review", "office_review", 10 * 60, 5),

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from ..models import Base, utcnow
@@ -95,7 +95,17 @@ class Report(Base):
     data: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
-TABLES = [c.__table__ for c in (Proposal, Memory, Decision, Mission, Employee, Report)]
+class Vector(Base):
+    """The meaning of one text (office/knowledge.py), made on this computer."""
+    __tablename__ = "office_vectors"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ref: Mapped[str] = mapped_column(String(80), unique=True)       # memory:12, chat:88 ...
+    sha: Mapped[str] = mapped_column(String(16))
+    text: Mapped[str] = mapped_column(Text)
+    vec: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+TABLES = [c.__table__ for c in (Proposal, Memory, Decision, Mission, Employee, Report, Vector)]
 _ready: set[str] = set()
 
 

@@ -1,6 +1,14 @@
 # Changelog
 
 
+## 2026-12-22 - His own AI, 0 dollars
+- **Local AI** (`ai/local.py`): the app installs Ollama itself (official release, SHA-256 checked), downloads open models that fit the machine and runs them on its GPU.
+  Embeddings run on the CPU. Background work steps aside on battery, when memory is short, or while he waits for an answer.
+- **Entrance exam** (`ai/bench.py`): Bahraini reading, choosing the right tool, valid JSON, agreement with real judged comments, speed. The winner is used; repeated every 30 days.
+- **`ai.free_only`** (default on): a paid provider is never called. Word replies to comments wait for his approval of the local model's samples (`ai.local_replies`).
+- **Memory by meaning** (`office/knowledge.py`): chats, decisions, proposals and Reels; facts about him are kept only with his own words as proof.
+- The Mac stays awake while plugged in. Microphone allowed for the app's own page (the header blocked voice input).
+
 ## 2026-12-22 - The company and the central AI
 - **Central AI** (`office/brain.py`, page Assistant, text and voice): reads real data, starts employees through 19 tools, remembers, follows a task until it is
   finished and reports back. Works with any provider routed to `chat`. Runs as background jobs, so no page has to stay open. It cannot publish, message or change settings.

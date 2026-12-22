@@ -154,6 +154,12 @@ def search_memory(c: Ctx, query: str = ""):
     return [{"id": m.id, "topic": m.topic, "text": m.statement, "from": m.source} for m in memory.recall(c.db, query, 25)]
 
 
+@tool("search_knowledge {query:str} - search by meaning in all earlier conversations, decisions, proposals and Reels")
+def search_knowledge(c: Ctx, query: str = ""):
+    from . import knowledge
+    return _public([{"what": h["kind"], "text": h["text"][:300]} for h in knowledge.search(c.db, query, 8)])
+
+
 # --------------------------------------------------------------------------- making (inside the app only)
 def _job(c: Ctx, kind: str, payload: dict, title: str) -> dict:
     from ..jobs.core import enqueue
@@ -239,7 +245,7 @@ def plan(c: Ctx, title: str, date: str, notes: str = ""):
     return {"calendar_id": it.id}
 
 
-READING = ("numbers", "find_reels", "reel", "why_reels_win", "market", "comments", "team", "problems", "inbox", "costs", "business", "search_memory")
+READING = ("numbers", "find_reels", "reel", "why_reels_win", "market", "comments", "team", "problems", "inbox", "costs", "business", "search_memory", "search_knowledge")
 STAFF_TOOLS = READING + ("propose", "remember", "make_edit", "make_compilation", "run_job")
 MAX_STAFF = 6
 

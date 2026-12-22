@@ -204,11 +204,14 @@ class OllamaProvider(Provider):
         msg: dict[str, Any] = {"role": "user", "content": req.user}
         if req.images:
             msg["images"] = [base64.b64encode(i.data).decode() for i in req.images]
-        body = {"model": model, "stream": False, "format": req.schema,
+        body = {"model": model, "stream": False, "format": req.schema, "think": False, "keep_alive": "5m",
                 "messages": [{"role": "system", "content": req.system}, msg],
-                "options": {"num_predict": req.max_tokens}}
+                "options": {"num_predict": req.max_tokens, "num_ctx": self.options.get("num_ctx", 8192), "temperature": 0.3}}
         with httpx.Client(transport=self.transport, timeout=300) as http:
             r = http.post(f"{base}/api/chat", json=body)
+            if r.status_code == 400 and "think" in r.text:            # a model without a thinking switch
+                body.pop("think")
+                r = http.post(f"{base}/api/chat", json=body)
         if r.status_code >= 400:
             raise AIError(f"ollama error {r.status_code}: {r.text[:300]}")
         d = r.json()

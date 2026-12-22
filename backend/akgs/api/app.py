@@ -78,7 +78,7 @@ def create_app(start_background: bool = True) -> FastAPI:
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "no-referrer"
-        resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        resp.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
         resp.headers["Content-Security-Policy"] = CSP
         if request.url.path.startswith("/api/"):
             resp.headers.setdefault("Cache-Control", "no-store")

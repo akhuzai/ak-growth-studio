@@ -128,6 +128,32 @@ def forget(mid: int, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+@router.get("/ai")
+def local_ai(db: Session = Depends(get_db)):
+    from ..ai import local
+    return local.status(db)
+
+
+class LocalAi(BaseModel):
+    candidates: list[str] | None = Field(default=None, max_length=6)
+    retest: bool = False
+
+
+@router.post("/ai")
+def local_ai_set(body: LocalAi, db: Session = Depends(get_db)):
+    """Other open models to try, or test the installed ones again. Local models only: a cloud name is refused."""
+    from ..ai import local
+    if body.candidates is not None:
+        if any(not local.NAME.match(m) or "cloud" in m for m in body.candidates):
+            raise HTTPException(400, "local model names only")
+        settings.set_(db, local.K_CAND, body.candidates)
+        settings.set_(db, local.K_STATE, {**(settings.get(db, local.K_STATE) or {}), "skip": {}})
+    if body.retest:
+        settings.set_(db, local.K_BENCH, {})
+    enqueue(db, "ai_local", {}, priority=6, trigger="owner")
+    return local.status(db)
+
+
 @router.get("/market")
 def market(db: Session = Depends(get_db)):
     return {**research.market_view(db), "why": settings.get(db, research.K_WHY),

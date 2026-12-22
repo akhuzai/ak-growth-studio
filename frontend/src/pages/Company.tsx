@@ -26,7 +26,7 @@ export default function Company() {
         {t("{n} of {a} employees produced something in 24 hours").replace("{n}", String(n("working"))).replace("{a}", String(d.team.length))}
         {n("failing") > 0 && <b className="text-bad"> · {t("{n} failing").replace("{n}", String(n("failing")))}</b>}
       </p>
-      <Tabs value={tab} onChange={setTab} tabs={[{ key: "team", label: t("Team") }, { key: "memory", label: t("What it learned") }, { key: "market", label: t("Market and business") }, { key: "log", label: t("Log and costs") }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ key: "team", label: t("Team") }, { key: "memory", label: t("What it learned") }, { key: "market", label: t("Market and business") }, { key: "ai", label: t("Your own AI") }, { key: "log", label: t("Log and costs") }]} />
       <div className="mt-6">
         {tab === "team" && <>
           {d.report && <><H>{t("Report of the day")}</H><p className="max-w-[70ch] whitespace-pre-wrap text-[15px] leading-[1.8]" dir="auto">{d.report.text}</p></>}
@@ -50,6 +50,7 @@ export default function Company() {
         </>}
         {tab === "memory" && <MemoryTab />}
         {tab === "market" && <Market />}
+        {tab === "ai" && <LocalAI />}
         {tab === "log" && <>
           <H>{t("AI spending")}</H>
           <p className="num text-[15px]"><bdi>${d.budget.spent_today.toFixed(2)}</bdi> {t("today of")} <bdi>${d.budget.daily_budget}</bdi>، <bdi>${d.budget.spent_month.toFixed(2)}</bdi> {t("this month of")} <bdi>${d.budget.monthly_budget}</bdi></p>
@@ -64,6 +65,31 @@ export default function Company() {
       </div>
     </div>
   );
+}
+
+function LocalAI() {
+  const { t } = useI18n();
+  const a = useApi<any>("/api/office/ai", [], 4000);
+  if (!a.data) return <Loading />;
+  const d = a.data, m = d.machine;
+  const step = d.now && (d.now.step === "engine" ? t("Installing the engine") : String(d.now.step).startsWith("test ") ? `${t("Testing")} ${d.now.step.slice(5)}` : `${t("Downloading")} ${d.now.step}`);
+  const tests = Object.entries<any>(d.tests).sort((x, y) => y[1].score - x[1].score);
+  const cell = "py-2 pe-4 text-start";
+  return <>
+    <p className="text-[19px] font-semibold">{d.model ? <>{t("Thinks with")} <bdi>{d.model}</bdi></> : t("Being prepared")}</p>
+    <p className="mt-1 text-[14px] text-muted">{t("Runs on your computer. Costs nothing and sends nothing out.")}</p>
+    {step && <div className="mt-4 max-w-[420px]"><p className="text-[14px]">{step} {d.now.pct != null && <bdi className="num">{d.now.pct}%</bdi>}</p>
+      {d.now.pct != null && <div className="mt-2 h-[6px] overflow-hidden rounded-full bg-surface2"><div className="h-full rounded-full bg-ink" style={{ width: `${d.now.pct}%` }} /></div>}</div>}
+    {d.error && <p className="mt-3 text-[13.5px] text-bad" dir="auto">{d.error}</p>}
+    <H>{t("This computer")}</H>
+    <p className="text-[14px]"><bdi>{m.cpu}</bdi>، <bdi className="num">{m.ram_gb} GB</bdi> {t("memory")}{m.gpu && <>، <bdi>{m.gpu}</bdi></>}{m.vram_gb && <>، {t("up to")} <bdi className="num">{m.vram_gb} GB</bdi> {t(m.shared ? "of the memory for the graphics card" : "graphics memory")}</>}</p>
+    <H>{t("Test on your real data")}</H>
+    {tests.length ? <div className="overflow-x-auto"><table className="w-full text-[13.5px]"><thead className="text-muted"><tr>{["Model", "Total", "Your dialect", "Right tool", "Comments", "Speed", "Memory"].map((h) => <th key={h} className={`${cell} font-normal`}>{t(h)}</th>)}</tr></thead>
+      <tbody>{tests.map(([k, r]) => <tr key={k} className="border-t border-line/60"><td className={cell}><bdi className={k === d.model ? "font-semibold" : ""}>{k}</bdi></td>
+        <td className={`${cell} num font-semibold`}>{r.score}</td><td className={`${cell} num`}>{r.dialect}%</td><td className={`${cell} num`}>{r.tools}%</td><td className={`${cell} num`}>{r.comments != null ? `${r.comments}%` : "—"}</td>
+        <td className={`${cell} num`}><bdi>{r.tok_s}</bdi> {t("words/s")}</td><td className={`${cell} num`}><bdi>{r.memory_gb} GB</bdi></td></tr>)}</tbody></table></div> : <p className="text-[13.5px] text-muted">{t("The test starts when the download is finished.")}</p>}
+    {Object.entries<string>(d.skipped).map(([k, v]) => <p key={k} className="mt-2 text-[12.5px] text-muted" dir="ltr">{k}: {v}</p>)}
+  </>;
 }
 
 const TOPIC: Record<string, string> = { rule: "Your rules", style: "Your style", person: "About you", content: "What works", caption: "Captions", business: "Business", market: "Market", system: "The app" };

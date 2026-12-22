@@ -6,8 +6,10 @@ deterministic/local logic - autonomous work continues without spending money.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 
 import httpx
@@ -36,6 +38,20 @@ class AIUnavailable(RuntimeError):
 
 class BudgetExceeded(AIUnavailable):
     pass
+
+
+_forced: ContextVar[tuple[str, str] | None] = ContextVar("akgs_forced_route", default=None)
+INTERACTIVE: ContextVar[bool] = ContextVar("akgs_interactive", default=False)   # he is waiting for this answer
+
+
+@contextlib.contextmanager
+def forced(provider: str, model: str):
+    """Tests of one model (ai/bench.py) go to exactly that model."""
+    t = _forced.set((provider, model))
+    try:
+        yield
+    finally:
+        _forced.reset(t)
 
 
 def untrusted(text: str | None, limit: int = 4000) -> str:
@@ -93,10 +109,19 @@ def budget_status(db: Session) -> dict:
 
 
 def resolve_route(db: Session, purpose: str) -> tuple[str, str] | None:
+    if _forced.get():
+        return _forced.get()
     route = (settings.get(db, "ai.routing") or {}).get(purpose)
-    if not route or ":" not in route:
+    provider, model = route.split(":", 1) if route and ":" in route else ("", "")
+    if settings.get(db, "ai.free_only") and provider not in LOCAL_PROVIDERS:
+        # owner, 22 Dec 2026: 0 dollars. A paid route is never used; the model on his own computer takes its place
+        from . import local
+        model = (settings.get(db, local.K_ROUTES) or {}).get(purpose) or settings.get(db, local.K_MODEL)
+        if not model or (purpose == "comment_reply" and not settings.get(db, "ai.local_replies")):
+            return None                       # words in public only after he approved its sample replies
+        provider = "ollama"
+    if not provider:
         return None
-    provider, model = route.split(":", 1)
     cfg = (settings.get(db, "ai.providers") or {}).get(provider) or {}
     if not cfg.get("enabled"):
         return None
@@ -116,7 +141,7 @@ def call(db: Session, *, agent: str, purpose: str, system: str, user: str, schem
     if not route:
         raise AIUnavailable(f"No AI provider configured for '{purpose}'")
     provider, model = route
-    if model_override:  # same provider (same key), a different model - e.g. a stronger model for real questions
+    if model_override and provider not in LOCAL_PROVIDERS and not _forced.get():  # same provider (same key), a different model - e.g. a stronger model for real questions
         model = model_override
     images = images or []
     if images and provider not in LOCAL_PROVIDERS and not settings.get(db, "ai.allow_cloud_media"):
@@ -138,6 +163,8 @@ def call(db: Session, *, agent: str, purpose: str, system: str, user: str, schem
     pin, pout = price_for(f"{provider}:{model}", overrides)
     est_in = (len(system) + len(user)) / 3.5 + 1600 * len(images)
     projected = (est_in * pin + max_tokens * pout) / 1_000_000
+    if pin == pout == 0:
+        return _local(db, provider, model, agent, purpose, system, user, schema, images, max_tokens, effort, ck if cache else None)
     b = budget_status(db)
     if b["daily_budget"] <= 0 or b["monthly_budget"] <= 0:
         # 0 means "spend nothing" (it used to mean "no limit", which surprised the owner)
@@ -169,4 +196,29 @@ def call(db: Session, *, agent: str, purpose: str, system: str, user: str, schem
         db.merge(AICache(key=ck, purpose=purpose, response=res.data))
     db.flush()
     res.cost = cost  # type: ignore[attr-defined]
+    return res
+
+
+def _local(db: Session, provider: str, model: str, agent: str, purpose: str, system: str, user: str, schema: dict, images: list[ImageInput],
+           max_tokens: int, effort: str, ck: str | None) -> AIResult:
+    """Free, on this computer: no budget, but a turn in the queue."""
+    from . import local
+    options = {**((settings.get(db, "ai.providers") or {}).get(provider) or {}), "num_ctx": int(settings.get(db, "ai.local_ctx") or 8192)}
+    impl = PROVIDERS[provider](None, options, transport=TRANSPORT)
+    req = AIRequest(system=INJECTION_GUARD + "\n\n" + system, user=user, schema=schema, images=images, max_tokens=max_tokens, effort=effort)
+    db.commit()                                                    # minutes of thinking must not hold the database
+    try:
+        with local.turn(INTERACTIVE.get(), exam=bool(_forced.get())):
+            res = impl.complete(model, req)
+    except local.Wait as e:
+        raise AIUnavailable(f"WAIT: {e}") from e
+    except (AIError, httpx.HTTPError) as e:
+        db.add(ModelUsage(provider=provider, model=model, agent=agent, purpose=purpose, ok=False, error=str(e)[:500]))
+        activity.log(db, agent, f"AI call failed ({purpose})", "warn", source=f"{provider}:{model}", error=str(e))
+        raise AIUnavailable(str(e) or type(e).__name__) from e
+    db.add(ModelUsage(provider=provider, model=model, agent=agent, purpose=purpose, input_tokens=res.input_tokens, output_tokens=res.output_tokens, cost_usd=0.0))
+    if ck:
+        db.merge(AICache(key=ck, purpose=purpose, response=res.data))
+    db.flush()
+    res.cost = 0.0  # type: ignore[attr-defined]
     return res

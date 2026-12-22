@@ -566,7 +566,9 @@ def process(db: Session, c: Comment, agent: str = "comment_understanding") -> di
                 # owner 2026-12-04 "1,133 need me - why doesn't the AI answer them?" - 874 were only waiting for
                 # budget. They are retried by themselves (retry_ai_skips) and no longer counted as "needs you".
                 from ..ai import router as _ai
-                if _ai.available(db, "comment_reply") and float(settings.get(db, "ai.daily_budget_usd") or 0) > 0:
+                if settings.get(db, "ai.free_only") and not _ai.available(db, "comment_reply"):
+                    d["reason"] += " (like only: free mode)"
+                elif _ai.available(db, "comment_reply") and float(settings.get(db, "ai.daily_budget_usd") or 0) > 0:
                     d["reason"] += " (AI unavailable or over budget - will retry by itself)"
                 else:  # AI is switched off / not set up: then it really is the owner's reply
                     d["escalate"] = True

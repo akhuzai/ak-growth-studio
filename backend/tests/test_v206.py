@@ -93,6 +93,8 @@ def test_reply_to_all_mode_uses_the_knowledge_base(db, connected, meta, fake_ai,
 
 
 def test_reply_to_all_without_ai_mirrors_emoji_and_flags_the_rest(db, connected, meta):
+    from akgs import settings as _st
+    _st.set_(db, "ai.free_only", False)              # the paid mode, only when the owner switches it on
     enable_autonomy(db)
     settings.set_(db, "comments.reply_mode", "all")
     _commit(db)

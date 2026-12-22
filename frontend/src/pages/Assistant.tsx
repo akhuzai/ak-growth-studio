@@ -99,7 +99,7 @@ export default function Assistant() {
           </div>
         ))}
       </div>
-      {!d.ai && <p className="mb-2 rounded-[14px] bg-warn/12 px-4 py-2.5 text-[13px] text-warn">{t("No AI provider is connected. Add one in Setup and I can think.")}</p>}
+      {!d.ai && <p className="mb-2 rounded-[14px] bg-warn/12 px-4 py-2.5 text-[13px] text-warn">{t("Your own AI is being prepared on this computer. See Company, Your own AI.")}</p>}
       {err && <p className="mb-2 text-[13px] text-bad" dir="auto">{err}</p>}
       {(!msgs.length || !q) && !thinking && <div className="noscroll flex shrink-0 gap-2 overflow-x-auto pb-2">{START.map((s) => <button key={s} onClick={() => send(s)} dir="auto" className="shrink-0 rounded-full bg-surface px-3.5 py-2 text-[13px] text-muted hover:text-fg">{s}</button>)}</div>}
       <form className="mb-3 flex items-end gap-1.5 rounded-[24px] bg-surface p-1.5" onSubmit={(e) => { e.preventDefault(); send(q); }}>

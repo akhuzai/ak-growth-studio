@@ -12,6 +12,8 @@ def _anthropic_route(db):
 
 
 def test_smart_model_only_for_comments_that_need_reading(db, monkeypatch):
+    from akgs import settings as _st
+    _st.set_(db, "ai.free_only", False)              # the paid mode, only when the owner switches it on
     _anthropic_route(db)
     monkeypatch.setattr(router.secret_store, "has", lambda db, name: True)
     q = Comment(text="هذي نفس السيارة الي بالحلبة الاسبوع الي طاف؟", media_id=None)
@@ -422,6 +424,8 @@ def test_a_post_waiting_to_be_measured_stays_due_after_a_comment_check(db, conne
 
 
 def test_old_comments_use_the_cheap_model(db, monkeypatch):
+    from akgs import settings as _st
+    _st.set_(db, "ai.free_only", False)              # the paid mode, only when the owner switches it on
     from datetime import timedelta
     from akgs.ai import router
     from akgs.comments import reply
