@@ -22,7 +22,7 @@ CLAIM_PATTERNS = {
     "location": r"\b(bic|bahrain international circuit|sakhir|circuit|track|dragstrip|drag strip|dubai autodrome|yas marina|kuwait motor town|lusail|losail)\b|حلبه|حلبة|البحرين الدولية|الصخير",
     "spec": r"\b\d{2,4}\s?(hp|whp|bhp|nm|ps|kw)\b|\b\d+(\.\d+)?\s?(sec|s)\b.*\b(1/4|quarter|0-100|0-60)\b|\b\d{3,4}\s?cc\b|حصان",
     "price": r"(\$|bhd|bd|usd|dinar|دينار|ريال|درهم|aed|sar)\s?\d|\d+\s?(\$|bhd|bd|usd|دينار|aed|sar)",
-    "result": r"\b(won|winner|lost|beat|first place|1st place|record|pb)\b|فاز|فوز|ربح السباق",
+    "result": r"\b(won(?!['’]?t\b|['’])|winner|lost(?! (?:me|you|for words|count|in)\b)|beat(?!s? me\b)|first place|1st place|record|pb)\b|فاز|فوز|ربح السباق",
 }
 SECRET_RE = re.compile(r"(sk-[A-Za-z0-9]{8,}|EAA[A-Za-z0-9]{20,}|IGQ[A-Za-z0-9]{20,}|api[_ -]?key|token|password|كلمة السر)", re.I)
 HUMAN_CLAIM_RE = re.compile(r"\b(i('m| am) (a )?(real )?(human|person)|not a bot|typed this myself|personally wrote)\b|مو بوت|انا انسان", re.I)
@@ -53,7 +53,9 @@ def check(db: Session, comment: Comment, reply: str, understanding: dict) -> QCR
         r.blocking.append("empty reply")
     if len(text) > MAX_CHARS:
         r.blocking.append(f"too long ({len(text)} chars)")
-    if emoji_count(text) > (EMOJI_MAX + 1 if not strip_emoji(text).strip() else EMOJI_MAX):  # 3 ok for emoji-only
+    seen = re.sub("[\U0001F1E6-\U0001F1FF]{2}", "\U0001F3C1", text)              # a flag is one emoji, not two
+    seen = re.sub("\u200d[\u2600-\u27BF\U0001F300-\U0001FAFF]\ufe0f?", "", seen)  # and so is a joined one
+    if emoji_count(seen) > (EMOJI_MAX + 1 if not strip_emoji(text).strip() else EMOJI_MAX):  # 3 ok for emoji-only
         r.blocking.append("too many emojis")
     if re.search(r"[!?؟]{2,}|\.{4,}", text):
         r.blocking.append("excessive punctuation")
@@ -91,7 +93,9 @@ def check(db: Session, comment: Comment, reply: str, understanding: dict) -> QCR
     for kind, pat in CLAIM_PATTERNS.items():
         for m in re.finditer(pat, low, re.I):
             token = normalize_arabic(m.group(0).lower()).strip()
-            if token and token not in grounded:
+            # his captions credit gear as a handle: "@theghostmount" is the Ghost Mount, "@insta360" the Insta 360
+            if token and token not in grounded and (kind not in ("camera", "mount")
+                                                    or len(token) < 5 or re.sub(r"\s+", "", token) not in grounded):
                 r.blocking.append(f"unverified {kind} claim: '{m.group(0)}'")
                 break
     # repetition against recent AI replies
