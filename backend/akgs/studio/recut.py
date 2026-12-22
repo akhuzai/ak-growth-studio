@@ -383,7 +383,8 @@ def auto_due(db: Session) -> list[dict]:
         return []
     room = max(0, int(settings.get(db, K_PER_DAY) or 0)) - published_today()
     from . import rescue
-    ready = sorted((s for s in all_recuts() if s.get("status") == "ready" and not rescue.outdated(db, s)), key=lambda s: -s.get("estimate", 0))
+    ready = sorted((s for s in all_recuts() if s.get("status") == "ready" and s.get("series") != "edit"      # his own edits: only he
+                    and not rescue.outdated(db, s)), key=lambda s: -s.get("estimate", 0))
     return ready[:max(0, room)]
 
 

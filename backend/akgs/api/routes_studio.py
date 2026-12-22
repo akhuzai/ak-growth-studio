@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 from .. import activity, settings
 from ..jobs.core import enqueue
 from ..models import Media
-from ..studio import recut, rescue, service
+from ..studio import edits, recut, rescue, service
 from ..security.core import PathNotAllowed, safe_resolve
 from .deps import Auth, get_db
 
@@ -135,6 +136,26 @@ def save_reel(media_id: int, db: Session = Depends(get_db)):
         tmp.replace(out)
     activity.log(db, "editor", "Reel saved to the owner's Movies folder", "ok", evidence={"media_id": m.id, "source": source})
     return {"path": str(out), "source": source, "note": note, "size": out.stat().st_size}
+
+
+class EditBody(BaseModel):
+    commit: str
+    name: str
+    sha256: str
+    title: str
+    description: str
+    tags: list[str] = []
+
+
+@router.post("/edits/import")
+def import_edit(body: EditBody, db: Session = Depends(get_db)):
+    """Add a finished edit from the project's own repo to the Editor page (never publishes)."""
+    try:
+        return _public(edits.add(db, **body.model_dump()))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"download failed: {e}") from e
 
 
 @router.post("/recuts/{rid}/publish")
