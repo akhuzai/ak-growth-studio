@@ -206,6 +206,7 @@ DEFAULT_SCHEDULES = [
     ("crosspost_scan", "crosspost_scan", 10 * 60, 4),  # 2.0.46: new Reels -> YouTube / TikTok
     ("youtube_inventory", "youtube_inventory", 24 * 3600, 3),  # 2.0.47: read every video on the channel
     ("youtube_analytics", "youtube_analytics", 3 * 3600, 3),   # 2.0.47: watch hours / Shorts views / snapshots
+    ("youtube_languages", "youtube_languages", 12 * 3600, 2),
     ("youtube_revive", "youtube_revive", 24 * 3600, 2),        # 2.0.47: better text + playlists for old videos
     ("brain_learn", "brain_learn", 24 * 3600, 3),  # v3: outcomes -> lessons for approval, like speed recovery
     ("plan_generate", "plan_generate", 24 * 3600, 2),

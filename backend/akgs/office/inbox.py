@@ -145,6 +145,15 @@ def carry_out(db: Session, p: Proposal) -> str:
         from .. import settings
         settings.set_(db, "ai.local_replies", True)
         return "شغال: يرد بالكلام وبأسلوبك، وكل رد ينفحص قبل ما ينزل"
+    if p.kind == "languages":
+        from ..crosspost import languages
+        from ..jobs.core import enqueue
+        items = languages.from_text((p.payload or {}).get("items") or [], p.body)
+        if not items:
+            raise ValueError("ما في عنوان مترجم")
+        p.payload = {"items": items}
+        enqueue(db, "youtube_languages", {"proposal": p.id}, priority=6, dedupe_key=f"languages:{p.id}", trigger="owner")
+        return f"قاعد ينكتب على {len(items)} فيديوات في يوتيوب"
     if p.kind == "rule":
         m = memory.remember(db, "rule", p.body, source="owner", key=f"rule:proposal:{p.id}")
         if m is None:

@@ -347,6 +347,30 @@ def h_youtube_revive(ctx: JobContext):
         raise Retry(str(e), delay_s=e.delay_s) from e
 
 
+@handler("youtube_languages")
+def h_youtube_languages(ctx: JobContext):
+    """Without a proposal: prepare one. With one that he approved: write those titles, nothing else."""
+    from ..ai import router as ai
+    from ..crosspost import core as xp
+    from ..crosspost import languages
+    from ..office.models import Proposal
+    pid = ctx.payload.get("proposal")
+    if pid is None:
+        ctx.require("sync_media")
+        try:
+            return languages.prepare(ctx.db)
+        except ai.AIUnavailable as e:
+            return {"prepared": 0, "waiting": str(e)[:150]}
+    p = ctx.db.get(Proposal, int(pid))
+    if p is None or p.kind != "languages" or p.status != "done" or p.decided_at is None:
+        return {"skipped": "not approved"}
+    ctx.require("publish_approved", owner_approved=True)
+    out = languages.apply(ctx.db, (p.payload or {}).get("items") or [], transport=xp.TRANSPORT)
+    p = ctx.db.get(Proposal, int(pid))
+    p.result = f"انكتبت على {out['written']} فيديوات" + (f"، وفشل {len(out['failed'])}" if out["failed"] else "")
+    return out
+
+
 @handler("brain_learn")
 def h_brain_learn(ctx: JobContext):
     """Daily: raise the like speed again after clean days, and turn corrections/removals into lessons to approve."""

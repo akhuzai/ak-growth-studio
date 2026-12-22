@@ -1,6 +1,10 @@
 # Changelog
 
 
+## 2026-12-22 - YouTube titles in more languages
+- `crosspost/languages.py` (idea from VideoLingo): the local model translates the titles of the most watched public videos into Arabic, Spanish, German, French and Japanese;
+  code checks names, numbers, emoji and script; five videos per proposal; written with `localizations` only after the owner approves. The original title and description stay as they are.
+
 ## 2.0.46 - 2026-12-22 (installer)
 - **Updates from the phone**: a phone can see, approve, reject and revert updates after the owner allowed that phone once on the Mac (Developer page). New code can still only
   be proposed on the Mac, and only the Mac can allow a phone or switch developer mode. `api/routes_dev.py` is a protected file, so this needs an installer.
