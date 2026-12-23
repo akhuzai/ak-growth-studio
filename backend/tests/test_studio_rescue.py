@@ -335,7 +335,7 @@ def test_job_api_and_flames_wording(client, db, monkeypatch):
     clip = {"caption": "Night run", "tags": [], "label": None}
     assert "Flames" not in recut.texts("flames", None, [clip])["title"]
     assert "Flames" in recut.texts("flames", None, [{**clip, "caption": "Spitting flames"}])["title"]
-    assert moments.VERSION == 2
+    assert moments.VERSION == 3
 
 
 def test_always_loud_onboard_still_has_highlights_and_absolute_events_win():

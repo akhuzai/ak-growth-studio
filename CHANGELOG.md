@@ -1,6 +1,12 @@
 # Changelog
 
 
+## Update (23 Dec 2026): the editor sees
+- Strong moments are now also found by eye (glow behind the car, smoke, kerbs, slides), not only by sound; a calm shot can no longer win.
+  Measured on 15 of his 2026 Reels labelled by eye: the first pick was a strong shot in 10 instead of 6, the first three in 29 of 45 instead of 15.
+  The thresholds were tuned on these same Reels, so expect less on new ones; coloured kerbs are still sometimes taken for flames.
+- His approvals and rejections move each sort of opening up or down.
+
 ## Update (23 Dec 2026): his 4K originals
 - `studio/album.py`: the iCloud album he shared (link in the setting `media.album`) is measured from Apple's small copies and matched to his Reels by sound.
   One original at a time is fetched for an edit and deleted right after. Videos he never posted take turns with the best of the archive.

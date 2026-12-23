@@ -66,7 +66,8 @@ def traits(db: Session, m: Media) -> dict[str, str]:
     mo = [x for x in e.get("moments", []) if x.get("kind") != "calm"]
     if mo:
         k = max(mo, key=lambda x: x.get("strength", 0))["kind"]
-        t[f"kind:{k}"] = {"launch": "أقوى لحظة فيها انطلاقة", "flyby": "أقوى لحظة فيها مرور سريع", "rev": "أقوى لحظة فيها صوت مكينة"}.get(k, "فيها ذروة صوت واضحة")
+        t[f"kind:{k}"] = {"launch": "أقوى لحظة فيها انطلاقة", "flyby": "أقوى لحظة فيها مرور سريع", "rev": "أقوى لحظة فيها صوت مكينة",
+                         "possible_flames": "أقوى لحظة فيها لمعة قوية ورا السيارة", "visual": "أقوى لحظة شكلها مختلف عن باقي الفيديو"}.get(k, "فيها ذروة صوت واضحة")
         if min(x["peak"] for x in mo) <= 3:
             t["early"] = "تبدأ بلحظة قوية قبل الثانية 3"
     if e.get("duration"):

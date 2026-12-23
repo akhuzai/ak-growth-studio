@@ -28,7 +28,7 @@ APART = timedelta(hours=1)
 CLEAR, FAIR, ENOUGH = 1.3, 1.15, 300            # times the second one after 24 h / after 72 h; views the winner needs at least
 K_STOP = "studio.trials.stopped"                 # why trials are off, when Instagram showed one to everyone
 K_LINK = "studio.trials.link_ok"
-KIND_AR = {"rev": "صوت المكينة", "flyby": "مرور السيارة", "launch": "الانطلاقة", "highlight": "أقوى لحظة", "flame": "النار"}
+KIND_AR = {"rev": "صوت المكينة", "flyby": "مرور السيارة", "launch": "الانطلاقة", "highlight": "أقوى لحظة", "possible_flames": "لمعة قوية", "visual": "لقطة مختلفة"}
 
 
 def _versions(entry: dict) -> list[dict]:

@@ -298,3 +298,19 @@ def test_studio_api_and_no_dm_paths(client):
     root = _P(moments.__file__).parent
     for f in list(root.glob("*.py")) + [root.parent / "api" / "routes_studio.py"]:
         assert not DM_RE.search(f.read_text()), f.name
+
+
+def test_flames_are_seen_and_a_calm_shot_is_never_the_strongest(db, cfg, tmp_path):
+    """22 Dec 2026: calm shots had the highest scores and long flames were ignored."""
+    import subprocess
+    from akgs.studio import moments, score
+    f = tmp_path / "night.mp4"
+    fl = "between(t,6,8.5)*lt(mod(t,0.4),0.2)"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x303030:s=180x320:r=30:d=20", "-f", "lavfi", "-i",
+                    "anoisesrc=d=20:a=0.1:seed=3", "-vf", f"drawbox=0:0:iw:120:black:fill,drawbox=x='mod(t*300,180)':y=290:w=12:h=30:c=0x909090:t=fill,"
+                    f"drawbox=65:170:12:30:c=0xF5B446:t=fill:enable='{fl}',drawbox=103:170:12:30:c=0xF5B446:t=fill:enable='{fl}'",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(f)], check=True)
+    e = score.score_entry(db, moments.analyze_file(f), m=None, ctx=None)
+    top = max(e["moments"], key=lambda m: m["estimate"]["score"])
+    assert top["kind"] == "possible_flames" and 5.5 <= top["peak"] <= 9, [(m["kind"], m["peak"], m["estimate"]["score"]) for m in e["moments"]]
+    assert all(m["estimate"]["score"] <= 30 for m in e["moments"] if m["kind"] == "calm")

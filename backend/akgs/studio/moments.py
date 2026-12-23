@@ -30,7 +30,7 @@ import numpy as np
 from ..media.analyze import _decode_audio, _decode_frames, detect_cuts, frame_metrics
 from ..media import probe as P
 
-VERSION = 2
+VERSION = 3
 BIN = 0.25
 SR = 16000
 
@@ -52,6 +52,42 @@ def _flame_share(frames: np.ndarray) -> np.ndarray:
     r, g, b = f[..., 0], f[..., 1], f[..., 2]
     mask = (r >= 200) & (b <= 120) & (r > g) & (g > b) & (g - b >= 40)
     return mask.mean(axis=(1, 2)) if len(frames) else np.zeros(0)
+
+
+def _sight(frames: np.ndarray) -> dict[str, np.ndarray]:
+    """What the eye notices behind the car, per frame, each compared with the rest of the same video (his camera is always
+    behind the car, so the road half of the picture is where flames, smoke, kerbs and slides show):
+      fire   yellow or blue glow on the road that is not there most of the time
+      seen   how different the road half looks from how it usually looks (smoke, kerb, slide, a tunnel)"""
+    n, h, w = frames.shape[:3]
+    road = frames[:, int(h * 0.5):int(h * 0.86), int(w * 0.12):int(w * 0.88)][:, ::2, ::2].astype(np.int16)
+    r, g, b = road[..., 0], road[..., 1], road[..., 2]
+    hot, cold = (r >= 215) & (g >= 110) & (r - b >= 90) & (g - b >= 25) & (b >= 20), (b >= 190) & (b - r >= 125) & (b - g >= 35)
+    k = road.shape[1]
+    near, far = slice(0, int(k * 0.6)), slice(int(k * 0.8), None)                # right behind the car / the end of the picture
+    night = frames[:, :int(h * 0.3), ::4].mean(axis=(1, 2, 3)) < 75
+    c0, c1 = int(road.shape[2] * 0.2), int(road.shape[2] * 0.8)
+
+    def flicker(x):
+        """Only heat that comes and goes: a yellow or blue car keeps its colour, a flame does not."""
+        if np.median(x[:, near, c0:c1].mean(axis=(1, 2))) > 0.012:
+            return np.zeros_like(x[:, near, c0:c1])
+        x = x[:, near, c0:c1]
+        c = np.concatenate([np.zeros((1, *x.shape[1:]), np.float32), np.cumsum(x, axis=0, dtype=np.float32)])
+        a, b = np.maximum(0, np.arange(n) - 6), np.minimum(n, np.arange(n) + 7)
+        return x & ((c[b] - c[a]) / (b - a)[:, None, None] < 0.6)
+    end = road[:, far]
+    paint = ((end.max(axis=3) - end.min(axis=3)) > 80).mean(axis=(1, 2)) > 0.04   # a coloured kerb or run-off area runs on to the end of the picture
+    paint = np.convolve(np.pad(paint, 4), np.ones(9), mode="valid") > 0           # ... and is there just before and after
+    warm, blue = ((flicker(x).mean(axis=(1, 2)) * ~paint * night) for x in (hot, cold))
+    low = [np.maximum(0, x - np.percentile(x, 30)) for x in (warm, blue)]       # a yellow or blue car is there all the time
+    fire = np.maximum(low[0], low[1] * 1.5)
+    ys, xs = (np.linspace(0, road.shape[k], 6 if k == 1 else 5).astype(int) for k in (1, 2))
+    grid = np.stack([road[:, ys[i]:ys[i + 1], xs[j]:xs[j + 1]].mean(axis=(1, 2)) for i in range(5) for j in range(4)], axis=1)   # n, 20, 3
+    light = grid.mean(axis=(1, 2), keepdims=True)
+    grid = grid - 0.7 * (light - np.median(light))                               # a passing lamp is not an event
+    d = np.abs(grid - np.median(grid, axis=0)).mean(axis=2)
+    return {"fire": fire, "seen": np.sort(d, axis=1)[:, -8:].mean(axis=1)}
 
 
 def _bins(arr: np.ndarray, fps: float, n: int, how=np.mean) -> np.ndarray:
@@ -93,6 +129,7 @@ def features(path: Path, *, fps: float = 6.0, width: int = 320) -> dict:
         "db": db, "motion": _bins(fm["motion"], fps, n), "sharp": _bins(fm["sharpness"], fps, n),
         "bright": _bins(fm["brightness"], fps, n), "hi": _bins(fm["highlights"], fps, n),
         "jitter": _bins(jit, fps, n), "flame": _bins(_flame_share(frames), fps, n, np.max),
+        **{k: _bins(v, fps, n) for k, v in _sight(frames).items()},
         "cuts": [round(c / fps, 2) for c in detect_cuts(fm["hist_diff"], fps)],
     }
 
@@ -153,6 +190,38 @@ def highlights(f: dict, taken: list[float], limit: int = 6) -> list[tuple[int, s
     return out
 
 
+def sights(f: dict) -> list[tuple[int, str, float]]:
+    """Events the eye sees. Strength 6-20 for fire, 6-14 for everything else that stands out from the rest of the video."""
+    n, out = f["n"], []
+    fire, seen = f.get("fire"), f.get("seen")
+    if fire is None or n < 8:
+        return []
+    cut = np.zeros(n, bool)                                      # another shot looks different because it is another shot
+    edges = [0.0, *f["cuts"], f["dur"]]
+    main = max(zip(edges, edges[1:]), key=lambda e: e[1] - e[0])
+    for i in range(n):
+        cut[i] = not main[0] - 0.1 <= i * BIN <= main[1]
+    fire = np.where(f["motion"] >= 0.5 * np.median(f["motion"]), fire, 0)   # standing at the start: hands and jackets, no flames
+    smooth = np.convolve(np.pad(fire, 1, mode="edge"), np.ones(3) / 3, mode="valid")
+    for i in np.argsort(-smooth):
+        if len(out) >= 4 or smooth[i] < 0.012:
+            break
+        if all(abs(int(i) - o[0]) * BIN >= 2.5 for o in out) and i * BIN <= f["dur"] - 2:
+            out.append((int(i), "possible_flames", round(min(20.0, 6 + 14 * float(smooth[i]) / 0.05), 2)))
+    look = np.convolve(np.pad(seen, 1, mode="edge"), np.ones(3) / 3, mode="valid")
+    base = look[~cut] if (~cut).any() else look
+    med = float(np.median(base))
+    z = (look - med) / max(3.0, 1.4826 * float(np.median(np.abs(base - med))))
+    k = 0
+    for i in np.argsort(-np.where(cut, -9, z)):
+        if k >= 4 or z[i] < 2.2 or cut[i]:
+            break
+        if all(abs(int(i) - o[0]) * BIN >= 2.5 for o in out) and i * BIN <= f["dur"] - 2:
+            out.append((int(i), "visual", round(min(14.0, 4 + float(z[i])), 2)))
+            k += 1
+    return out
+
+
 def detect(f: dict) -> list[dict]:
     n, db, mo, fl = f["n"], f["db"], f["motion"], f["flame"]
     med_db = float(np.median(db))
@@ -181,6 +250,7 @@ def detect(f: dict) -> list[dict]:
             sound_hit = f["audio"] and (db[k:j + 2].max() >= med_db + 4 or on[k:j + 2].max() >= 6)
             if (j - k) * BIN <= 1.5 and sound_hit:
                 events.append((i, "possible_flames", float(fl[i]) * 100))
+    events += sights(f)
     if len(events) < 3:
         events += highlights(f, [e[0] * BIN for e in events])
     events.sort(key=lambda e: -e[2])

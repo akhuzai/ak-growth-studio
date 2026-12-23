@@ -120,6 +120,17 @@ def combine(comp: dict, w: dict) -> int:
     return int(round(100 * num / den)) if den else 0
 
 
+def event(mo: dict) -> float:
+    """How strong the thing that happens is, 0-1. A clean, calm picture of a famous car is not a strong moment."""
+    if mo["kind"] == "calm":
+        return 0.0
+    k = float(mo.get("strength") or 0)
+    if mo["kind"] == "highlight":                                # only loud compared with itself: nothing special to see
+        return round(0.1 + 0.05 * min(6.0, k), 3)
+    full = {"possible_flames": 14.0, "visual": 12.0, "launch": 14.0}.get(mo["kind"], 20.0)
+    return round(min(1.0, 0.3 + 0.7 * k / full), 3)
+
+
 def moment_score(mo: dict, *, car: str | None, ctx: Context | None, w: dict, media_id: int | None = None) -> dict:
     s = mo.get("scores") or {}
     comp = {"hook": _hook(s), "quality": _quality(s), "sound": s.get("sound"), "motion": s.get("motion"),
@@ -127,7 +138,8 @@ def moment_score(mo: dict, *, car: str | None, ctx: Context | None, w: dict, med
             "fit": ctx.fit(mo["kind"]) if ctx else None}
     if mo["kind"] == "calm":
         comp["hook"] = 0.0
-    return {"score": combine(comp, w), "components": comp, "note": NOTE}
+    comp["event"] = event(mo)                                    # what happens decides, the rest breaks ties
+    return {"score": int(round(70 * comp["event"] + 0.3 * combine(comp, w))), "components": comp, "note": NOTE}
 
 
 def video_components(entry: dict, *, car: str | None, ctx: Context | None, media_id: int | None = None) -> dict:
@@ -143,8 +155,15 @@ def score_entry(db: Session, entry: dict, *, m: Media | None, ctx: Context | Non
     w = weights(db)
     c = car_of(db, m)
     car = c["label"] if c else None
+    from ..office import memory
+    liked: dict = {}
     for mo in entry.get("moments", []):
         mo["estimate"] = moment_score(mo, car=car, ctx=ctx, w=w, media_id=m.id if m else None)
+        if mo["kind"] != "calm":                                   # what he approves and rejects moves that sort of opening up or down
+            if mo["kind"] not in liked:
+                liked[mo["kind"]] = max(0.75, min(1.25, memory.weight(db, None, mo["kind"])))
+            mo["estimate"]["liked"] = round(liked[mo["kind"]], 2)
+            mo["estimate"]["score"] = min(100, int(round(mo["estimate"]["score"] * liked[mo["kind"]])))
     comp = video_components(entry, car=car, ctx=ctx, media_id=m.id if m else None)
     entry["video_score"] = {"score": combine(comp, w), "components": comp, "weights": w, "note": NOTE}
     entry["car"] = c
