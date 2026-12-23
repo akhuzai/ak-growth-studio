@@ -33,7 +33,8 @@ def made(db, cfg, tmp_path):
     db.commit()
     service.analyze_batch(db, 5)
     c = Client()
-    r = daily.run(db, client=c, acct_id="u", width=108, height=192)
+    assert daily.run(db, client=c, acct_id="u", width=108, height=192)["made"] == 0      # a Reel he posted is never offered by itself
+    r = daily.run(db, media_id=m.id, client=c, acct_id="u", width=108, height=192)
     assert r["made"] == 1, r
     return m, daily.sides()[0], c
 
@@ -137,6 +138,6 @@ def test_a_take_he_posted_recently_or_three_times_is_never_used(db, cfg, tmp_pat
 def test_a_reel_whose_old_chopped_edit_was_thrown_away_gets_a_new_one(db, made):
     m, s, c = made
     recut.discard(s["id"])
-    assert daily.run(db, client=c, acct_id="u", width=108, height=192)["made"] == 0        # he said no to this one
+    assert daily.run(db, media_id=m.id, client=c, acct_id="u", width=108, height=192)["made"] == 0        # he said no to this one
     recut.save({**recut.load(s["id"]), "sources": [{**x, "role": "moment"} for x in s["sources"]]})
-    assert daily.run(db, client=c, acct_id="u", width=108, height=192)["made"] == 1
+    assert daily.run(db, media_id=m.id, client=c, acct_id="u", width=108, height=192)["made"] == 1

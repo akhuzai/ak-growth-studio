@@ -209,6 +209,8 @@ def make_edit(c: Ctx, id: int, **kw):  # noqa: A002
     line = (m.caption or "").split("\n")[0][:50]
     if kw.get("for") == "youtube":
         return _job(c, "studio_rescue", {"media_id": m.id, "asked_by": c.agent}, f"مونتاج يوتيوب: {line}")
+    if not c.owner_spoke:                                         # 24 Dec 2026: what he already posted is not offered again, unless he asks for it himself
+        return {"error": "the owner does not want Reels he already posted offered again on Instagram"}
     return _job(c, "studio_daily", {"media_id": m.id, "asked_by": c.agent}, f"مونتاج انستا: {line}")
 
 

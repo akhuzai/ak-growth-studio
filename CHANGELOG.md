@@ -1,5 +1,10 @@
 # Changelog
 
+## No repeated videos (24 Dec 2026)
+- Every video gets one look: a typical picture, and the maker, colour, place and light seen by the free model on his own computer. A new video with the same car on the same outing as one he already got is refused for good, before its 4K original is downloaded. "Already got" includes what he rejected.
+- When the model has to wait, nothing is offered yet. Waiting videos are checked again at every run.
+- Reels he already posted are no longer offered as new edits; only when he asks for one himself.
+
 ## Partnerships: one press per company (23 Dec 2026)
 - "Approve and open their chat" now copies through the Mac itself (the app window refused the copy), opens the company's chat, records it, and brings the next company with its letter ready. One button takes a letter back that he did not send.
 - The page says what happened: the chat was opened. Sending stays his, because Meta lets no app start a conversation; the app still has no access to messages.

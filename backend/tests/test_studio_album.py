@@ -89,7 +89,9 @@ def test_daily_reels_use_the_originals_and_the_new_footage(db, cfg, cloud):
     m, c = cloud
     album.look_through(db)
     c.calls.clear()
-    assert daily.run(db, width=108, height=192)["made"] == 2
+    assert daily.run(db, width=108, height=192)["made"] == 1                    # only the one nobody saw
+    assert not any("/big/" in x for x in c.calls[:1])
+    assert daily.run(db, media_id=m.id, width=108, height=192)["made"] == 1
     new, old = sorted(daily.sides(), key=lambda s: s["media_id"] or 0)
     assert new["album_id"] == "FRESH-2" and new["car"] is None and "{" not in new["caption"] and new["status"] == "ready", new["qc"]["reasons"]
     assert old["media_id"] == m.id and old["footage"] == new["footage"] == "icloud_original" and old["status"] == "ready"
@@ -107,7 +109,8 @@ def test_icloud_down_means_the_old_way_not_a_stop(db, cfg, cloud):
     m, c = cloud
     album.look_through(db)
     c.down, album._LIVE["at"] = True, 0.0
-    r = daily.run(db, width=108, height=192)
+    assert daily.run(db, width=108, height=192)["made"] == 0
+    r = daily.run(db, media_id=m.id, width=108, height=192)
     assert r["made"] == 1 and daily.sides()[0]["media_id"] == m.id and daily.sides()[0]["footage"] == "instagram_copy" and _left(cfg) == []
 
 

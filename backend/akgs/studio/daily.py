@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from .. import activity, settings
 from ..media import probe as P
 from ..models import LocalAsset, Media, PublishItem, utcnow
-from . import album, dupes, eye, logo, moments, qc, recut, rescue, score
+from . import album, alike, dupes, eye, logo, moments, qc, recut, rescue, score
 
 SERIES = "daily"
 MAX_PARTNERS = 3               # resumable upload: "up to 3 Instagram usernames" (Meta docs, 2026-12)
@@ -316,7 +316,6 @@ def run(db: Session, *, media_id: int | None = None, client=None, acct_id: str =
         s["collaborators"], s["user_tags"] = people_for(db, m, s.get("car"), client, acct_id)
         recut.save(s)
     db.commit()
-    want = min(PER_RUN, KEEP - len(waiting()))
     if media_id is not None:                                      # he (or an employee) asked for this Reel by name
         m = db.get(Media, int(media_id))
         if m is None:
@@ -331,47 +330,54 @@ def run(db: Session, *, media_id: int | None = None, client=None, acct_id: str =
             return {"made": 0, "refused": 1, "reason": str(e)[:200]}
         db.commit()
         return {"made": 1, "refused": 0, "title": s["title"], "ready": s["status"] == "ready"}
-    pool = candidates(db, rows) if want > 0 else []
-    # what nobody saw yet comes first (23 Dec 2026); his archive only when the album has nothing left
-    fresh = album.unseen(db, {s["album_id"] for s in recut.all_recuts() if s.get("album_id")}, rows) if want > 0 else []
-    fresh.sort(key=lambda x: -album_rank(db, x[0]))              # stable: the newest first among equals
-    while fresh and len(made) < want and len(waiting()) < KEEP:
-        rid, _it = fresh.pop(0)
-        try:
-            made.append(make_new(db, rid, rows, client=client, acct_id=acct_id, width=width, height=height))
-            db.commit()
-        except album.Unusable as e:
-            db.rollback()
-            album.refuse(rid, str(e))
-        except album.NoAlbum as e:                                # iCloud does not answer: his archive goes on
-            db.rollback()
-            activity.log(db, "editor", "The iCloud album did not answer", "warn", result=str(e)[:200])
-            break
-        except Exception as e:  # noqa: BLE001 - one video must not stop the others
-            db.rollback()
-            refused += 1
-            album.refuse(rid, str(e) or type(e).__name__)
-            if refused >= 8:
-                break
-    while pool and len(made) < want and refused < 8:
-        last = [s.get("car") for s in sides()[-2:]]
-        m = next((x for x in pool[:25] if (score.car_of(db, x) or {}).get("label") not in last or not last), pool[0])
-        pool.remove(m)
-        try:
-            made.append(make(db, m, rows, client=client, acct_id=acct_id, width=width, height=height))
-            db.commit()
-        except Exception as e:  # noqa: BLE001 - one Reel must not stop the others
-            db.rollback()
-            refused += 1
-            if not getattr(e, "retry", False):
-                db.refresh(m)
-                m.features = {**(m.features or {}), "daily_refused": {"at": utcnow().isoformat(), "reason": str(e)[:200]}}
+    # only videos nobody saw yet. What he already posted is never offered again by itself (24 Dec 2026: "no need to repeat everything")
+    fresh = album.unseen(db, {s["album_id"] for s in recut.all_recuts() if s.get("album_id")}, rows) if album.guid(db) else []
+    note = None
+    try:
+        got = alike.given(db, rows) if fresh or waiting() else {}
+        db.commit()
+        for s in waiting():                                       # a repeat that was made before this check existed
+            own = alike.key_of(s)
+            if own in got and not s.get("error") and alike.twin(got[own], {k: v for k, v in got.items() if k not in {alike.key_of(w) for w in waiting() if w["created_at"] >= s["created_at"]}}, own):
+                recut.discard(s["id"])
+                activity.log(db, "editor", f"Daily Reel dropped: {s['title']}", "ok", result="the same car on the same outing as another video")
+        want = min(PER_RUN, KEEP - len(waiting()))
+        fresh.sort(key=lambda x: -album_rank(db, x[0]))           # stable: the newest first among equals
+        while fresh and len(made) < want and len(waiting()) < KEEP:
+            rid, _it = fresh.pop(0)
+            try:
+                d = alike.look_album(db, rid)
+                old = alike.twin(d, got, f"album:{rid}") if d else None
+                if old:
+                    album.refuse(rid, f"the same car on the same outing as {old}")
+                    continue
+                made.append(make_new(db, rid, rows, client=client, acct_id=acct_id, width=width, height=height))
+                if d:
+                    got[f"album:{rid}"] = d
                 db.commit()
+            except album.Unusable as e:
+                db.rollback()
+                album.refuse(rid, str(e))
+            except (album.NoAlbum, alike.Wait):
+                raise
+            except Exception as e:  # noqa: BLE001 - one video must not stop the others
+                db.rollback()
+                refused += 1
+                album.refuse(rid, str(e) or type(e).__name__)
+                if refused >= 8:
+                    break
+    except alike.Wait as e:
+        db.rollback()
+        note = f"the model could not compare yet: {e}"
+    except album.NoAlbum as e:
+        db.rollback()
+        note = str(e)[:200]
+        activity.log(db, "editor", "The iCloud album did not answer", "warn", result=note)
     day = (utcnow() + BAHRAIN).date().isoformat()
     if waiting():
         activity.notify(db, "daily_reel", "فيديو اليوم جاهز لموافقتك", waiting()[0]["title"], dedupe_key=f"daily_reel:{day}")
         db.commit()
-    return {"made": len(made), "refused": refused, "waiting": len(waiting())}
+    return {"made": len(made), "refused": refused, "waiting": len(waiting()), **({"note": note} if note else {})}
 
 
 # --------------------------------------------------------------------------- approve -> Instagram
