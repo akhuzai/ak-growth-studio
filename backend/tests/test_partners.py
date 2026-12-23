@@ -41,6 +41,7 @@ def sites(db, monkeypatch):
     monkeypatch.setattr(web, "TRANSPORT", httpx.MockTransport(handle))
     s["hits"] = hits
     settings.set_(db, "partners.ready", True)
+    settings.set_(db, "partners.round", 2)
     db.add(IGAccount(ig_user_id="u", username="akhuzai", login_type="facebook", token_secret_name="t", followers_count=17000, is_active=True)) if hasattr(IGAccount, "is_active") else db.add(IGAccount(ig_user_id="u", username="akhuzai", login_type="facebook", token_secret_name="t", followers_count=17000))
     db.commit()
     return s
@@ -158,6 +159,7 @@ def test_shipping_refusal_and_unknown():
 # --- no company twice
 def test_duplicates_and_current_partners(db, sites):
     settings.set_(db, "partners.ready", None)
+    settings.set_(db, "partners.round", None)
     engine.prepare(db)
     n = db.query(Company).count()
     engine.prepare(db)
@@ -187,10 +189,10 @@ def test_blacklist_stays(db, company):
 def test_first_letter_is_personal_true_and_has_his_terms(db, company):
     f = {"followers": 17000, "views_90d": 1200000, "best": "https://www.instagram.com/reel/x/"}
     x = letters.first(company, f)
-    for w in ("Grippo Z1 Suction Mount", "since 2009", "Rising Talents", "17,000 followers", "1,200,000 views", "shipping to Bahrain", "customs", "no deposit", "can't promise"):
+    for w in ("Grippo Z1 Suction Mount", "since 2009", "Rising Talents", "17,000 followers", "1,200,000 views", "shipping to Bahrain", "customs", "all costs covered on your end", "honest review", "Akhuzai"):
         assert w in x["body"], w
     assert letters.check(x["body"], f, "first") == {"stop": [], "warn": []}
-    assert "views" not in letters.first(company, {"followers": None, "views_90d": None})["body"].split("Instagram as")[1][:40]
+    assert "views in" not in letters.first(company, {"followers": None, "views_90d": None})["body"]
 
 
 def test_check_finds_holes_promises_and_invented_numbers():
@@ -459,7 +461,124 @@ def test_he_corrects_a_wrong_website(client, sites, db):
     login(client)
     r = client.post("/api/partners", json={"name": "Grippo", "website": "wrong.com", "category": "mount"}).json()
     assert r["stage"] == "unverified"
-    r2 = client.post("/api/partners", json={"name": "Grippo", "website": "grippo.com", "category": "mount"}).json()
+    r2 = client.post("/api/partners", json={"name": "Grippo", "website": "https://grippo.com/", "category": "mount"}).json()
     assert r2["id"] == r["id"] and r2["stage"] == "found"
     d = client.get(f"/api/partners/{r2['id']}").json()
     assert d["data"]["products"][0]["n"] == 0
+
+
+# --- his list, two languages, agents, accounts (23 Dec 2026)
+NUMBER = "+973 30000001"
+
+
+def test_his_list_is_in_once_and_agents_wait_for_the_brand(db, sites):
+    settings.set_(db, "partners.ready", None)
+    settings.set_(db, "partners.round", None)
+    engine.prepare(db)
+    from akgs.partners.wishlist import rows
+    assert len(rows()) > 110 and all(engine.find(db, w["name"]) for w in rows())
+    assert len({c.key for c in db.query(Company)}) == db.query(Company).count()
+    a, b = engine.find(db, "Meguiar's"), engine.find(db, "Meguiar's Bahrain")
+    assert a.id != b.id and a.data["country"] == "USA" and b.data["country"] == "Bahrain"
+    a.stage = b.stage = "found"
+    assert engine.write_first(db, b) is not None and engine.write_first(db, a) is None and engine.relative(db, a).id == b.id
+
+
+def test_two_languages_and_only_the_shown_one_leaves(db, company, mail):
+    settings.set_(db, engine.K_PHONE, NUMBER)
+    lt = engine.write_first(db, company)
+    ar, en = lt.info["ar"]["body"], lt.info["en"]["body"]
+    assert lt.info["lang"] == "en" and lt.body == en and NUMBER in en and NUMBER in ar
+    assert "هلا فريق Grippo" in ar and "الجمارك" in ar and "بدون أي تكلفة علي" in ar and "ريفيو بتجربتي الفعلية" in ar
+    assert not lt.info["warn"], "his own number is no warning"
+    assert letters.check(ar + " 39999999", {"phone": NUMBER}, "first")["warn"] and not letters.check(ar, {"phone": NUMBER, **engine.facts(db)}, "first")["warn"]
+    engine.approve(db, lt.id, subject=lt.info["ar"]["subject"], body=ar, address=lt.address, how="mail", lang="ar")
+    db.commit()
+    engine.send_due(db)
+    assert len(mail.sent) == 1 and "هلا فريق" in mail.sent[0].get_content() and "Hey Grippo" not in mail.sent[0].get_content()
+    for x in db.query(Letter).filter(Letter.status == "sent"):
+        x.sent_at = utcnow() - timedelta(days=30)
+    engine.followups(db)
+    assert "أذكركم" in engine.drafts(db, company).one().body
+
+
+def test_shops_in_bahrain_get_arabic_without_customs(db, company):
+    company.data = {**company.data, "country": "Bahrain"}
+    b = letters.both(company, {})
+    assert b["lang"] == "ar" and "الجمارك" not in b["ar"]["body"] and "بدون أي تكلفة علي" in b["ar"]["body"]
+
+
+def test_every_kind_has_words_in_both_languages(db, company):
+    from akgs.partners.catalog import CATEGORIES
+    from akgs.partners.wishlist import ARABIC
+    assert set(CATEGORIES) <= set(ARABIC)
+    seen = set()
+    for k in CATEGORIES:
+        for n in range(6):
+            c = Company(id=n, name="X", category=k, data={"country": "Bahrain"} if n % 2 else {})
+            for lang in ("ar", "en"):
+                x = letters.first(c, {}, lang)
+                assert letters.check(x["body"], {}, "first") == {"stop": [], "warn": []}, (k, x["body"])
+                seen.add(x["body"])
+    assert len(seen) >= len(CATEGORIES) * 6
+
+
+@pytest.mark.parametrize("text,key,bad", [("نقدر نعطيك خصم 30%", "discount", True), ("الشحن عليك والباقي علينا", "shipping", True), ("تشتري المنتج ونرجع لك المبلغ", "refund", True), ("نعتذر، ما عندنا مجال الحين", "no", False), ("موافقين، شنو عنوانك؟", "address", False), ("نبي حقوق الاستخدام كاملة", "rights", True)])
+def test_arabic_answers(db, company, mail, text, key, bad):
+    a = letters.analyse(text)
+    assert key in [f["key"] for f in a["found"]] and bool(a["against_his_terms"]) is bad
+    engine.take_in(db, company, sender="", subject="رد", text=text, message_id=None, at=utcnow())
+    assert "هلا فريق" in engine.drafts(db, company).one().body
+
+
+class Meta:
+    def __init__(self, accounts):
+        self.accounts, self.asked = accounts, []
+
+    def business_discovery(self, uid, u):
+        self.asked.append(u)
+        if u not in self.accounts:
+            raise RuntimeError("Invalid user id")
+        return {"business_discovery": {"username": u, "followers_count": 900, **self.accounts[u]}}
+
+
+def test_shop_without_website_is_found_by_its_account_and_says_so(db, sites):
+    c = engine.add(db, "Curven Store", None, "shop", "من قائمتك")
+    c.data = {"country": "Bahrain"}
+    m = Meta({"curvenbh": {"name": "Curven", "biography": "Cameras in Manama, Bahrain. sales@curven.example"}})
+    assert engine.examine(db, c, m, "1") and c.stage == "found" and c.data["account"] == "by name" and c.handles == ["curvenbh"]
+    assert c.data["emails"][0]["address"] == "sales@curven.example" and c.data["products"] == [] and c.data["country"] == "Bahrain"
+    assert any(r["points"] < 0 for r in c.reasons)
+    d = engine.add(db, "Nexcel", None, "shop", "من قائمتك")
+    d.data = {"country": "Bahrain"}
+    m2 = Meta({"nexcel": {"name": "Nexcel Paris", "biography": "Fashion, Paris"}})
+    assert not engine.examine(db, d, m2, "1") and d.stage == "unverified" and len(m2.asked) <= 5
+
+
+def test_account_with_a_proven_website_counts_as_confirmed(db, sites):
+    c = engine.add(db, "Grippo", None, "mount", "من قائمتك", handles=["grippo.mounts"])
+    assert engine.examine(db, c, Meta({"grippo.mounts": {"name": "Grippo", "biography": "mounts", "website": "https://grippo.com/"}}), "1")
+    assert c.domain == "grippo.com" and c.data["account"] == "website" and c.data["products"]
+
+
+def test_first_round_letters_are_written_again(db, company):
+    lt = engine.write_first(db, company)
+    settings.set_(db, "partners.round", None)
+    engine.prepare(db)
+    assert lt.status == "dropped" and lt.info["replaced"] and company.stage == "queued"
+    assert engine.examine(db, company) and engine.write_first(db, company) is not None
+
+
+def test_page_buttons_phone_and_account(client, sites, db, company):
+    login(client)
+    assert client.post("/api/partners/phone", json={"phone": NUMBER}).json()["phone"] == NUMBER
+    r = client.get("/api/partners").json()
+    row = next(c for c in r["companies"] if c["id"] == company.id)
+    assert {"country", "instagram", "latest", "idea", "price", "asks", "last_contact", "answers"} <= set(row) and row["idea"]
+    assert client.post(f"/api/partners/{company.id}/stage", json={"stage": "contacted", "note": "2025"}).json()["stage"] == "contacted"
+    db.expire_all()
+    assert engine.followups(db) == 0 and engine.write_first(db, company) is None
+    assert client.post(f"/api/partners/{company.id}/stage", json={"stage": "partner"}).json()["stage"] == "partner"
+    x = client.post("/api/partners", json={"name": "Mr. Shine", "instagram": "@mrshine.bh", "category": "care"}).json()
+    assert x["stage"] == "queued" and db.query(Job).filter(Job.kind == "partners_scan").count() == 1
+    assert client.post("/api/partners", json={"name": "Nobody", "category": "care"}).status_code == 400

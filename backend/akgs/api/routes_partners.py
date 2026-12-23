@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
@@ -14,6 +15,7 @@ from ..jobs.core import enqueue
 from ..models import Job
 from ..partners import engine, mailbox, web
 from ..partners.catalog import CATEGORIES
+from ..partners.wishlist import ARABIC, COUNTRY_AR
 from ..partners.models import Company, Event, Letter, ensure
 from .deps import Auth, get_db
 
@@ -35,8 +37,14 @@ def _letter(x: Letter) -> dict:
 def _row(c: Company, letters: list[Letter]) -> dict:
     d = c.data or {}
     p = engine.letters.pick(d, c.category)
+    sent = [x for x in letters if x.status == "sent"]
+    answers = [x for x in letters if x.kind == "in"]
+    asks = {f["key"]: f["ar"] for x in answers for f in (x.info or {}).get("found") or [] if f["key"] in ("rights", "exclusive", "shipping", "refund", "deposit", "discount")}
     return {"id": c.id, "name": c.name, "domain": c.domain, "category": CATEGORIES.get(c.category, ("أخرى",))[0], "stage": c.stage, "score": c.score, "source": c.source, "note": c.note, "updated_at": _z(c.updated_at), "logo": d.get("logo"),
-            "product": p, "waiting": next((x.kind for x in letters if x.status == "draft"), None), "mails_before": d.get("mails_before")}
+            "product": p, "waiting": next((x.kind for x in letters if x.status == "draft"), None), "mails_before": d.get("mails_before"),
+            "website": d.get("website"), "instagram": (d.get("social") or {}).get("instagram"), "account": d.get("account"), "country": COUNTRY_AR.get(d.get("country") or "", d.get("country")), "his": bool(d.get("his")),
+            "latest": [x["title"] for x in (d.get("products") or [])[:3]], "idea": (ARABIC.get(c.category) or ARABIC["other"])[1][c.id % 2],
+            "price": p.get("price") if p else None, "asks": asks, "last_contact": _z(max((x.sent_at for x in sent if x.sent_at), default=None)), "answers": len(answers)}
 
 
 def _get(db: Session, cid: int) -> Company:
@@ -54,7 +62,7 @@ def board(db: Session = Depends(get_db)):
         by.setdefault(x.company_id, []).append(x)
     rows = [_row(c, by.get(c.id, [])) for c in db.query(Company).filter(Company.stage != "queued").order_by(Company.score.desc(), Company.id)]
     busy = db.query(Job.id).filter(Job.kind == "partners_scan", Job.status.in_(("queued", "running"))).first() is not None
-    return {"companies": rows, "queued": db.query(Company.id).filter(Company.stage == "queued").count(), "high": engine.HIGH, "mail": mailbox.state(db), "last": settings.get(db, engine.K_LAST), "searching": busy,
+    return {"companies": rows, "queued": db.query(Company.id).filter(Company.stage == "queued").count(), "high": engine.HIGH, "mail": mailbox.state(db), "last": settings.get(db, engine.K_LAST), "phone": settings.get(db, engine.K_PHONE), "searching": busy,
             "categories": {k: v[0] for k, v in CATEGORIES.items()}}
 
 
@@ -95,6 +103,7 @@ class LetterBody(BaseModel):
     body: str = Field(max_length=8000)
     address: str | None = Field(default=None, max_length=200)
     how: str = "mail"
+    lang: str | None = None                      # which of the two versions he approved
 
 
 @router.post("/letters/{lid}/approve")
@@ -102,7 +111,7 @@ def approve(lid: int, b: LetterBody, db: Session = Depends(get_db)):
     if b.how not in ("mail", "hand"):
         raise HTTPException(400, "how must be mail or hand")
     try:
-        lt = engine.approve(db, lid, subject=b.subject, body=b.body, address=b.address, how=b.how)
+        lt = engine.approve(db, lid, subject=b.subject, body=b.body, address=b.address, how=b.how, lang=b.lang)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     if lt.status == "approved":
@@ -116,6 +125,8 @@ def save(lid: int, b: LetterBody, db: Session = Depends(get_db)):
     if lt is None or lt.status != "draft":
         raise HTTPException(400, "هالرسالة انتهت")
     lt.subject, lt.body, lt.address = b.subject.strip(), b.body.strip(), (b.address or "").strip() or None
+    if b.lang in ("ar", "en"):
+        lt.info = {**(lt.info or {}), "lang": b.lang, b.lang: {"subject": lt.subject, "body": lt.body}}
     lt.info = {**(lt.info or {}), **engine.letters.check(lt.body, engine.facts(db), lt.kind)}
     return _letter(lt)
 
@@ -194,26 +205,52 @@ def answer(cid: int, b: Answer, db: Session = Depends(get_db)):
 
 class New(BaseModel):
     name: str = Field(min_length=2, max_length=160)
-    website: str = Field(min_length=4, max_length=200)
+    website: str = Field(default="", max_length=200)
+    instagram: str = Field(default="", max_length=60)
     category: str
 
 
 @router.post("")
 def add(b: New, db: Session = Depends(get_db)):
     engine.prepare(db)
-    old = engine.find(db, b.name, b.website)
-    if old and old.stage == "unverified" and not engine.find(db, None, b.website):
-        engine.move_site(db, old, b.name, b.website)             # he knows their real website
-        old.category = b.category
-        engine.examine(db, old)
-        return {"id": old.id, "stage": old.stage, "note": old.note}
-    if old:
+    site, ig = b.website.strip(), b.instagram.strip().lstrip("@").lower().rstrip("/").split("/")[-1]
+    if ig and not re.fullmatch(r"[a-z0-9_.]{2,30}", ig):
+        raise HTTPException(400, "اسم حساب إنستغرام مو صحيح")
+    if len(site) < 4 and not ig:
+        raise HTTPException(400, "اكتب موقعهم أو حسابهم في إنستغرام")
+    old = engine.find(db, b.name, site or None, ig or None)
+    if old and old.stage != "unverified":
         raise HTTPException(400, f"موجودة عندنا باسم {old.name}")
-    c = engine.add(db, b.name, b.website, b.category, "ضفتها إنت")
+    if old:                                                      # he knows their real website or account
+        old.category = b.category
+        if site:
+            if not engine.find(db, None, site):
+                engine.move_site(db, old, b.name, site)
+        else:
+            old.stage, old.handles, old.note = "queued", [ig], None
+            old.data = {k: v for k, v in (old.data or {}).items() if k != "start"}
+        c = old
+    else:
+        c = engine.add(db, b.name, site or None, b.category, "ضفتها إنت", handles=[ig] if ig else ())
     if c is None:
         raise HTTPException(400, "ما قدرت أضيفها")
-    engine.examine(db, c)
-    return {"id": c.id, "stage": c.stage, "note": c.note}
+    if site:
+        engine.examine(db, c)
+    else:                                                        # accounts are read by the search job, through Meta's official API
+        enqueue(db, "partners_scan", {}, priority=6, dedupe_key="sched:partners_scan", trigger="owner")
+    return {"id": c.id, "stage": c.stage, "note": c.note or (None if site else "بفحص الحساب الحين، شوفها بعد دقايق")}
+
+
+class Phone(BaseModel):
+    phone: str = Field(default="", max_length=30)
+
+
+@router.post("/phone")
+def phone(b: Phone, db: Session = Depends(get_db)):
+    """The number he wants under his letters. Kept in his own settings on this computer."""
+    v = re.sub(r"[^\d+ ]", "", b.phone).strip()
+    settings.set_(db, engine.K_PHONE, v or None)
+    return {"phone": v or None}
 
 
 @router.post("/scan")

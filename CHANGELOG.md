@@ -1,6 +1,12 @@
 # Changelog
 
 
+## Brand Collaborations: his own list and tone (23 Dec 2026)
+- His list of companies with country and category; an agent and its brand are never both written to. Companies without a known website are looked up as professional accounts through Meta's official API, and the page says when an account was found by name only.
+- Every letter in Arabic and English in his own tone; only the version on the screen is sent. Gulf shops get Arabic. Answers in Arabic are understood too.
+- Already contacted / Existing partner buttons, costs, usage rights, video idea, full table. His phone number lives in his settings only.
+- A website written with https:// is read correctly.
+
 ## Partnerships after the first real round (23 Dec 2026)
 - The product to ask for is chosen by how it suits his filming (suction, action camera, magnetic, engine sound), not by date alone; phone and fashion items never.
 - Shops without a public product list: product pages linked from the home page. Short brand names (SPINN), corrected websites, a "Not proven" tab, and he can enter the right website himself.

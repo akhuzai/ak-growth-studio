@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { bh, fmt, post, useApi } from "../api";
-import { Button, Copy, Drawer, ErrorBox, Field, Loading, Page, Tabs } from "../components/ui";
+import { Button, Copy, Drawer, ErrorBox, Field, Loading, Page, Table, Tabs } from "../components/ui";
 import { useI18n } from "../i18n";
 
 type L = [string, string];                                                 // Arabic, English
@@ -41,7 +41,7 @@ const Out = ({ to, children }: { to?: string | null; children: any }) => to && t
   : <bdi>{children}</bdi>;
 
 /** The letter exactly as it will leave. What he approves is what is on the screen. */
-function LetterBox({ x, form, mail, onDone }: { x: any; form?: string | null; mail: any; onDone: () => void }) {
+function LetterBox({ x, form, ig, mail, onDone }: { x: any; form?: string | null; ig?: any; mail: any; onDone: () => void }) {
   const { lang } = useI18n();
   const s = (v: L) => v[lang === "ar" ? 0 : 1];
   const [subject, setSubject] = useState(x.subject);
@@ -50,10 +50,12 @@ function LetterBox({ x, form, mail, onDone }: { x: any; form?: string | null; ma
   const [edit, setEdit] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [info, setInfo] = useState<any>(x.info || {});
-  useEffect(() => { setSubject(x.subject); setBody(x.body); setTo(x.address || ""); setInfo(x.info || {}); setEdit(false); }, [x.id]);
+  const [tongue, setTongue] = useState<string | null>(x.info?.lang || null);
+  const swap = (l: string) => { const v = info[l]; if (!v || l === tongue) return; setInfo({ ...info, [tongue!]: { subject, body } }); setTongue(l); setSubject(v.subject); setBody(v.body); setEdit(false); };
+  useEffect(() => { setSubject(x.subject); setBody(x.body); setTo(x.address || ""); setInfo(x.info || {}); setTongue(x.info?.lang || null); setEdit(false); }, [x.id]);
   const go = async (path: string, extra: any = {}) => {
     setErr(null);
-    try { const r = await post(`/api/partners/letters/${x.id}/${path}`, { subject, body, address: to || null, ...extra }); if (r?.info) setInfo(r.info); if (path === "save") setEdit(false); onDone(); } catch (e: any) { setErr(e.message); }
+    try { const r = await post(`/api/partners/letters/${x.id}/${path}`, { subject, body, address: to || null, lang: tongue, ...extra }); if (r?.info) setInfo(r.info); if (path === "save") setEdit(false); onDone(); } catch (e: any) { setErr(e.message); }
   };
   const canMail = mail?.connected && !!to;
   const kind: Record<string, L> = { first: ["أول رسالة", "First letter"], followup: ["متابعة", "Follow-up"], answer: ["رد مقترح", "Suggested answer"] };
@@ -61,16 +63,17 @@ function LetterBox({ x, form, mail, onDone }: { x: any; form?: string | null; ma
     <section className="space-y-3 rounded-[14px] border border-line bg-surface p-4">
       <div className="flex items-baseline justify-between gap-3"><h4 className="text-[15px] font-semibold">{s(kind[x.kind] || kind.first)}</h4>
         {!edit && <button onClick={() => setEdit(true)} className="min-h-[32px] px-2 text-[13px] text-muted underline underline-offset-4 hover:text-fg">{s(["عدّل", "Edit"])}</button>}</div>
+      {info.ar && info.en && <div className="space-y-1"><Tabs value={tongue || "en"} onChange={swap} tabs={[{ key: "ar", label: "عربي" }, { key: "en", label: "English" }]} /><p className="text-[12.5px] text-muted">{s(["بتنرسل النسخة اللي تشوفها جدامك بس.", "Only the version you see is sent."])}</p></div>}
       {edit ? (
-        <div className="space-y-2" dir="ltr">
+        <div className="space-y-2" dir={tongue === "ar" ? "rtl" : "ltr"}>
           <input value={to} onChange={(e) => setTo(e.target.value)} placeholder="partnerships@company.com" aria-label={s(["إيميل الشركة", "Company email"])} />
           <input value={subject} onChange={(e) => setSubject(e.target.value)} aria-label={s(["العنوان", "Subject"])} />
           <textarea rows={16} value={body} onChange={(e) => setBody(e.target.value)} aria-label={s(["الرسالة", "Letter"])} />
           <Button small onClick={() => go("save")}>{s(["احفظ التعديل", "Save changes"])}</Button>
         </div>
       ) : (
-        <div dir="ltr" className="space-y-2 text-start text-[14px] leading-relaxed">
-          <div className="text-[13px] text-muted">{to ? `To: ${to}` : s(["ما في إيميل. ترسلها من نموذج موقعهم", "No email address. Use the form on their website"])}</div>
+        <div dir={tongue === "ar" ? "rtl" : "ltr"} className="space-y-2 text-start text-[14px] leading-relaxed">
+          <div className="text-[13px] text-muted">{to ? <bdi dir="ltr">{`To: ${to}`}</bdi> : s(["ما في إيميل. ترسلها من موقعهم أو من حسابك في إنستغرام", "No email address. Send it from their website or from your own Instagram"])}</div>
           <div className="font-semibold">{subject}</div>
           <div className="whitespace-pre-wrap break-words">{body}</div>
         </div>
@@ -79,10 +82,10 @@ function LetterBox({ x, form, mail, onDone }: { x: any; form?: string | null; ma
       {[...(info.stop || [])].map((w: string) => <p key={w} className="text-[13px] text-bad">{w}</p>)}
       {[...(info.warn || [])].map((w: string) => <p key={w} className="text-[13px] text-warn">{s(["انتبه: ", "Check: "])}{w}</p>)}
       <ErrorBox error={err} />
-      {!canMail && <p className="text-[13px] text-muted">{mail?.connected ? s(["انسخ الرسالة وارسلها من نموذج موقعهم، وبعدها اضغط أرسلتها.", "Copy the letter into the form on their website, then press I sent it."]) : s(["إيميلك مو مربوط. اربطه تحت في هالصفحة، أو انسخ الرسالة وارسلها إنت.", "Your mailbox is not connected. Connect it at the bottom of the page, or copy the letter and send it yourself."])}</p>}
+      {!canMail && <p className="text-[13px] text-muted">{mail?.connected ? s(["انسخ الرسالة وارسلها من موقعهم أو من حسابك في إنستغرام، وبعدها اضغط أرسلتها.", "Copy the letter into the form on their website or send it from your own Instagram, then press I sent it."]) : s(["إيميلك مو مربوط. اربطه تحت في هالصفحة، أو انسخ الرسالة وارسلها إنت.", "Your mailbox is not connected. Connect it at the bottom of the page, or copy the letter and send it yourself."])}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {canMail ? <Button kind="primary" disabled={edit} onClick={() => go("approve", { how: "mail" })}>{s(["وافق وارسل", "Approve and send"])}</Button>
-          : <><Copy text={`${subject}\n\n${body}`} />{form && <Out to={form}>{s(["نموذج موقعهم", "Their form"])}</Out>}<Button disabled={edit} onClick={() => go("approve", { how: "hand" })}>{s(["أرسلتها", "I sent it"])}</Button></>}
+          : <><Copy text={`${subject}\n\n${body}`} />{form && <Out to={form}>{s(["نموذج موقعهم", "Their form"])}</Out>}{ig?.url && <Out to={ig.url}>{`@${ig.name}`}</Out>}<Button disabled={edit} onClick={() => go("approve", { how: "hand" })}>{s(["أرسلتها", "I sent it"])}</Button></>}
         <Button kind="ghost" onClick={() => go("drop")}>{s(["امسح الرسالة", "Discard letter"])}</Button>
       </div>
     </section>
@@ -110,12 +113,22 @@ function Company({ id, mail, onChange }: { id: number; mail: any; onChange: () =
         <div className="text-center"><div className="text-[26px] font-semibold leading-none tabular-nums">{fmt(c.score)}</div><div className="text-[11.5px] text-muted">{s(["من 100", "of 100"])}</div></div>
       </div>
       {c.mails_before > 0 && <p className="text-warn">{s([`في إيميلك ${c.mails_before} رسالة قديمة معاهم. شوفها قبل ما تراسلهم.`, `Your mailbox already has ${c.mails_before} messages with them. Look at those first.`])}</p>}
+      {c.account === "by name" && <p className="text-warn">{s(["هالحساب لقيته بالاسم بس، وما في موقع رسمي يأكده. افتحه وتأكد قبل ما توافق.", "This account was found by name only and no official website confirms it. Open it and check before you approve."])}</p>}
       {c.note && <p dir="auto" className="text-muted">{c.note}</p>}
-      {drafts.map((x: any) => <LetterBox key={x.id} x={x} form={d.form} mail={mail} onDone={() => { reload(); onChange(); }} />)}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+        <dt className="text-muted">{s(["البلد", "Country"])}</dt><dd>{c.country || s(["غير معروف", "Unknown"])}</dd>
+        <dt className="text-muted">{s(["المنتج المناسب", "Recommended product"])}</dt><dd dir="auto">{c.product ? <Out to={c.product.url}>{c.product.title}</Out> : s(["ما لقيت منتج يناسب شغلك في موقعهم", "Nothing on their site suits your work"])}</dd>
+        <dt className="text-muted">{s(["فكرة الفيديو", "Video idea"])}</dt><dd>{c.idea}</dd>
+        <dt className="text-muted">{s(["التكاليف", "Costs"])}</dt><dd>{s(["عليك: صفر. كل شي عليهم، وهذا مكتوب في الرسالة.", "You: nothing. Everything is on them, and the letter says so."])} {c.price && <span className="text-muted">{s([`سعر المنتج في موقعهم ${c.price} (بعملة موقعهم).`, `Price on their site: ${c.price} (their currency).`])}</span>}</dd>
+        <dt className="text-muted">{s(["حقوق الاستخدام", "Usage rights"])}</dt><dd>{c.asks?.rights || c.asks?.exclusive ? <span className="text-warn">{[c.asks.rights, c.asks.exclusive].filter(Boolean).join("، ")}</span> : s(["يعيدون نشر البوست مع ذكر حسابك. الإعلانات المدفوعة والملفات الأصلية والحصرية ما تنعطى إلا بموافقتك.", "They may repost with credit. Paid ads, original files and exclusivity only if you agree."])}</dd>
+      </dl>
+      {drafts.map((x: any) => <LetterBox key={x.id} x={x} form={d.form} ig={d.social?.instagram} mail={mail} onDone={() => { reload(); onChange(); }} />)}
       <ErrorBox error={err} />
       <div className="flex flex-wrap gap-2">
-        {c.stage === "unverified" && <p className="w-full text-muted">{s(["إذا تعرف موقعهم الصح، اكتبه تحت في \"ضيف شركة\" بنفس الاسم.", "If you know their real website, enter it under Add a company with the same name."])}</p>}
+        {c.stage === "unverified" && <p className="w-full text-muted">{s(["إذا تعرف موقعهم الصح، أو حسابهم، اكتبه تحت في \"ضيف شركة\" بنفس الاسم.", "If you know their real website or account, enter it under Add a company with the same name."])}</p>}
         {["found", "later"].includes(c.stage) && !c.letters.length && <Button kind="primary" onClick={() => act("write")}>{s(["اكتب لهم رسالة", "Write a letter"])}</Button>}
+        {["found", "later", "unverified"].includes(c.stage) && <><Button onClick={() => setAsk({ to: "contacted", q: ["متى راسلتهم وشنو قالوا؟ (اختياري)", "When, and what did they say? (optional)"] })}>{s(["راسلتهم من قبل", "Already contacted"])}</Button>
+          <Button onClick={() => act("stage", { stage: "partner" })}>{s(["شريك حالي", "Existing partner"])}</Button></>}
         {(NEXT[c.stage] || []).map((n) => <Button key={n.to} onClick={() => (n.ask ? setAsk({ to: n.to, q: n.ask }) : act("stage", { stage: n.to }))}>{s(n.name)}</Button>)}
         {["contacted", "talking"].includes(c.stage) && <Button onClick={() => setPaste("")}>{s(["الصق ردهم", "Paste their answer"])}</Button>}
         {!HIDE.includes(c.stage) && !["partner", "unverified"].includes(c.stage) && <><Button onClick={() => act("stage", { stage: "later" })}>{s(["لوقت ثاني", "Save for later"])}</Button><Button onClick={() => setAsk({ to: "rejected", q: ["ليش؟ (اختياري)", "Why? (optional)"] })}>{s(["ارفض", "Reject"])}</Button>
@@ -173,17 +186,27 @@ function Mailbox({ mail, reload }: { mail: any; reload: () => void }) {
       </form></section>);
 }
 
+function Phone({ phone, reload }: { phone?: string | null; reload: () => void }) {
+  const { lang } = useI18n();
+  const s = (v: L) => v[lang === "ar" ? 0 : 1];
+  const [v, setV] = useState(phone || "");
+  useEffect(() => { setV(phone || ""); }, [phone]);
+  return <div className="flex max-w-[460px] items-end gap-2"><div className="flex-1"><Field label={s(["رقمك تحت الرسايل (اتركه فاضي إذا ما تبيه)", "Your number under the letters (leave empty for none)"])}><input dir="ltr" type="tel" value={v} onChange={(e) => setV(e.target.value)} /></Field></div>
+    <Button disabled={v === (phone || "")} onClick={async () => { await post("/api/partners/phone", { phone: v }); reload(); }}>{s(["احفظ", "Save"])}</Button></div>;
+}
+
 function Add({ cats, onAdded }: { cats: Record<string, string>; onAdded: (id: number) => void }) {
   const { lang } = useI18n();
   const s = (v: L) => v[lang === "ar" ? 0 : 1];
-  const [f, setF] = useState({ name: "", website: "", category: "mount" }); const [err, setErr] = useState<string | null>(null);
+  const [f, setF] = useState({ name: "", website: "", instagram: "", category: "mount" }); const [err, setErr] = useState<string | null>(null);
   return (
-    <form className="grid max-w-[460px] gap-2" onSubmit={async (e) => { e.preventDefault(); setErr(null); try { const r = await post("/api/partners", f); setF({ ...f, name: "", website: "" }); if (r.note) setErr(r.note); onAdded(r.id); } catch (x: any) { setErr(x.message); } }}>
+    <form className="grid max-w-[460px] gap-2" onSubmit={async (e) => { e.preventDefault(); setErr(null); try { const r = await post("/api/partners", f); setF({ ...f, name: "", website: "", instagram: "" }); if (r.note) setErr(r.note); onAdded(r.id); } catch (x: any) { setErr(x.message); } }}>
       <h3 className="text-[16px] font-semibold">{s(["ضيف شركة", "Add a company"])}</h3>
       <Field label={s(["الاسم", "Name"])}><input dir="auto" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
       <Field label={s(["الموقع", "Website"])}><input dir="ltr" value={f.website} placeholder="company.com" onChange={(e) => setF({ ...f, website: e.target.value })} /></Field>
+      <Field label={s(["أو حسابهم في إنستغرام", "Or their Instagram account"])}><input dir="ltr" value={f.instagram} placeholder="@company" onChange={(e) => setF({ ...f, instagram: e.target.value })} /></Field>
       <Field label={s(["النوع", "Kind"])}><select value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{Object.entries(cats).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
-      <ErrorBox error={err} /><div><Button type="submit" disabled={f.name.length < 2 || f.website.length < 4}>{s(["ضيفها وافحص موقعها", "Add and check the website"])}</Button></div>
+      <ErrorBox error={err} /><div><Button type="submit" disabled={f.name.length < 2 || (f.website.length < 4 && f.instagram.length < 2)}>{s(["ضيفها وافحصها", "Add and check"])}</Button></div>
     </form>);
 }
 
@@ -193,6 +216,7 @@ export default function Partners() {
   const { data, error, reload } = useApi<any>("/api/partners", [], 15000);
   const [tab, setTab] = useState<string | null>(null);
   const [open, setOpen] = useState<number | null>(null);
+  const [wide, setWide] = useState(false);
   if (!data) return <Page title={s(["الشراكات", "Partnerships"])}>{error ? <ErrorBox error={error} /> : <Loading />}</Page>;
   const all: any[] = data.companies;
   const of = (k: string) => k === "waiting" ? all.filter((c) => c.waiting) : k === "high" ? all.filter((c) => c.stage === "found" && c.score >= data.high) : k === "out" ? all.filter((c) => ["rejected", "blacklisted"].includes(c.stage)) : all.filter((c) => c.stage === k);
@@ -203,16 +227,29 @@ export default function Partners() {
       actions={<Button disabled={data.searching} onClick={async () => { await post("/api/partners/scan"); reload(); }}>{data.searching ? s(["قاعد أدور", "Searching"]) : s(["دوّر الحين", "Search now"])}</Button>}>
       <ErrorBox error={error} />
       <Tabs value={cur} onChange={setTab} tabs={TABS.map((x) => ({ key: x.key, label: <>{s(x.name)} <span className="tabular-nums text-muted">{of(x.key).length || ""}</span></> }))} />
-      {!rows.length ? <p className="py-8 text-[14px] text-muted">{s(T.empty)}</p> : (
+      {!!rows.length && <div className="hidden justify-end md:flex"><Button small kind="ghost" onClick={() => setWide(!wide)}>{wide ? s(["قائمة", "List"]) : s(["جدول كامل", "Full table"])}</Button></div>}
+      {wide && rows.length ? <Table rows={rows} cols={[
+        { key: "name", label: s(["الشركة", "Company"]), render: (c) => <button className="text-start font-semibold underline decoration-line underline-offset-4" onClick={() => setOpen(c.id)}><bdi>{c.name}</bdi></button> },
+        { key: "website", label: s(["الموقع", "Website"]), render: (c) => <Out to={c.website}>{c.domain || "—"}</Out> },
+        { key: "instagram", label: "Instagram", render: (c) => c.instagram ? <Out to={c.instagram.url}>{`@${c.instagram.name}`}</Out> : "—" },
+        { key: "country", label: s(["البلد", "Country"]) }, { key: "category", label: s(["النوع", "Kind"]) },
+        { key: "latest", label: s(["أحدث المنتجات", "Latest products"]), className: "min-w-[180px]", render: (c) => <bdi className="text-[12.5px]">{c.latest.map((x: string) => x.slice(0, 50)).join("، ") || "—"}</bdi> },
+        { key: "product", label: s(["المناسب لك", "Recommended"]), className: "min-w-[150px]", render: (c) => <bdi>{c.product?.title || "—"}</bdi> },
+        { key: "idea", label: s(["الفكرة", "Idea"]), className: "min-w-[180px]" }, { key: "score", label: s(["الأولوية", "Priority"]), render: (c) => fmt(c.score) },
+        { key: "waiting", label: s(["الرسالة", "Letter"]), render: (c) => c.waiting ? <button className="underline underline-offset-4" onClick={() => setOpen(c.id)}>{s(["عربي وإنجليزي", "Arabic and English"])}</button> : "—" },
+        { key: "price", label: s(["التكاليف", "Costs"]), render: (c) => s([`عليك 0${c.price ? `، سعره ${c.price}` : ""}`, `You 0${c.price ? `, price ${c.price}` : ""}`]) },
+        { key: "asks", label: s(["الحقوق والشروط", "Rights and terms"]), className: "min-w-[140px]", render: (c) => Object.values(c.asks || {}).join("، ") || s(["نشر مع ذكر حسابك", "Repost with credit"]) },
+        { key: "last_contact", label: s(["آخر تواصل", "Last contact"]), render: (c) => c.last_contact ? bh(c.last_contact) : "—" }, { key: "answers", label: s(["الردود", "Replies"]) },
+        { key: "stage", label: s(["الحالة", "Status"]), render: (c) => s(TABS.find((x) => x.key === c.stage)?.name || ["مستبعدة", "Excluded"]) }]} /> : !rows.length ? <p className="py-8 text-[14px] text-muted">{s(T.empty)}</p> : (
         <ul className="divide-y divide-line">{rows.map((c) => (
           <li key={c.id}><button onClick={() => setOpen(c.id)} className="flex w-full items-center gap-3 rounded-[10px] px-1 py-3 text-start hover:bg-surface2/50">
             <Logo c={c} />
-            <span className="min-w-0 flex-1"><span className="flex flex-wrap items-baseline gap-x-2"><b className="text-[15px]"><bdi>{c.name}</bdi></b><span className="text-[12.5px] text-muted">{c.category}</span></span>
+            <span className="min-w-0 flex-1"><span className="flex flex-wrap items-baseline gap-x-2"><b className="text-[15px]"><bdi>{c.name}</bdi></b><span className="text-[12.5px] text-muted">{[c.category, c.country].filter(Boolean).join("، ")}</span></span>
               <span className="block truncate text-[13px] text-muted" dir="auto">{c.note || (c.product ? c.product.title : c.source)}</span></span>
             {c.score > 0 && <span className="text-[17px] font-semibold tabular-nums">{fmt(c.score)}</span>}
           </button></li>))}</ul>)}
       {data.last && <p className="text-[12.5px] text-muted">{s([`آخر بحث ${bh(data.last.at)}: قريت ${data.last.examined} موقع، وتأكدت من ${data.last.proven}. باقي ${data.queued} شركة أفحصها.`, `Last search ${bh(data.last.at)}: ${data.last.examined} websites read, ${data.last.proven} proven. ${data.queued} companies still to check.`])}</p>}
-      <div className="grid gap-10 border-t border-line pt-6 md:grid-cols-2"><Mailbox mail={data.mail} reload={reload} /><Add cats={data.categories} onAdded={(id) => { reload(); setOpen(id); }} /></div>
+      <div className="grid gap-10 border-t border-line pt-6 md:grid-cols-2"><div className="space-y-6"><Mailbox mail={data.mail} reload={reload} /><Phone phone={data.phone} reload={reload} /></div><Add cats={data.categories} onAdded={(id) => { reload(); setOpen(id); }} /></div>
       <Drawer open={open !== null} onClose={() => setOpen(null)} title={<bdi>{chosen?.name || ""}</bdi>}>{open !== null && <Company key={open} id={open} mail={data.mail} onChange={reload} />}</Drawer>
     </Page>
   );

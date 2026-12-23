@@ -84,7 +84,7 @@ def _public(host: str) -> None:
 class Site:
     def __init__(self, domain: str):
         self.domain, self.pages, self.last, self.robots = registrable(domain), {}, 0.0, None
-        self.host = (urlsplit("//" + domain).hostname or domain).lower()
+        self.host = (urlsplit(domain if "//" in domain else "//" + domain).hostname or domain).lower()
         self.http = httpx.Client(transport=TRANSPORT, timeout=20, headers={"User-Agent": AGENT, "Accept-Language": "en"})
 
     def close(self):
@@ -262,7 +262,7 @@ def shipping(pages: list[tuple[str, str]]) -> dict:
 
 def _core(name: str) -> str:
     """'SPINN Design' signs its website as SPINN."""
-    w = re.sub(r"\b(design|sports?|camera|industries|labs|audio|racing|motorsport|sound|digital)\b", " ", name, flags=re.I)
+    w = re.sub(r"\b(bahrain|uae|design|sports?|camera|industries|labs|audio|racing|motorsport|sound|digital)\b", " ", name, flags=re.I)
     return _key(w) if len(re.sub(r"\W", "", w)) >= 4 else _key(name)
 
 
