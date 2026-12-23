@@ -1,6 +1,10 @@
 # Changelog
 
 
+## Partnerships: letters to the shops' Instagram (23 Dec 2026)
+- "Approve and open their chat" copies the approved letter and opens that shop's chat in his own Instagram; he presses send. The app still has no access to messages (Meta lets no app start a conversation).
+- Companies he named himself get a letter without a high score. Prices and offers are cut from product names.
+
 ## Brand Collaborations: his own list and tone (23 Dec 2026)
 - His list of companies with country and category; an agent and its brand are never both written to. Companies without a known website are looked up as professional accounts through Meta's official API, and the page says when an account was found by name only.
 - Every letter in Arabic and English in his own tone; only the version on the screen is sent. Gulf shops get Arabic. Answers in Arabic are understood too.

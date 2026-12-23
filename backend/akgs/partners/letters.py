@@ -15,7 +15,7 @@ PROMISE = re.compile(r"أضمن|نضمن|مشاهدات مضمونة|ريفيو 
 # what he films with and how: cars from outside at speed, action and 360 cameras, night, engine sound. (points, words in a product's name)
 SUITS = ((6, r"suction|car mount|vehicle|windshield|roof|hood|racing|track|lap timer|performance meter"), (5, r"action cam\w*|360|insta360|gopro|dual[- ]battery|fast charg\w*"), (4, r"magnetic mount|quick[- ]release|clamp|gimbal|wireless mic\w*|32-?bit|microsd|v90|v60|ssd|cpl|polari[sz]er|nd filter|drone|fpv|ceramic|detailing"),
          (3, r"mount|camera|microphone|light|battery|charger|power bank|backpack|filter|lens|gps"))
-NOT_HIS = re.compile(r"\b(phone|smartphone|iphone|selfie|magsafe|tablet|ipad|laptop|makeup|vlog(?:ging)? kit|webcam|desk|baby|bike|bicycle|t-?shirt|hoodie|cap|hat|mug|case for|screen protector|screws?|adapter|bracket|cable tie|replacement|spare|strap|sacoche|wallet|gift|mystery|sticker|molle)\b", re.I)
+NOT_HIS = re.compile(r"\b(watch|earbuds|refrigerator|washing|television|perfume|phone|smartphone|iphone|selfie|magsafe|tablet|ipad|laptop|makeup|vlog(?:ging)? kit|webcam|desk|baby|bike|bicycle|t-?shirt|hoodie|cap|hat|mug|case for|screen protector|screws?|adapter|bracket|cable tie|replacement|spare|strap|sacoche|wallet|gift|mystery|sticker|molle)\b", re.I)
 
 
 def suits(p: dict, category: str) -> int:

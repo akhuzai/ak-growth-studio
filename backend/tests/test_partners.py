@@ -582,3 +582,18 @@ def test_page_buttons_phone_and_account(client, sites, db, company):
     x = client.post("/api/partners", json={"name": "Mr. Shine", "instagram": "@mrshine.bh", "category": "care"}).json()
     assert x["stage"] == "queued" and db.query(Job).filter(Job.kind == "partners_scan").count() == 1
     assert client.post("/api/partners", json={"name": "Nobody", "category": "care"}).status_code == 400
+
+
+def test_shop_titles_are_cleaned():
+    assert web.clean_title("New BIWIN M100 SSD 512GB BHD 29.000 VAT inclusive") == "BIWIN M100 SSD 512GB"
+    assert web.clean_title("New Launch 32% OFF Apple Watch Series 11 with ") == "Apple Watch Series 11" and web.clean_title("Magnetic Mount") == "Magnetic Mount"
+
+
+def test_companies_he_named_get_a_letter_without_a_high_score(db, sites):
+    c = engine.add(db, "Curven Store", None, "shop", "من قائمتك", handles=["curvenbh"])
+    c.data = {"country": "Bahrain", "his": True}
+    db.commit()
+    r = engine.scan(db, Meta({"curvenbh": {"name": "Curven", "biography": "Cameras, Bahrain"}}), "1")
+    assert r["letters"] == 1 and c.score < engine.HIGH - 10
+    lt = engine.drafts(db, c).one()
+    assert lt.address is None and "هلا فريق Curven" in lt.body

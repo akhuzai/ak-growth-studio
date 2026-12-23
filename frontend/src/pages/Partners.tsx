@@ -85,11 +85,21 @@ function LetterBox({ x, form, ig, mail, onDone }: { x: any; form?: string | null
       {!canMail && <p className="text-[13px] text-muted">{mail?.connected ? s(["انسخ الرسالة وارسلها من موقعهم أو من حسابك في إنستغرام، وبعدها اضغط أرسلتها.", "Copy the letter into the form on their website or send it from your own Instagram, then press I sent it."]) : s(["إيميلك مو مربوط. اربطه تحت في هالصفحة، أو انسخ الرسالة وارسلها إنت.", "Your mailbox is not connected. Connect it at the bottom of the page, or copy the letter and send it yourself."])}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {canMail ? <Button kind="primary" disabled={edit} onClick={() => go("approve", { how: "mail" })}>{s(["وافق وارسل", "Approve and send"])}</Button>
-          : <><Copy text={`${subject}\n\n${body}`} />{form && <Out to={form}>{s(["نموذج موقعهم", "Their form"])}</Out>}{ig?.url && <Out to={ig.url}>{`@${ig.name}`}</Out>}<Button disabled={edit} onClick={() => go("approve", { how: "hand" })}>{s(["أرسلتها", "I sent it"])}</Button></>}
+          : <>{ig?.name && !edit && !(info.stop || []).length && <Chat text={body} name={ig.name} />}<Copy text={body} />{form && <Out to={form}>{s(["نموذج موقعهم", "Their form"])}</Out>}{ig?.url && <Out to={ig.url}>{`@${ig.name}`}</Out>}<Button disabled={edit} onClick={() => go("approve", { how: "hand" })}>{s(["أرسلتها", "I sent it"])}</Button></>}
         <Button kind="ghost" onClick={() => go("drop")}>{s(["امسح الرسالة", "Discard letter"])}</Button>
       </div>
     </section>
   );
+}
+
+/** Meta lets no app start a conversation, so the last press is his: the letter is copied and their chat opens in his own Instagram. */
+function Chat({ text, name }: { text: string; name: string }) {
+  const { lang } = useI18n();
+  const s = (v: L) => v[lang === "ar" ? 0 : 1];
+  const [ok, setOk] = useState(false);
+  return <a href={`https://ig.me/m/${encodeURIComponent(name)}`} target="_blank" rel="noreferrer" className="inline-flex min-h-[40px] items-center rounded-[10px] bg-ink px-4 text-[14px] font-medium text-on-ink hover:opacity-90"
+    onClick={() => { const a = document.createElement("textarea"); a.value = text; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove(); navigator.clipboard?.writeText(text).catch(() => {}); setOk(true); }}>
+    {ok ? s(["انتسخت، الصقها وارسلها", "Copied, paste it and send"]) : s(["وافق وافتح محادثتهم", "Approve and open their chat"])}</a>;
 }
 
 function Company({ id, mail, onChange }: { id: number; mail: any; onChange: () => void }) {

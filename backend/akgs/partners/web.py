@@ -207,6 +207,12 @@ def emails(domain: str, pages: list[tuple[str, str]]) -> list[dict]:
     return sorted(out.values(), key=lambda e: -e["rank"])[:6]
 
 
+def clean_title(t: str) -> str:
+    """Shops write prices and offers into the link text; only the product's name belongs in a letter."""
+    t = re.sub(r"^(?:\s*(?:new launch|new arrival|new|sale|hot|best seller|\d+\s*% off|save \d+%?)\b[\s:!-]*)+", "", t, flags=re.I)
+    return re.split(r"\s*(?:BHD|BD|AED|USD|SAR|\$|€|£)\s*[\d.,]+|\bVAT inclusive|\bwith\s*$", t, flags=re.I)[0].strip(" -|,")
+
+
 def products(site: Site, base: str, home: str) -> tuple[list[dict], str | None]:
     """Newest first. Shops on Shopify publish the list with dates; otherwise the product data written into the home page, without dates."""
     j = site.get("/products.json?limit=250")
@@ -242,6 +248,9 @@ def products(site: Site, base: str, home: str) -> tuple[list[dict], str | None]:
             if registrable(u) == site.domain and re.search(r"/(?:products?|shop|store|p)/[^/?#]+", urlsplit(u).path, re.I) and not re.search(r"/(?:category|collections?|cart|account)/", u, re.I) and 4 <= len(x) <= 80 \
                     and not re.match(r"(?:buy|shop|view|learn|see|add|more|order|read|discover)\b", x, re.I) and u.split("?")[0] not in seen:
                 seen.add(u.split("?")[0])
+                x = clean_title(x)
+                if len(x) < 4:
+                    continue
                 out.append({"title": x, "date": None, "url": u.split("?")[0], "price": None, "type": "", "image": None, "soon": bool(re.search(r"pre-?order|coming soon", x, re.I))})
     return out[:40], base if out else None
 

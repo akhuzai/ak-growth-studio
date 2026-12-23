@@ -558,7 +558,8 @@ def scan(db: Session, client=None, acct_id: str = "") -> dict:
         db.commit()
     out["followups"] = followups(db)
     room = MAX_WAITING - drafts(db).filter(Letter.kind == "first").count()
-    best = db.query(Company).filter(Company.stage == "found", Company.score >= HIGH - 10).order_by(Company.score.desc(), Company.id).all()
+    best = db.query(Company).filter(Company.stage == "found", Company.score >= 20).order_by(Company.score.desc(), Company.id).all()
+    best = sorted((c for c in best if (c.data or {}).get("his") or c.score >= HIGH - 10), key=lambda c: (not (c.data or {}).get("his"), -c.score))        # the companies he named himself come first and need no high score
     best = [c for c in best if (c.data.get("shipping") or {}).get("bahrain") is not False and not relative(db, c) and all((x.info or {}).get("replaced") for x in db.query(Letter).filter(Letter.company_id == c.id))][:max(0, room)]
     _before(db, best)
     f = facts(db)
