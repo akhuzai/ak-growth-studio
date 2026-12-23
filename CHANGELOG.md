@@ -1,6 +1,11 @@
 # Changelog
 
 
+## Update (23 Dec 2026): a course and an exam for the editor
+- `studio/eye.py`: a free local model that understands pictures gets a lesson from his own Reels (strong next to weak shots; openings he approves join it),
+  then an exam on 12 other Reels labelled by a person. It chooses openings only when it beats the measured numbers; otherwise nothing changes.
+  Tests use a mocked model: the real result is known only after the exam ran on his Mac.
+
 ## Update (23 Dec 2026): the editor sees
 - Strong moments are now also found by eye (glow behind the car, smoke, kerbs, slides), not only by sound; a calm shot can no longer win.
   Measured on 15 of his 2026 Reels labelled by eye: the first pick was a strong shot in 10 instead of 6, the first three in 29 of 45 instead of 15.

@@ -20,7 +20,7 @@ from .. import activity, settings
 from ..ig import onelink
 from ..media import probe as P
 from ..models import LocalAsset, Media, PublishItem, utcnow
-from . import album, daily, logo, moments, qc, recut, rescue, score
+from . import album, daily, eye, logo, moments, qc, recut, rescue, score
 
 SERIES, KIND = "trial", "trials"
 MOST, LEAST = 5, 2
@@ -48,6 +48,7 @@ def build(db: Session, side: dict, *, client=None) -> list[dict]:
     from ..crosspost import core as xp
     if side.get("album_id"):
         entry = score.score_entry(db, album.entry_of(side["album_id"]), m=None, ctx=None)
+        eye.look(db, f"album:{side['album_id']}", entry)
         db.commit()
         if len(_versions(entry)) < LEAST:                        # no second opening: do not fetch gigabytes for nothing
             return [{"rid": side["id"], "at": side["sources"][0]["in"], "kind": side["sources"][0]["kind"]}]
@@ -59,6 +60,7 @@ def build(db: Session, side: dict, *, client=None) -> list[dict]:
     entry, _now = moments.for_media(db, m, path=path, source=source)
     db.commit()
     entry = score.score_entry(db, copy.deepcopy(entry), m=m, ctx=None)
+    eye.look(db, f"media:{m.id}", entry, path)
     with album.best_file(db, m, path) as (best, better):
         return _build(db, side, entry, path, best, better)
 

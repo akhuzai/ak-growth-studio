@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from .. import activity, settings
 from ..media import probe as P
 from ..models import LocalAsset, Media, PublishItem, utcnow
-from . import album, dupes, logo, moments, qc, recut, rescue, score
+from . import album, dupes, eye, logo, moments, qc, recut, rescue, score
 
 SERIES = "daily"
 MAX_PARTNERS = 3               # resumable upload: "up to 3 Instagram usernames" (Meta docs, 2026-12)
@@ -220,6 +220,7 @@ def make(db: Session, m: Media, rows: list[Media], *, client=None, acct_id: str 
     entry, _now = moments.for_media(db, m, path=path, source=source)
     db.commit()
     entry = score.score_entry(db, copy.deepcopy(entry), m=m, ctx=None)
+    eye.look(db, f"media:{m.id}", entry, path)
     with album.best_file(db, m, path) as (best, better):
         return _finish(db, m, entry, path, best, better, rows, client=client, acct_id=acct_id, width=width, height=height)
 
@@ -231,6 +232,7 @@ def make_new(db: Session, rid: str, rows: list[Media], *, client=None, acct_id: 
     rescue.plan(entry)                                           # Refused before anything is downloaded
     m = SimpleNamespace(id=int(hashlib.sha1(rid.encode()).hexdigest()[:6], 16), caption="", permalink=None, timestamp=None)
     with album.original(db, rid) as best:
+        eye.look(db, f"album:{rid}", entry, best)
         return _finish(db, m, entry, best, best, "icloud_original", rows, album_id=rid, client=client, acct_id=acct_id, width=width, height=height)
 
 

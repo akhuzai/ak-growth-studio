@@ -823,6 +823,8 @@ def h_studio_analyze(ctx: JobContext):
         r = {**r, "album": album.look_through(ctx.db)}
     except album.NoAlbum as e:                                         # the album is a better source, never a must
         r = {**r, "album": {"error": str(e)[:200]}}
+    from ..studio import eye
+    r = {**r, "eye": eye.exam(ctx.db)}
     if r["analysed"]:
         ctx.log("Moments analysed", result=f"{r['analysed']} video(s), {r['left']} left", source="local_file")
     return r

@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from .. import activity, settings
 from ..media import probe as P
 from ..models import Media, utcnow
-from . import album, logo, moments, opening, qc, recut, score
+from . import album, eye, logo, moments, opening, qc, recut, score
 
 SERIES = "rescue"
 MAX_VIEWS = 50
@@ -261,6 +261,7 @@ def make(db: Session, cand: dict, *, width: int = 1080, height: int = 1920, clie
     entry, _now = moments.for_media(db, m, path=path, source=source)
     db.commit()
     entry = score.score_entry(db, copy.deepcopy(entry), m=m, ctx=None)     # measured signals only
+    eye.look(db, f"media:{m.id}", entry, path)
     pl = plan(entry)
     tx = texts(db, m, cand["youtube"].get("title"))
     key = f"media:{m.id}"
