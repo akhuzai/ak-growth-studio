@@ -12,7 +12,9 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -216,7 +218,89 @@ def candidates(db: Session, rows: list[Media]) -> list[Media]:
     return [m for m in out if not (group[m.id] in seen or seen.add(group[m.id]))]
 
 
-def make(db: Session, m: Media, rows: list[Media], *, client=None, acct_id: str = "", width: int = 1080, height: int = 1920) -> dict:
+def full_size(best: Path) -> tuple[int, int, int, str]:
+    """(width, height, frames per second, what the original is). His words, 24 Dec 2026: the file keeps the original's own size.
+    Upright 9:16 like every Reel; an original of another shape loses its edges, never its sharpness."""
+    pr = P.summarize_probe(P.ffprobe(best))
+    w, h = int(pr["width"]), int(pr["height"])
+    if abs(w / h - 9 / 16) > 0.01:
+        w, h = min(w, round(h * 9 / 16)), min(h, round(w * 16 / 9))
+    rate = float(pr.get("fps") or recut.FPS)
+    return w // 2 * 2, h // 2 * 2, min(60, round(rate)) if rate > 31 else recut.FPS, f"{pr['width']}x{pr['height']} {rate:g} fps {(pr.get('bit_rate') or 0) / 1e6:.0f} Mbps"
+
+
+def _line_todo(db: Session) -> list[dict]:
+    """Finished videos from his album that are still smaller than their original, the next to go up first."""
+    soon = (utcnow() + timedelta(minutes=45)).isoformat()
+    return sorted((s for s in sides("ready") if s.get("album_id") and not s.get("trial") and not (s.get("difference") or {}).get("original_file")
+                   and not s.get("full_failed") and (s.get("goes_up_at") or "9") > soon), key=lambda s: s.get("goes_up_at") or "9")
+
+
+def full_line(db: Session, *, seconds: float = 1500) -> dict | None:
+    """The same edit again, cut for cut, in the size of the original. Text, people, day and his approval stay as they are."""
+    from ..jobs.core import enqueue
+    t0, done, todo = time.monotonic(), 0, _line_todo(db)
+    if not todo:
+        return None
+    note = None
+    for old in todo:
+        if time.monotonic() - t0 > seconds:
+            break
+        out = recut.recuts_dir() / f"{old['id']}.full.mp4"
+        try:
+            with album.original(db, old["album_id"]) as best:
+                w, h, fps, src = full_size(best)
+                clips = [{**c, "path": str(best), "has_audio": True, "label": None} for c in old["sources"]]
+                recut.render(clips, out, width=w, height=h, mark=not logo.on(best), crf=17, fps=fps)
+                diff, checks = rescue.difference(out, best, {"segments": clips})
+            res = qc.check(out, old, width=w, height=h, known_cars={}, limits=(rescue.MIN_S, rescue.MAX_S),
+                           extra=[c for c in checks if c[0] == "race_shown_whole"], fps=fps)
+            if not res["passed"]:
+                raise ValueError("; ".join(res["reasons"])[:300])
+            db.rollback()
+            try:
+                side = recut.load(old["id"])                       # as it is now: he may have rejected it meanwhile
+            except ValueError:
+                continue
+            if side.get("status") != "ready" or side.get("trial") or (side.get("goes_up_at") or "9") <= (utcnow() + timedelta(minutes=5)).isoformat():
+                continue
+            f = Path(side["file"])
+            os.replace(out, f)
+            a = db.query(LocalAsset).filter(LocalAsset.path == str(f)).first()
+            if a is not None:
+                a.size, a.mtime, a.probe = f.stat().st_size, f.stat().st_mtime, P.summarize_probe(P.ffprobe(f))
+            side.update(width=w, height=h, duration=diff["duration_s"], difference={**diff, "original_file": src}, qc=res)
+            recut.save(side)
+            activity.log(db, "editor", f"Now in the original size {w}x{h}: {side['title']}", "ok", source="ffmpeg", evidence={"recut": side["id"], "original": src})
+            db.commit()
+            done += 1
+        except album.Unusable as e:                                # this one stays as it is; it is said, not hidden
+            db.rollback()
+            note = _not_full(old["id"], str(e))
+        except album.NoAlbum as e:
+            db.rollback()
+            note = str(e)[:200]
+            break
+        except Exception as e:  # noqa: BLE001 - one video must not stop the others
+            db.rollback()
+            note = _not_full(old["id"], str(e) or type(e).__name__)
+        finally:
+            out.unlink(missing_ok=True)
+    left = len(_line_todo(db))
+    if left and done:
+        enqueue(db, "studio_daily", {}, priority=4, dedupe_key=f"studio_daily:full:{left}", trigger="event")
+    db.commit()
+    return {"done": done, "left": left, **({"note": note} if note else {})}
+
+
+def _not_full(rid: str, why: str) -> str:
+    side = recut.load(rid)
+    side["full_failed"] = why[:300]
+    recut.save(side)
+    return f"{rid[:5]}: {why}"[:200]
+
+
+def make(db: Session, m: Media, rows: list[Media], *, client=None, acct_id: str = "", width: int | None = None, height: int | None = None) -> dict:
     from ..crosspost import core as xp
     path, source, _ = xp.source_file(db, m, client=client)
     db.commit()
@@ -252,7 +336,7 @@ def album_plan(entry: dict) -> dict:
     return pl
 
 
-def make_new(db: Session, rid: str, rows: list[Media], *, client=None, acct_id: str = "", width: int = 1080, height: int = 1920) -> dict:
+def make_new(db: Session, rid: str, rows: list[Media], *, client=None, acct_id: str = "", width: int | None = None, height: int | None = None) -> dict:
     """A video of his album that he never posted. Nobody told us which car it is, so the caption does not name one."""
     entry = score.score_entry(db, album.entry_of(rid), m=None, ctx=None)
     db.commit()
@@ -264,13 +348,14 @@ def make_new(db: Session, rid: str, rows: list[Media], *, client=None, acct_id: 
 
 
 def _finish(db: Session, m, entry: dict, path: Path, best: Path, better: str, rows: list[Media], *, album_id: str | None = None, client=None,
-            acct_id: str = "", width: int, height: int) -> dict:
+            acct_id: str = "", width: int | None, height: int | None) -> dict:
+    width, height, fps, src = (width, height, recut.FPS, None) if width else full_size(best) if better else (1080, 1920, recut.FPS, None)
     pl, mid, key = album_plan(entry) if album_id else rescue.plan(entry), None if album_id else m.id, f"album:{album_id}" if album_id else f"media:{m.id}"
     clips = [{**s, "key": key, "media_id": mid, "asset_id": None, "path": str(best), "has_audio": True,
               "label": None, "car_source": None, "caption": recut._first_line(m.caption)} for s in pl["segments"]]
     rid = hashlib.sha1(json.dumps([SERIES, album_id or m.id, width, [(c["in"], c["out"]) for c in clips]]).encode()).hexdigest()[:16]
     out = recut.recuts_dir() / f"{rid}.mp4"
-    recut.render(clips, out, width=width, height=height, mark=not logo.on(best), crf=17 if better else 20)
+    recut.render(clips, out, width=width, height=height, mark=not logo.on(best), crf=17 if better else 20, fps=fps)
     diff, checks = rescue.difference(out, path, pl)
     if album_id:                                                 # there is no earlier post that it could be too close to
         checks = [c for c in checks if c[0] == "race_shown_whole"]
@@ -292,7 +377,9 @@ def _finish(db: Session, m, entry: dict, path: Path, best: Path, better: str, ro
                          "posted": m.timestamp.isoformat() if m.timestamp else None},
             "sources": [{k: c[k] for k in ("key", "media_id", "asset_id", "in", "out", "peak", "kind", "score", "label",
                                             "car_source", "caption", "role")} for c in clips], "status": "draft"}
-    side["qc"] = qc.check(out, side, width=width, height=height, known_cars={}, limits=(rescue.MIN_S, rescue.MAX_S), extra=checks)
+    side["qc"] = qc.check(out, side, width=width, height=height, known_cars={}, limits=(rescue.MIN_S, rescue.MAX_S), extra=checks, fps=fps)
+    if src:
+        side["difference"]["original_file"] = src
     side["status"] = "ready" if side["qc"]["passed"] else "draft"
     recut.save(side)
     activity.log(db, "editor", f"Daily Reel ready: {line}", "ok" if side["qc"]["passed"] else "warn", source="ffmpeg",
@@ -300,7 +387,7 @@ def _finish(db: Session, m, entry: dict, path: Path, best: Path, better: str, ro
     return side
 
 
-def run(db: Session, *, media_id: int | None = None, client=None, acct_id: str = "", width: int = 1080, height: int = 1920) -> dict:
+def run(db: Session, *, media_id: int | None = None, client=None, acct_id: str = "", width: int | None = None, height: int | None = None) -> dict:
     """The studio_daily job: keep a week of finished Reels waiting for him."""
     made, refused = [], 0
     dupes.index_missing(db, 200)
@@ -375,11 +462,12 @@ def run(db: Session, *, media_id: int | None = None, client=None, acct_id: str =
         db.rollback()
         note = str(e)[:200]
         activity.log(db, "editor", "The iCloud album did not answer", "warn", result=note)
+    full = full_line(db) if width is None else None
     day = (utcnow() + BAHRAIN).date().isoformat()
     if waiting():
         activity.notify(db, "daily_reel", "فيديو اليوم جاهز لموافقتك", waiting()[0]["title"], dedupe_key=f"daily_reel:{day}")
         db.commit()
-    return {"made": len(made), "refused": refused, "waiting": len(waiting()), **({"note": note} if note else {})}
+    return {"made": len(made), "refused": refused, "waiting": len(waiting()), **({"note": note} if note else {}), **({"full_size": full} if full else {})}
 
 
 # --------------------------------------------------------------------------- approve -> Instagram

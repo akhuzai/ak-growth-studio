@@ -2,7 +2,8 @@
 
 ## One Reel every two days, sharper uploads (24 Dec 2026)
 - Approved Reels go up every second day (setting `studio.daily_every`). Approved ones can get new days in a chosen order; their text and people stay as he approved them.
-- Uploads to Instagram use up to 22 Mbps instead of 16, and files up to 24 Mbps go up untouched (Meta's limit is 25).
+- Videos made from his album keep the size and frame rate of the original file. Approved ones that were made smaller are rendered again, cut for cut; text, people, day and approval stay.
+- Uploads: 1920 wide (the widest Meta's API takes) and up to 22 Mbps instead of 1080 wide and 16.
 
 ## No repeated videos (24 Dec 2026)
 - Every video gets one look: a typical picture, and the maker, colour, place and light seen by the free model on his own computer. A new video with the same car on the same outing as one he already got is refused for good, before its 4K original is downloaded. "Already got" includes what he rejected.

@@ -231,19 +231,19 @@ def _label_png(text: str, out: Path, width: int) -> Path:
     return out
 
 
-def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 1920, first_line: str = "", mark: bool = False, crf: int = 20) -> Path:
+def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 1920, first_line: str = "", mark: bool = False, crf: int = 20, fps: int = FPS) -> Path:
     cmd = [P.ffmpeg_bin(), "-v", "error", "-y"]
     # whole frames only, so picture and sound of every clip have exactly the same length (no drift at the cuts)
-    frames = [max(1, round((c["out"] - c["in"]) * FPS)) for c in clips]
+    frames = [max(1, round((c["out"] - c["in"]) * fps)) for c in clips]
     for c, nf in zip(clips, frames):
-        cmd += ["-ss", f"{c['in']:.3f}", "-t", f"{nf / FPS + 0.2:.3f}", "-i", str(c["path"])]
+        cmd += ["-ss", f"{c['in']:.3f}", "-t", f"{nf / fps + 0.2:.3f}", "-i", str(c["path"])]
     n = len(clips)
     extra = n
     filters = []
     for i, c in enumerate(clips):
-        d = f"{frames[i] / FPS:.5f}"
+        d = f"{frames[i] / fps:.5f}"
         filters.append(f"[{i}:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
-                       f"setsar=1,fps={FPS},format=yuv420p,setpts=PTS-STARTPTS,"
+                       f"setsar=1,fps={fps},format=yuv420p,setpts=PTS-STARTPTS,"
                        f"tpad=stop_mode=clone:stop_duration=0.2,trim=end_frame={frames[i]},setpts=PTS-STARTPTS[v{i}]")
         if c.get("has_audio"):
             src = f"[{i}:a]"
@@ -253,15 +253,15 @@ def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 192
             extra += 1
         filters.append(f"{src}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration={d},"
                        f"asetpts=PTS-STARTPTS,apad=whole_dur={d},afade=t=in:d={FADE_S},"
-                       f"afade=t=out:st={frames[i] / FPS - FADE_S:.5f}:d={FADE_S}[a{i}]")
+                       f"afade=t=out:st={frames[i] / fps - FADE_S:.5f}:d={FADE_S}[a{i}]")
     filters.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[vc][ac]")
     # loudnorm pads its output to 100 ms blocks: cut the sound back to the length of the picture.
     # The layout is stated on both sides: newer FFmpeg could not choose one itself on his Mac (Reel 304, 2026-12-22)
     filters.append(f"[ac]aformat=sample_fmts=fltp:channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,"
-                   f"aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration={sum(frames) / FPS:.5f}[ao]")
+                   f"aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration={sum(frames) / fps:.5f}[ao]")
     last, t = "vc", 0.0
     for i, c in enumerate(clips):
-        d = frames[i] / FPS
+        d = frames[i] / fps
         if c.get("label"):
             png = _label_png(c["label"], out.with_suffix(f".label{i}.png"), width)
             cmd += ["-i", str(png)]
@@ -276,13 +276,13 @@ def render(clips: list[dict], out: Path, *, width: int = 1080, height: int = 192
         last = "om"
         extra += 1
     if first_line:                                         # his words for the first seconds, then nothing more
-        cmd += ["-loop", "1", "-framerate", str(FPS), "-t", str(opening.SECONDS), "-i",
+        cmd += ["-loop", "1", "-framerate", str(fps), "-t", str(opening.SECONDS), "-i",
                 str(opening.png(first_line, out.with_suffix(".label_open.png"), width))]
         filters.append(f"[{extra}:v]format=rgba,fade=t=out:st={opening.SECONDS - opening.FADE}:d={opening.FADE}:alpha=1[op];"
                        f"[{last}][op]overlay=x=(W-w)/2:y=H*0.19:eof_action=pass:enable='lt(t,{opening.SECONDS})'[ov]")
         last = "ov"
     cmd += ["-filter_complex", ";".join(filters), "-map", f"[{last}]", "-map", "[ao]", "-c:v", "libx264",
-            "-preset", "veryfast" if crf >= 20 else "medium", "-crf", str(crf), "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac", "-b:a", "192k",
+            "-preset", "veryfast" if crf >= 20 else "medium", "-crf", str(crf), "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "192k",
             "-movflags", "+faststart", str(out)]
     r = P.run(cmd, 1800)
     for png in out.parent.glob(out.stem + ".label*.png"):

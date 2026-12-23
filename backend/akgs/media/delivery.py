@@ -38,9 +38,9 @@ def check(probe: dict) -> list[str]:
     return why
 
 
-def _build(src: Path, dst: Path, probe: dict, crf: int, maxrate: int) -> list[str]:
+def _build(src: Path, dst: Path, probe: dict, crf: int, maxrate: int, portrait: int = 1080) -> list[str]:
     w, h = probe.get("width") or 0, probe.get("height") or 0
-    limit = 1080 if h >= w else MAX_WIDTH  # portrait Reels are 1080 wide; landscape keeps up to 1920
+    limit = portrait if h >= w else MAX_WIDTH
     vf = f"scale={limit}:-2:flags=lanczos" if w > limit else "scale=trunc(iw/2)*2:trunc(ih/2)*2"
     cmd = [ffmpeg_bin(), "-v", "error", "-y", "-nostats", "-progress", "pipe:1", "-i", str(src),
            "-map", "0:v:0", "-map", "0:a:0?", "-vf", vf,
@@ -63,11 +63,14 @@ def _is_quicktime(path: Path) -> bool:
     return str(tags.get("major_brand", "")).strip().lower() == "qt"
 
 
-def ensure_api_ready(src: Path, out_dir: Path, name: str, on_progress: Callable[[int, str], None] | None = None) -> tuple[Path, str | None]:
-    """(path to upload, note). Same path and note None when the file already fits."""
+def ensure_api_ready(src: Path, out_dir: Path, name: str, on_progress: Callable[[int, str], None] | None = None,
+                     portrait: int = 1080) -> tuple[Path, str | None]:
+    """(path to upload, note). Same path and note None when the file already fits. `portrait` = the widest an upright copy may be."""
     probe = summarize_probe(ffprobe(src))
     probe["size"] = probe.get("size") or src.stat().st_size
     why = check(probe)
+    if not why and (probe.get("height") or 0) >= (probe.get("width") or 0) > portrait:
+        why = [f"width {probe['width']}px is over {portrait}px"]
     out_dir.mkdir(parents=True, exist_ok=True)
     dst = out_dir / f"{name}.mp4"
     if not why:
@@ -86,7 +89,7 @@ def ensure_api_ready(src: Path, out_dir: Path, name: str, on_progress: Callable[
         maxrate = int(min(maxrate, TARGET_BYTES * 8 / dur - 200_000))
     maxrate = max(maxrate, 2_000_000)
     for crf in (16, 20, 24):
-        cmd = _build(src, dst, probe, crf, maxrate)
+        cmd = _build(src, dst, probe, crf, maxrate, portrait)
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         for line in proc.stdout:  # type: ignore[union-attr]
             if line.startswith("out_time_us=") and dur and on_progress:

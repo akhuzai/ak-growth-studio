@@ -170,7 +170,8 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
         try:
             upload_path, why = delivery.ensure_api_ready(
                 upload_path, get_config().sub("previews"), f"instagram_ready_{item.id}",
-                lambda pct, step: _set_progress(item.id, 1 + int(pct * 0.19), step))
+                lambda pct, step: _set_progress(item.id, 1 + int(pct * 0.19), step),
+                portrait=delivery.MAX_WIDTH)                       # his words, 24 Dec 2026: the largest size; 1920 is the widest Meta's API takes
         except (RuntimeError, OSError) as e:
             raise GraphError(str(e), kind="error") from e
         if why:

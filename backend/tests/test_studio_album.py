@@ -144,3 +144,49 @@ def test_a_new_video_without_an_opening_in_front_is_rendered_and_passes(db, cfg,
     s = daily.make_new(db, "FRESH-2", [])
     assert s["status"] == "ready", s["qc"]["reasons"]
     assert [c["role"] for c in s["sources"]] == ["whole"] and daily.album_rank(db, "FRESH-2") >= 0 and daily.album_rank(db, "none") == 0
+
+
+def test_a_file_from_the_album_keeps_its_own_size_and_an_approved_smaller_one_gets_it(db, cfg, cloud, monkeypatch):
+    """24 Dec 2026: "the file I take from the cloud stays in its own resolution"."""
+    from akgs.media import probe as P
+    from akgs.models import LocalAsset, PublishItem
+    m, c = cloud
+    album.look_through(db)
+    assert daily.run(db, width=108, height=192)["made"] == 1
+    s = daily.sides()[0]
+    s = daily.approve(db, s["id"], caption="my words", collaborators=["drag_bah"], user_tags=[])
+    db.commit()
+    r = daily.full_line(db)
+    assert r == {"done": 1, "left": 0}, r
+    n = recut.load(s["id"])
+    pr = P.summarize_probe(P.ffprobe(n["file"]))
+    assert (pr["width"], pr["height"]) == (n["width"], n["height"]) == (160, 284) and n["difference"]["original_file"].startswith("160x284 15 fps")
+    assert n["qc"]["passed"] and {k: n[k] for k in ("caption", "goes_up_at", "approved_at", "publish_item_id", "sources", "file")} == {
+        k: s[k] for k in ("caption", "goes_up_at", "approved_at", "publish_item_id", "sources", "file")}
+    a = db.get(LocalAsset, db.query(PublishItem).one().asset_id)
+    assert a.probe["width"] == 160 and a.size == __import__("os").path.getsize(n["file"])
+    assert daily.full_line(db) is None and _left(cfg) == [] and not list(recut.recuts_dir().glob("*.full*"))
+    # a new one is made in the original's size at once
+    made = daily.run(db, media_id=m.id)
+    assert made["made"] == 1
+    x = next(q for q in daily.sides() if q["media_id"] == m.id)
+    assert (x["width"], x["height"]) == (160, 284) and x["difference"]["original_file"]
+
+
+def test_sizes_and_frames_follow_the_original(monkeypatch):
+    def of(w, h, fps):
+        monkeypatch.setattr(daily.P, "ffprobe", lambda p: {})
+        monkeypatch.setattr(daily.P, "summarize_probe", lambda p: {"width": w, "height": h, "fps": fps, "bit_rate": 100_000_000})
+        return daily.full_size(None)[:3]
+    assert of(2160, 3840, 29.97) == (2160, 3840, 30) and of(2160, 3840, 59.94) == (2160, 3840, 60)
+    assert of(3024, 4032, 30) == (2268, 4032, 30)
+
+
+def test_the_upload_copy_is_as_wide_as_the_api_takes(tmp_path):
+    import subprocess
+    from akgs.media import delivery, probe as P
+    src = tmp_path / "big.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=2160x3840:r=30:d=0.5", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(src)], check=True)
+    out, why = delivery.ensure_api_ready(src, tmp_path / "o", "x", portrait=1920)
+    pr = P.summarize_probe(P.ffprobe(out))
+    assert (pr["width"], pr["height"]) == (1920, 3414 if pr["height"] == 3414 else 3412) and why

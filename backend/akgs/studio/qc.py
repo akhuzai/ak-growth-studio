@@ -55,7 +55,7 @@ def _silences(path: Path) -> list[float]:
 
 
 def check(path: Path, side: dict, *, width: int, height: int, known_cars: dict[str, str | None],
-          limits: tuple[float, float] = (MIN_S, MAX_S), extra: list[tuple[str, bool, str]] | None = None) -> dict:
+          limits: tuple[float, float] = (MIN_S, MAX_S), extra: list[tuple[str, bool, str]] | None = None, fps: int = 30) -> dict:
     """`extra` = the caller's own checks. It replaces the several-Reels rule (rescue: one Reel, compared with the original)."""
     checks: list[tuple[str, bool, str]] = []
     if not path.is_file():
@@ -63,7 +63,7 @@ def check(path: Path, side: dict, *, width: int, height: int, known_cars: dict[s
     pr = P.summarize_probe(P.ffprobe(path))
     dur = float(pr.get("duration") or 0)
     checks.append(("resolution", (pr.get("width"), pr.get("height")) == (width, height), f"{pr.get('width')}x{pr.get('height')}"))
-    checks.append(("fps", abs(float(pr.get("fps") or 0) - 30) < 0.6, f"{pr.get('fps')} fps"))
+    checks.append(("fps", abs(float(pr.get("fps") or 0) - fps) < 0.6, f"{pr.get('fps')} fps"))
     checks.append(("duration", limits[0] - 0.3 <= dur <= limits[1] + 0.3, f"{dur:.1f} s ({limits[0]:.0f}-{limits[1]:.0f})"))
     checks.append(("audio_present", bool(pr.get("has_audio")), "original sound track"))
     peak = _audio_peak_db(path) if pr.get("has_audio") else None
