@@ -23,7 +23,7 @@ PER_RUN = 20
 AGAIN_D = 45
 FOLLOW_D = (7, 9)                # days until the first follow-up, and from there to the second and last
 K_SEEN, K_LAST, K_PHONE, K_WORDS = "partners.seen", "partners.last", "partners.phone", "partners.words"      # the phone number stays in his own settings, never in the code
-KEEP = ("start", "country", "group", "mails_before", "account")                     # what a new reading of the website must not lose
+KEEP = ("start", "country", "group", "mails_before", "account", "ig_tried")                     # what a new reading of the website must not lose
 # companies he already works with or uses on the account: never offered as new
 CURRENT = (("Insta360", "insta360.com", ("insta360",)), ("Ghost Mount", "theghostmount.com", ("theghostmount",)), ("MOVMAX", "movmax.com", ("movmaxglobal",)), ("SmallRig", "smallrig.com", ("smallrig.global",)),
            ("Dragy", "godragy.com", ("dragy_motorsports",)), ("LapTimer", None, ("laptimer_com",)), ("Rider Camera Bahrain", None, ("ridercamera_bh",)), ("Blaupunkt", None, ("blaupunkt.brand",)))
@@ -133,6 +133,7 @@ def rewrite(db: Session) -> int:
 def not_sent(db: Session, c: Company, lt: Letter) -> None:
     """A letter that he marked as sent by hand, but that never left: it waits for him again."""
     lt.status, lt.sent_at, lt.approved_at, lt.how = "draft", None, None, None
+    lt.info = {k: v for k, v in (lt.info or {}).items() if k != "opened"}
     if lt.kind == "first" and c.stage == "contacted":
         c.stage = "found"
     say(db, c, "owner", "ما انرسلت، رجعت تنتظرك")
@@ -245,6 +246,41 @@ def by_account(db: Session, c: Company, client, uid: str) -> bool:
     if c.stage == "queued":
         c.stage = "unverified"
     return False
+
+
+def account(c: Company) -> dict | None:
+    """Their Instagram account. Without one he cannot write to them, so the company is not offered (his instruction of 23 Dec 2026)."""
+    ig = ((c.data or {}).get("social") or {}).get("instagram") or {}
+    return ig if ig.get("name") else None
+
+
+def find_accounts(db: Session, client, uid: str, most: int = 12) -> int:
+    """Proven companies whose website names no Instagram account: ask Meta's official API for an account of their name. It counts only when
+    that account itself points to the company's own website."""
+    n = 0
+    if client is None or not uid:
+        return n
+    todo = [c for c in db.query(Company).filter(Company.stage.in_(("found", "later"))).order_by(Company.score.desc()) if c.domain and not account(c) and not (c.data or {}).get("ig_tried")][:most]
+    db.commit()
+    for c in todo:
+        for u in list(dict.fromkeys(x for x in (*(c.handles or []), re.sub(r"[^a-z0-9]", "", c.name.lower()), c.domain.split(".")[0].replace("-", ""), c.key) if x))[:4]:
+            try:
+                b = (client.business_discovery(uid, u) or {}).get("business_discovery") or {}
+            except Exception as e:  # noqa: BLE001 - no professional account of this name
+                if getattr(e, "kind", "") in ("rate_limit", "throttled", "rate", "network") or getattr(e, "code", None) in (4, 17, 32, 613):
+                    return n
+                continue
+            site = str(b.get("website") or "")
+            if b.get("username") and site.startswith("http") and web.registrable(site) == c.domain and not find(db, None, None, b["username"]):
+                c.data = {**(c.data or {}), "social": {**((c.data or {}).get("social") or {}), "instagram": {"name": b["username"], "url": f"https://www.instagram.com/{b['username']}/", "followers": b.get("followers_count")}}}
+                c.handles = list(dict.fromkeys([*(c.handles or []), b["username"].lower()]))
+                say(db, c, "app", f"لقيت حسابهم @{b['username']}، وموقعهم مكتوب فيه")
+                n += 1
+                break
+        if not account(c):
+            c.data = {**(c.data or {}), "ig_tried": utcnow().date().isoformat()}
+        db.commit()
+    return n
 
 
 def examine(db: Session, c: Company, client=None, uid: str = "") -> bool:
@@ -397,7 +433,7 @@ def followups(db: Session) -> int:
     return n
 
 
-def approve(db: Session, letter_id: int, *, subject: str, body: str, address: str | None, how: str, lang: str | None = None) -> Letter:
+def approve(db: Session, letter_id: int, *, subject: str, body: str, address: str | None, how: str, lang: str | None = None, opened: bool = False) -> Letter:
     """His press on this exact text. 'mail' puts it in the line for his mailbox; 'hand' records that he sent it himself."""
     lt = db.get(Letter, letter_id)
     if lt is None or lt.status != "draft":
@@ -425,7 +461,7 @@ def approve(db: Session, letter_id: int, *, subject: str, body: str, address: st
     else:
         lt.status, lt.sent_at = "sent", utcnow()
     lt.subject, lt.body, lt.address = subject, body, address
-    lt.how, lt.approved_at, lt.info = how, utcnow(), {**(lt.info or {}), **({"lang": lang} if lang in ("ar", "en") else {}), **chk}
+    lt.how, lt.approved_at, lt.info = how, utcnow(), {**(lt.info or {}), **({"lang": lang} if lang in ("ar", "en") else {}), **({"opened": True} if opened else {}), **chk}
     from ..office import memory
     memory.decide(db, "partner", str(c.id), "edited" if was.strip() != lt.body else "approved", features={"category": c.category, "letter": lt.kind}, changes={"body": {"from": was[:1500], "to": lt.body[:1500]}} if was.strip() != lt.body else {})
     i, k = lt.info or {}, lang or (lt.info or {}).get("lang") or ""
@@ -437,7 +473,7 @@ def approve(db: Session, letter_id: int, *, subject: str, body: str, address: st
         rewrite(db)
     if how == "hand":
         _went_out(db, c, lt)
-    say(db, c, "owner", "وافقت على الرسالة" if how == "mail" else "سجلت إنك أرسلتها بنفسك")
+    say(db, c, "owner", "وافقت على الرسالة" if how == "mail" else "وافقت، والبرنامج نسخ الرسالة وفتح محادثتهم" if opened else "سجلت إنك أرسلتها بنفسك")
     return lt
 
 
@@ -601,17 +637,18 @@ def scan(db: Session, client=None, acct_id: str = "") -> dict:
         out["proven"] += examine(db, c, client, acct_id)
         out["examined"] += 1
         db.commit()
+    out["accounts"] = find_accounts(db, client, acct_id)
     out["followups"] = followups(db)
-    room = MAX_WAITING - drafts(db).filter(Letter.kind == "first").count()
+    room = MAX_WAITING - sum(account(db.get(Company, x.company_id)) is not None for x in drafts(db).filter(Letter.kind == "first"))
     best = db.query(Company).filter(Company.stage == "found", Company.score >= 20).order_by(Company.score.desc(), Company.id).all()
     best = sorted((c for c in best if (c.data or {}).get("his") or c.score >= HIGH - 10), key=lambda c: (not (c.data or {}).get("his"), -c.score))        # the companies he named himself come first and need no high score
-    best = [c for c in best if (c.data.get("shipping") or {}).get("bahrain") is not False and not relative(db, c) and all((x.info or {}).get("replaced") for x in db.query(Letter).filter(Letter.company_id == c.id))][:max(0, room)]
+    best = [c for c in best if account(c) and (c.data.get("shipping") or {}).get("bahrain") is not False and not relative(db, c) and all((x.info or {}).get("replaced") for x in db.query(Letter).filter(Letter.company_id == c.id))][:max(0, room)]
     _before(db, best)
     f = facts(db)
     for c in best:
         if not (c.data or {}).get("mails_before"):
             out["letters"] += write_first(db, c, f) is not None
-    n = drafts(db).count()
+    n = sum(account(db.get(Company, x.company_id)) is not None for x in drafts(db))
     if out["letters"] or out["followups"]:
         activity.notify(db, "partners", f"{n} رسالة شراكة تنتظر موافقتك", best[0].name if best else None, level="action", dedupe_key=f"partners:{utcnow().date()}")
     settings.set_(db, K_LAST, {"at": utcnow().isoformat(timespec="seconds") + "Z", **out})

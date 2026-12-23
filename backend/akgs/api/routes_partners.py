@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+import subprocess
+import sys
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -17,7 +19,7 @@ from ..partners import engine, mailbox, web
 from ..partners.catalog import CATEGORIES
 from ..partners.wishlist import ARABIC, COUNTRY_AR
 from ..partners.models import Company, Event, Letter, ensure
-from .deps import Auth, get_db
+from .deps import Auth, client_ip, get_db
 
 def _tables(db: Session = Depends(get_db)):
     ensure(db)
@@ -117,6 +119,31 @@ def approve(lid: int, b: LetterBody, db: Session = Depends(get_db)):
     if lt.status == "approved":
         enqueue(db, "partners_send", {}, priority=8, dedupe_key="partners_send", trigger="owner")
     return _letter(lt)
+
+
+def _mac(cmd: list[str], text: str | None = None) -> bool:
+    try:
+        return subprocess.run(cmd, input=text.encode() if text is not None else None, env={"LC_CTYPE": "UTF-8", "PATH": "/usr/bin:/bin"}, capture_output=True, timeout=8, check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+@router.post("/letters/{lid}/chat")
+def chat(lid: int, b: LetterBody, request: Request, db: Session = Depends(get_db)):
+    """One press on his computer: the exact text is approved and copied, and that company's chat opens in his own browser. The last step, pasting and
+    sending, stays his: Meta lets no app start a conversation, and this app has no access to messages. From his phone the page copies and opens by itself."""
+    lt = db.get(Letter, lid)
+    ig = engine.account(_get(db, lt.company_id)) if lt is not None else None
+    if ig is None or not re.fullmatch(r"[A-Za-z0-9_.]{1,30}", ig["name"]):
+        raise HTTPException(400, "ما عندي حسابهم في إنستغرام")
+    try:
+        lt = engine.approve(db, lid, subject=b.subject, body=b.body, address=b.address, how="hand", lang=b.lang, opened=True)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    here = sys.platform == "darwin" and client_ip(request) in ("127.0.0.1", "::1") and not request.headers.get("x-forwarded-for")
+    copied = here and _mac(["/usr/bin/pbcopy"], lt.body)
+    opened = copied and _mac(["/usr/bin/open", f"https://ig.me/m/{ig['name']}"])
+    return {**_letter(lt), "copied": copied, "opened": opened}
 
 
 @router.post("/letters/{lid}/save")

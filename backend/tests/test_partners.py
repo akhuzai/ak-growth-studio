@@ -654,3 +654,40 @@ def test_his_correction_is_used_in_the_next_letters(client, sites, db, company):
     db.expire_all()
     assert o.body.startswith("Hello Clampix team, hope you are well!") and h.body == mine
     assert not letters.lessons(company, "Hey there my friends", "Call me on 39999999 my friends")
+
+
+def test_one_press_copies_opens_and_records(client, sites, db, company, monkeypatch):
+    from akgs.api import routes_partners as rp
+    login(client)
+    lt = engine.write_first(db, company)
+    db.commit()
+    ran = []
+    monkeypatch.setattr(rp.sys, "platform", "darwin")
+    monkeypatch.setattr(rp, "client_ip", lambda r: "127.0.0.1")
+    monkeypatch.setattr(rp, "_mac", lambda cmd, text=None: ran.append((cmd, text)) or True)
+    b = {"subject": lt.subject, "body": lt.body, "address": None}
+    r = client.post(f"/api/partners/letters/{lt.id}/chat", json=b).json()
+    assert r["copied"] and r["opened"] and r["status"] == "sent" and r["how"] == "hand" and r["info"]["opened"]
+    assert ran == [(["/usr/bin/pbcopy"], lt.body), (["/usr/bin/open", "https://ig.me/m/grippo.mounts"], None)]
+    assert client.post(f"/api/partners/letters/{lt.id}/chat", json=b).status_code == 400 and len(ran) == 2, "never twice"
+    r = client.post(f"/api/partners/letters/{lt.id}/settle", json={"sent": False}).json()
+    assert r["status"] == "draft" and "opened" not in r["info"]
+    ran.clear()                                                   # through the public address nothing happens on his computer
+    r = client.post(f"/api/partners/letters/{lt.id}/chat", json=b, headers={"x-forwarded-for": "1.2.3.4"}).json()
+    assert not r["copied"] and not r["opened"] and not ran
+
+
+def test_company_without_instagram_gets_no_letter_until_it_is_found(client, sites, db, company):
+    company.data = {**company.data, "his": True, "social": {}}
+    company.handles = []
+    lt = engine.write_first(db, company)
+    lt.info = {**lt.info, "replaced": True}
+    lt.status = "dropped"
+    db.commit()
+    assert engine.scan(db)["letters"] == 0
+    login(client)
+    assert engine.find_accounts(db, Meta({"grippo": {"name": "Grippo", "website": "https://other.example"}}), "1") == 0 and engine.account(company) is None
+    company.data = {k: v for k, v in company.data.items() if k != "ig_tried"}
+    db.commit()
+    r = engine.scan(db, Meta({"grippo": {"name": "Grippo", "website": f"https://{company.domain}/"}}), "1")
+    assert r["accounts"] == 1 and r["letters"] == 1 and engine.account(company)["name"] == "grippo"

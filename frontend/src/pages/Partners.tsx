@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { bh, fmt, post, useApi } from "../api";
 import { Button, Copy, Drawer, ErrorBox, Field, Loading, Page, Table, Tabs } from "../components/ui";
@@ -41,7 +41,7 @@ const Out = ({ to, children }: { to?: string | null; children: any }) => to && t
   : <bdi>{children}</bdi>;
 
 /** The letter exactly as it will leave. What he approves is what is on the screen. */
-function LetterBox({ x, form, ig, mail, onDone }: { x: any; form?: string | null; ig?: any; mail: any; onDone: () => void }) {
+function LetterBox({ x, form, ig, mail, onDone, onChat }: { x: any; form?: string | null; ig?: any; mail: any; onDone: () => void; onChat: (r: any) => void }) {
   const { lang } = useI18n();
   const s = (v: L) => v[lang === "ar" ? 0 : 1];
   const [subject, setSubject] = useState(x.subject);
@@ -56,6 +56,19 @@ function LetterBox({ x, form, ig, mail, onDone }: { x: any; form?: string | null
   const go = async (path: string, extra: any = {}) => {
     setErr(null);
     try { const r = await post(`/api/partners/letters/${x.id}/${path}`, { subject, body, address: to || null, lang: tongue, ...extra }); if (r?.info) setInfo(r.info); if (path === "save") setEdit(false); onDone(); } catch (e: any) { setErr(e.message); }
+  };
+  const [busy, setBusy] = useState(false);
+  const chat = async () => {
+    const here = ["127.0.0.1", "localhost"].includes(location.hostname), url = `https://ig.me/m/${encodeURIComponent(ig.name)}`;
+    setErr(null); setBusy(true);
+    let tab: Window | null = null;
+    if (!here) { copyNow(body); tab = window.open("", "_blank"); }            // a phone allows both only during the press itself
+    try {
+      const r = await post(`/api/partners/letters/${x.id}/chat`, { subject, body, address: to || null, lang: tongue });
+      if (here && !r.copied) copyNow(body);
+      if (tab) tab.location.href = url; else if (!r.opened) window.open(url, "_blank");
+      onChat(r);
+    } catch (e: any) { tab?.close(); setErr(e.message); } finally { setBusy(false); }
   };
   const canMail = mail?.connected && !!to;
   const kind: Record<string, L> = { first: ["أول رسالة", "First letter"], followup: ["متابعة", "Follow-up"], answer: ["رد مقترح", "Suggested answer"] };
@@ -82,27 +95,23 @@ function LetterBox({ x, form, ig, mail, onDone }: { x: any; form?: string | null
       {[...(info.stop || [])].map((w: string) => <p key={w} className="text-[13px] text-bad">{w}</p>)}
       {[...(info.warn || [])].map((w: string) => <p key={w} className="text-[13px] text-warn">{s(["انتبه: ", "Check: "])}{w}</p>)}
       <ErrorBox error={err} />
-      {!canMail && <p className="text-[13px] text-muted">{mail?.connected ? s(["ما لهم إيميل، فالبرنامج ما يقدر يرسلها. افتح محادثتهم، الصق الرسالة وارسلها، وبعدها سجّل إنك أرسلتها.", "They have no email address, so the app cannot send it. Open their chat, paste and send it, then mark it as sent."]) : s(["إيميلك مو مربوط، فالبرنامج ما يرسل شي للحين. افتح محادثتهم، الصق الرسالة وارسلها إنت، وبعدها سجّل إنك أرسلتها. أو اربط إيميلك تحت.", "Your mailbox is not connected, so the app sends nothing yet. Open their chat, paste and send it yourself, then mark it as sent. Or connect your mailbox below."])}</p>}
-      <div className="flex flex-wrap items-center gap-2">
+      {!canMail && <p className="text-[13px] text-muted">{mail?.connected ? s(["ما لهم إيميل، فالبرنامج ما يقدر يرسلها. اضغط الزر: ينسخ الرسالة ويفتح محادثتهم ويسجلها. عليك بس تلصق وترسل.", "They have no email address, so the app cannot send it. The button copies the letter, opens their chat and records it; you only paste and send."]) : s(["إيميلك مو مربوط، فالبرنامج ما يرسل شي للحين. اضغط الزر: ينسخ الرسالة ويفتح محادثتهم ويسجلها. عليك بس تلصق وترسل. وإذا ربطت إيميلك تحت، اللي عندهم إيميل تنرسل لهم بضغطة.", "Your mailbox is not connected, so the app sends nothing yet. The button copies the letter, opens their chat and records it; you only paste and send. With your mailbox connected below, companies with an address get it in one press."])}</p>}
+      <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center gap-2 border-t border-line bg-surface px-4 py-3">
         {canMail ? <Button kind="primary" disabled={edit} onClick={() => go("approve", { how: "mail" })}>{s(["وافق وارسل", "Approve and send"])}</Button>
-          : <>{ig?.name && !edit && !(info.stop || []).length && <Chat text={body} name={ig.name} />}<Copy text={body} />{form && <Out to={form}>{s(["نموذج موقعهم", "Their form"])}</Out>}{ig?.url && <Out to={ig.url}>{`@${ig.name}`}</Out>}<Button disabled={edit} onClick={() => go("approve", { how: "hand" })}>{s(["سجّل إني أرسلتها بنفسي", "Mark as sent by me"])}</Button></>}
+          : <>{ig?.name && <Button kind="primary" disabled={busy || edit || !!(info.stop || []).length} onClick={chat}>{s(["موافق، افتح محادثتهم", "Approve and open their chat"])}</Button>}<Copy text={body} />{form && <Out to={form}>{s(["نموذج موقعهم", "Their form"])}</Out>}{ig?.url && <Out to={ig.url}>{`@${ig.name}`}</Out>}<Button disabled={edit} onClick={() => go("approve", { how: "hand" })}>{s(["سجّل إني أرسلتها بنفسي", "Mark as sent by me"])}</Button></>}
         <Button kind="ghost" onClick={() => go("drop")}>{s(["امسح الرسالة", "Discard letter"])}</Button>
       </div>
     </section>
   );
 }
 
-/** Meta lets no app start a conversation, so the last press is his: the letter is copied and their chat opens in his own Instagram. */
-function Chat({ text, name }: { text: string; name: string }) {
-  const { lang } = useI18n();
-  const s = (v: L) => v[lang === "ar" ? 0 : 1];
-  const [ok, setOk] = useState(false);
-  return <a href={`https://ig.me/m/${encodeURIComponent(name)}`} target="_blank" rel="noreferrer" className="inline-flex min-h-[40px] items-center rounded-[10px] bg-ink px-4 text-[14px] font-medium text-on-ink hover:opacity-90"
-    onClick={() => { const a = document.createElement("textarea"); a.value = text; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove(); navigator.clipboard?.writeText(text).catch(() => {}); setOk(true); }}>
-    {ok ? s(["انتسخت، الصقها وارسلها", "Copied, paste it and send"]) : s(["وافق وافتح محادثتهم", "Approve and open their chat"])}</a>;
+/** Copies during the press itself. On his Mac the service copies (the app window refuses it), and this is the fallback. */
+function copyNow(text: string) {
+  const a = document.createElement("textarea"); a.value = text; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove();
+  navigator.clipboard?.writeText(text).catch(() => {});
 }
 
-function Company({ id, mail, onChange }: { id: number; mail: any; onChange: () => void }) {
+function Company({ id, mail, onChange, onChat }: { id: number; mail: any; onChange: () => void; onChat: (letter: any, name: string) => void }) {
   const { lang } = useI18n();
   const s = (v: L) => v[lang === "ar" ? 0 : 1];
   const { data: c, error, reload } = useApi<any>(`/api/partners/${id}`, [id], 15000);
@@ -110,6 +119,12 @@ function Company({ id, mail, onChange }: { id: number; mail: any; onChange: () =
   const [note, setNote] = useState("");
   const [paste, setPaste] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const wrote = useRef(false);
+  useEffect(() => {                                                         // the letter is ready when he opens a company; it still waits for his press
+    if (!c || wrote.current) return;
+    wrote.current = true;
+    if (["found", "later"].includes(c.stage) && c.instagram && !c.letters.length && !c.mails_before) post(`/api/partners/${id}/write`).then(() => { reload(); onChange(); }).catch(() => {});
+  }, [c]);
   if (!c) return error ? <ErrorBox error={error} /> : <Loading />;
   const d = c.data || {}, ship = d.shipping || {};
   const act = async (path: string, body: any = {}) => { setErr(null); try { const r = await post(`/api/partners/${id}/${path}`, body); setAsk(null); setNote(""); setPaste(null); await reload(); onChange(); return r; } catch (e: any) { setErr(e.message); } };
@@ -132,7 +147,7 @@ function Company({ id, mail, onChange }: { id: number; mail: any; onChange: () =
         <dt className="text-muted">{s(["التكاليف", "Costs"])}</dt><dd>{s(["عليك: صفر. كل شي عليهم والمنتج يكون لك، ونثبتها معاهم قبل أي اتفاق.", "You: nothing. Everything is on them, the product is yours to keep, and that is settled before any agreement."])} {c.price && <span className="text-muted">{s([`سعر المنتج في موقعهم ${c.price} (بعملة موقعهم).`, `Price on their site: ${c.price} (their currency).`])}</span>}</dd>
         <dt className="text-muted">{s(["حقوق الاستخدام", "Usage rights"])}</dt><dd>{c.asks?.rights || c.asks?.exclusive ? <span className="text-warn">{[c.asks.rights, c.asks.exclusive].filter(Boolean).join("، ")}</span> : s(["يعيدون نشر البوست مع ذكر حسابك. الإعلانات المدفوعة والملفات الأصلية والحصرية ما تنعطى إلا بموافقتك.", "They may repost with credit. Paid ads, original files and exclusivity only if you agree."])}</dd>
       </dl>
-      {drafts.map((x: any) => <LetterBox key={x.id} x={x} form={d.form} ig={d.social?.instagram} mail={mail} onDone={() => { reload(); onChange(); }} />)}
+      {drafts.map((x: any) => <LetterBox key={x.id} x={x} form={d.form} ig={d.social?.instagram} mail={mail} onDone={() => { reload(); onChange(); }} onChat={(r) => onChat(r, c.name)} />)}
       <ErrorBox error={err} />
       <div className="flex flex-wrap gap-2">
         {c.stage === "unverified" && <p className="w-full text-muted">{s(["إذا تعرف موقعهم الصح، أو حسابهم، اكتبه تحت في \"ضيف شركة\" بنفس الاسم.", "If you know their real website or account, enter it under Add a company with the same name."])}</p>}
@@ -150,7 +165,7 @@ function Company({ id, mail, onChange }: { id: number; mail: any; onChange: () =
 
       {!!rest.length && <section className="space-y-3"><h4 className="text-[15px] font-semibold">{s(["المراسلات", "Letters"])}</h4>{rest.map((x: any) => (
         <details key={x.id} open={x.kind === "in"} className="rounded-[12px] border border-line px-3 py-2">
-          <summary className="cursor-pointer text-[13.5px]"><b>{s(x.status === "sent" && x.how === "hand" ? ["سجلت إنك أرسلتها بنفسك", "You marked it as sent"] : stat[x.status] || [x.status, x.status])}</b> <bdi>{x.subject}</bdi> <span className="text-muted">{bh(x.at)}</span></summary>
+          <summary className="cursor-pointer text-[13.5px]"><b>{s(x.status === "sent" && x.info?.opened ? ["وافقت وانفتحت محادثتهم", "Approved, their chat was opened"] : x.status === "sent" && x.how === "hand" ? ["سجلت إنك أرسلتها بنفسك", "You marked it as sent"] : stat[x.status] || [x.status, x.status])}</b> <bdi>{x.subject}</bdi> <span className="text-muted">{bh(x.at)}</span></summary>
           {x.info?.summary && <p className="mt-2">{x.info.summary}</p>}
           {(x.info?.found || []).map((f: any) => <p key={f.key} className={`mt-1 ${(x.info.against_his_terms || []).includes(f.key) ? "text-warn" : "text-muted"}`}>{f.ar}{" "}<bdi className="text-[12.5px]">“{f.quote}”</bdi></p>)}
           <div dir="auto" className="mt-2 whitespace-pre-wrap break-words text-[13.5px]">{x.body}</div>
@@ -228,15 +243,25 @@ export default function Partners() {
   const [tab, setTab] = useState<string | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [wide, setWide] = useState(false);
+  const top = useRef<HTMLSpanElement>(null);
+  useEffect(() => { top.current?.scrollIntoView(); }, [open]);
+  const [last, setLast] = useState<{ id: number; name: string } | null>(null);
   if (!data) return <Page title={s(["الشراكات", "Partnerships"])}>{error ? <ErrorBox error={error} /> : <Loading />}</Page>;
-  const all: any[] = data.companies;
+  const FIRST = ["found", "later"];                                         // without an Instagram account he cannot write to them: not offered
+  const all: any[] = data.companies.filter((c: any) => c.instagram || !(FIRST.includes(c.stage) || c.waiting)), hidden = data.companies.length - all.length;
   const of = (k: string) => k === "waiting" ? all.filter((c) => c.waiting) : k === "high" ? all.filter((c) => c.stage === "found" && c.score >= data.high) : k === "out" ? all.filter((c) => ["rejected", "blacklisted"].includes(c.stage)) : all.filter((c) => c.stage === k);
   const cur = tab || (of("waiting").length ? "waiting" : "found"), rows = of(cur), T = TABS.find((x) => x.key === cur)!;
+  const undo = async () => { if (!last) return; await post(`/api/partners/letters/${last.id}/settle`, { sent: false }); setLast(null); reload(); };
+  const chatted = (r: any, name: string) => { setLast({ id: r.id, name }); const i = rows.findIndex((c) => c.id === open), n = [...rows.slice(i + 1), ...rows.slice(0, Math.max(0, i)), ...all].find((c) => c.id !== open && (c.waiting || c.stage === "found")); setOpen(n ? n.id : null); reload(); };
   const chosen = all.find((c) => c.id === open);
+  const note = last && <div role="status" className="mb-4 flex flex-wrap items-center gap-3 rounded-[12px] border border-line bg-surface2 px-3 py-2 text-[13.5px]">
+    <span className="min-w-0 flex-1"><b><bdi>{last.name}</bdi></b>: {s(["انتسخت الرسالة وانفتحت محادثتهم. الصق (⌘V) واضغط Enter. سجلتها لك وجهزت اللي بعدها.", "The letter is copied and their chat is open. Paste (⌘V) and press Enter. It is recorded, and the next one is ready."])}</span>
+    <Button small kind="ghost" onClick={undo}>{s(["ما أرسلتها، رجّعها", "I did not send it"])}</Button></div>;
   return (
     <Page title={s(["الشراكات", "Partnerships"])} subtitle={s(["أدور شركات تفيدك، أتأكد من مواقعها، وأجهز رسالة لكل وحدة. ما تنرسل رسالة إلا بموافقتك عليها.", "Finds companies you can use, checks their websites and prepares a letter for each. No letter leaves without your approval."])}
       actions={<Button disabled={data.searching} onClick={async () => { await post("/api/partners/scan"); reload(); }}>{data.searching ? s(["قاعد أدور", "Searching"]) : s(["دوّر الحين", "Search now"])}</Button>}>
       <ErrorBox error={error} />
+      {open === null && note}
       <Tabs value={cur} onChange={setTab} tabs={TABS.map((x) => ({ key: x.key, label: <>{s(x.name)} <span className="tabular-nums text-muted">{of(x.key).length || ""}</span></> }))} />
       {!!rows.length && <div className="hidden justify-end md:flex"><Button small kind="ghost" onClick={() => setWide(!wide)}>{wide ? s(["قائمة", "List"]) : s(["جدول كامل", "Full table"])}</Button></div>}
       {wide && rows.length ? <Table rows={rows} cols={[
@@ -259,9 +284,10 @@ export default function Partners() {
               <span className="block truncate text-[13px] text-muted" dir="auto">{c.note || (c.product ? c.product.title : c.source)}</span></span>
             {c.score > 0 && <span className="text-[17px] font-semibold tabular-nums">{fmt(c.score)}</span>}
           </button></li>))}</ul>)}
+      {hidden > 0 && <p className="text-[12.5px] text-muted">{s([`مخفي ${hidden} شركة ما لقيت لها حساب إنستغرام. تطلع لك إذا لقيته.`, `${hidden} companies without a known Instagram account are hidden. They appear once it is found.`])}</p>}
       {data.last && <p className="text-[12.5px] text-muted">{s([`آخر بحث ${bh(data.last.at)}: قريت ${data.last.examined} موقع، وتأكدت من ${data.last.proven}. باقي ${data.queued} شركة أفحصها.`, `Last search ${bh(data.last.at)}: ${data.last.examined} websites read, ${data.last.proven} proven. ${data.queued} companies still to check.`])}</p>}
       <div className="grid gap-10 border-t border-line pt-6 md:grid-cols-2"><div className="space-y-6"><Mailbox mail={data.mail} reload={reload} /><Phone phone={data.phone} reload={reload} /></div><Add cats={data.categories} onAdded={(id) => { reload(); setOpen(id); }} /></div>
-      <Drawer open={open !== null} onClose={() => setOpen(null)} title={<bdi>{chosen?.name || ""}</bdi>}>{open !== null && <Company key={open} id={open} mail={data.mail} onChange={reload} />}</Drawer>
+      <Drawer open={open !== null} onClose={() => setOpen(null)} title={<bdi>{chosen?.name || ""}</bdi>}>{open !== null && <><span ref={top} />{note}<Company key={open} id={open} mail={data.mail} onChange={reload} onChat={chatted} /></>}</Drawer>
     </Page>
   );
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## Partnerships: one press per company (23 Dec 2026)
+- "Approve and open their chat" now copies through the Mac itself (the app window refused the copy), opens the company's chat, records it, and brings the next company with its letter ready. One button takes a letter back that he did not send.
+- The page says what happened: the chat was opened. Sending stays his, because Meta lets no app start a conversation; the app still has no access to messages.
+- Companies without a known Instagram account are hidden and get no letter. Their account is looked up through Meta's official API and counts only when it names the company's own website.
+
 
 ## 2026-12-23 - Partnership letters in his own words
 - First letters follow his two model letters: they open the door, name no single product, date or number of videos, and are shaped by the kind of company. Numbers are rounded down from today's real ones.
