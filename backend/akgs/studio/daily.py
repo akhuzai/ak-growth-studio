@@ -70,7 +70,8 @@ LINES = {
     "sound": ("Volume up for this one 🔊", "That sound 😮‍💨", "Turn it up 🔊", "Sound on, trust me 🔊", "Pure sound 🔥"),
     "launch": ("Gone 🚀", "Blink and it's gone 💨", "Hold on tight 😮‍💨", "Full send 🚀"),
     "flames": ("Wait for the flames 🔥", "Flames for days 🔥", "It spits fire 🔥"),
-    "any": ("Wait for it 🔥", "Never gets old 🖤", "One more time 🔥", "Night well spent 🖤", "Can't stop watching this 😮‍💨"),
+    "any": ("Never gets old 🖤", "One more time 🔥", "Can't stop watching this 😮‍💨", "Follow me 👀", "Best seat in the house 😮‍💨", "Stay close 👀",
+            "This view 😍", "Keep up 💨", "All day, every day 🖤", "Therapy 🖤", "Right behind it 👀", "No words needed 🔥", "Again please 😍", "Track therapy 🏁"),
 }
 
 
@@ -235,15 +236,16 @@ def album_rank(db: Session, rid: str) -> int:
 
 
 def album_plan(entry: dict) -> dict:
-    """Nobody saw this video, so nothing has to look different from an earlier post. When the eye finds the first seconds clearly stronger
-    than every later shot (a launch), the video simply starts there: no weaker shot in front of it."""
+    """Nobody saw this video, so nothing has to look different from an earlier post. When the eye finds no later shot stronger than
+    the first seconds (a launch), the video simply starts there: no weaker shot in front of it."""
     pl = rescue.plan(entry)
     hook, whole = pl["segments"]
 
     def power(a: float, b: float) -> int | None:
         return max((m["seen"]["power"] for m in entry["moments"] if m.get("seen") and a <= m["peak"] <= b), default=None)
     first, later = power(whole["in"], whole["in"] + rescue.HOOK_S + rescue.START_MIN_S), power(hook["in"] - 0.1, hook["out"])
-    if first is not None and later is not None and first >= later + 2:
+    # an opening goes in front only when it is stronger than the start (or, with the start unseen, clearly strong)
+    if later is not None and (first >= later if first is not None else later < 6):
         return {**pl, "segments": [whole], "duration": round(whole["out"] - whole["in"], 2), "loop": "from_start"}
     return pl
 
@@ -330,12 +332,10 @@ def run(db: Session, *, media_id: int | None = None, client=None, acct_id: str =
         db.commit()
         return {"made": 1, "refused": 0, "title": s["title"], "ready": s["status"] == "ready"}
     pool = candidates(db, rows) if want > 0 else []
-    # what nobody saw yet takes turns with the best of his archive
+    # what nobody saw yet comes first (23 Dec 2026); his archive only when the album has nothing left
     fresh = album.unseen(db, {s["album_id"] for s in recut.all_recuts() if s.get("album_id")}, rows) if want > 0 else []
     fresh.sort(key=lambda x: -album_rank(db, x[0]))              # stable: the newest first among equals
     while fresh and len(made) < want and len(waiting()) < KEEP:
-        if len(made) >= (want + 1) // 2 and pool:
-            break
         rid, _it = fresh.pop(0)
         try:
             made.append(make_new(db, rid, rows, client=client, acct_id=acct_id, width=width, height=height))

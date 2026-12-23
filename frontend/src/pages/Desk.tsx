@@ -50,6 +50,7 @@ export default function Desk() {
   const [busy, setBusy] = useState(false);
   const [arm, setArm] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState(false);
   const [cap, setCap] = useState("");
   const [collab, setCollab] = useState<string[]>([]);
   const [tags, setTags] = useState<string[]>([]);
@@ -91,6 +92,7 @@ export default function Desk() {
   };
   const approve = () => (ig ? call(`daily/${cur.id}/approve`, { caption: cap, collaborators: collab, user_tags: tags }, cur.id) : call(`recuts/${cur.id}/approve`, {}, cur.id));
   const discard = (id: string, next?: string) => (arm === id ? call(`recuts/${id}/discard`, {}, next) : setArm(id));
+  const reject = (id: string, body: any, next?: string) => call(`recuts/${id}/discard`, body, next).then(() => setNote(true));
   const WHY: [string, string][] = [["clip", "The clip"], ["caption", "The caption"], ["car", "The car"], ["duplicate", "Repeated"], ["quality", "The quality"]];
 
   if (loading && !data) return <Loading />;
@@ -124,16 +126,22 @@ export default function Desk() {
                 <People label={t("Tagged in the video")} value={tags} onChange={(v) => { mine.current.tags = true; setTags(v); }} max={20} />
               </div>
             ) : <p className="mt-5 text-[20px] font-medium"><bdi>{cur.title}</bdi></p>}
-            <button disabled={busy} onClick={approve} className="approve mt-7 h-[60px] w-full max-w-[430px] rounded-[20px] text-[19px] font-bold disabled:opacity-60">{t("Approve")}</button>
+            <div className="mt-7 flex w-full max-w-[430px] gap-3">
+              <button disabled={busy} onClick={approve} className="approve h-[60px] flex-[2] rounded-[20px] text-[19px] font-bold disabled:opacity-60">{t("Approve")}</button>
+              <button disabled={busy} onClick={() => { setNote(false); setArm(arm === cur.id ? null : cur.id); }} aria-expanded={arm === cur.id}
+                className="h-[60px] flex-1 rounded-[20px] bg-bad/15 text-[17px] font-bold text-bad hover:bg-bad/25 disabled:opacity-60">{t("Reject")}</button>
+            </div>
+            {note && !err && <p role="status" className="mt-3 text-[13.5px] text-good">{t("Rejected. It never comes back. The next one is being made.")}</p>}
             {ig && collab.length > 0 && <p className="mt-2 text-[12.5px] text-muted">{t("The Collab invites go out when it is posted.")}</p>}
             <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-[14px]">
               {arm === cur.id ? (
                 <div className="flex w-full flex-wrap items-center gap-2" role="group" aria-label={t("What is wrong with it?")}>
                   <span className="w-full text-[13px] text-muted">{t("What is wrong with it? The editors learn from your answer.")}</span>
-                  {WHY.map(([k, l]) => <button key={k} disabled={busy} onClick={() => call(`recuts/${cur.id}/discard`, { reason: k }, cur.id)} className="h-10 rounded-full bg-surface2 px-4 text-[13.5px]">{t(l)}</button>)}
+                  {WHY.map(([k, l]) => <button key={k} disabled={busy} onClick={() => reject(cur.id, { reason: k }, cur.id)} className="h-10 rounded-full bg-surface2 px-4 text-[13.5px]">{t(l)}</button>)}
+                  <button disabled={busy} onClick={() => reject(cur.id, {}, cur.id)} className="h-10 rounded-full bg-bad/15 px-4 text-[13.5px] font-semibold text-bad">{t("Just reject it")}</button>
                   <button onClick={() => setArm(null)} className="h-10 px-3 text-[13.5px] text-muted hover:text-fg">{t("Back")}</button>
                 </div>
-              ) : <button disabled={busy} onClick={() => setArm(cur.id)} className="text-muted hover:text-fg">{t("Not this one")}</button>}
+              ) : null}
               {cur.original?.permalink && (
                 <a href={cur.original.permalink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-muted hover:text-fg">
                   {t("Made from a Reel with {n} views").replace("{n}", fmt(cur.original.instagram_views))}<ExternalLink size={14} /></a>
@@ -174,7 +182,9 @@ export default function Desk() {
         <section className="mt-12">
           <h2 className="mb-3 text-[17px] font-semibold">{t("Approved for Instagram")}</h2>
           <ul className="grid gap-x-10 gap-y-3 md:grid-cols-2">
-            {data.daily_line.map((s: any) => row(s, when(s.goes_up_at), <button disabled={busy} onClick={() => call(`daily/${s.id}/unapprove`, {})} title={t("Take back")} aria-label={t("Take back")} className={round}><X size={16} /></button>))}
+            {data.daily_line.map((s: any) => row(s, when(s.goes_up_at), <span className="flex shrink-0 items-center gap-1">
+              <button disabled={busy} onClick={() => call(`daily/${s.id}/unapprove`, {})} className="h-10 rounded-full px-3 text-[13px] text-muted hover:text-fg">{t("Take back")}</button>
+              <button disabled={busy} onClick={() => (arm === s.id ? reject(s.id, {}) : setArm(s.id))} className={`h-10 rounded-full px-3.5 text-[13px] font-semibold ${arm === s.id ? "bg-bad text-white" : "bg-bad/15 text-bad"}`}>{arm === s.id ? t("Sure?") : t("Reject")}</button></span>))}
           </ul>
         </section>
       )}

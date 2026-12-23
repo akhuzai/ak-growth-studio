@@ -1,6 +1,11 @@
 # Changelog
 
 
+## Update (23 Dec 2026): a real Reject button
+- Approvals: a red Reject next to Approve, and on the videos he already approved. A rejected video never comes back (its footage counts as used)
+  and the next one is made at once, until seven wait again. New album videos come first, his archive only when the album has nothing left.
+- A new video gets an opening in front only when that shot is stronger than its start; more first lines, so they repeat less.
+
 ## Update (23 Dec 2026): new album videos start at the launch
 - The exam ran on his Mac: qwen3.5:9b found a strong shot first in 8 of 12 Reels, the measured numbers in 6 of 12, so it is in use.
 - A video he never posted starts at its first second when the eye finds the launch clearly stronger than every later shot (before, a weaker shot

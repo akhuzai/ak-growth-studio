@@ -125,6 +125,7 @@ def test_a_new_video_starts_at_its_launch_when_that_is_the_strongest_shot():
         return {"duration": 30.0, "width": 1080, "height": 1920, "has_audio": True, "cuts": [], "moments": [mk(1.0, first), mk(25.0, later)]}
     whole = daily.album_plan(entry(9, 4))["segments"]
     assert [s["role"] for s in whole] == ["whole"] and whole[0]["in"] == 0 and whole[0]["out"] > 29.9
+    assert len(daily.album_plan(entry(6, 6))["segments"]) == 1                    # a later shot has to be stronger, not equal
     assert [s["role"] for s in daily.album_plan(entry(6, 8))["segments"]] == ["opening", "whole"]
     e = entry(9, 4)
     for m in e["moments"]:                                       # without the eye nothing changes

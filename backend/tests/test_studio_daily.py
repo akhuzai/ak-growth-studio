@@ -76,7 +76,6 @@ def test_nothing_goes_out_without_his_press_and_it_can_never_go_to_youtube(clien
     assert j.run_after == it.scheduled_for
     assert settings.get(db, daily.K_LEARNED)["tags"] == {"nissan": ["gtr.club"]}         # remembered for the next GT-R
     assert daily.next_slot(db).date() > it.scheduled_for.date()                          # one a day
-    assert client.post(f"/api/studio/recuts/{s['id']}/discard").status_code == 400
     assert client.post(f"/api/studio/daily/{s['id']}/unapprove").status_code == 200
     db.expire_all()
     assert db.query(PublishItem).one().status == "cancelled" and len(daily.waiting()) == 1
@@ -84,6 +83,21 @@ def test_nothing_goes_out_without_his_press_and_it_can_never_go_to_youtube(clien
     db.expire_all()
     # approved, taken back, approved again: one upload job for the slot, so two can never post the same Reel side by side
     assert db.query(Job).filter(Job.kind == "publish_execute", Job.dedupe_key.like("%:%")).count() == 1
+
+
+def test_a_rejected_video_never_comes_back_and_the_next_one_is_made(client, db, made, cfg):
+    m, s, c = made
+    login(client)
+    db.commit()
+    assert client.post(f"/api/studio/daily/{s['id']}/approve", json={"caption": "x"}).status_code == 200
+    r = client.post(f"/api/studio/recuts/{s['id']}/discard", json={"reason": "clip"})      # also after he approved it
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    assert db.query(PublishItem).one().status == "cancelled" and recut.load(s["id"])["status"] == "discarded"
+    assert db.query(Job).filter(Job.kind == "studio_daily", Job.status == "queued").count() == 1
+    from akgs.studio import dupes
+    assert m.id not in [x.id for x in daily.candidates(db, dupes._library(db))]
+    assert daily.run(db, client=c, acct_id="u", width=108, height=192)["made"] == 0
 
 
 def test_a_failed_upload_comes_back_with_the_reason(db, made):

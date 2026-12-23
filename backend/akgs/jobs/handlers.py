@@ -890,7 +890,10 @@ def h_studio_daily(ctx: JobContext):
     except GraphError:                       # reconnect needed: edits are still made, names come next time
         client = None
     with _signed(ctx):
-        return daily.run(ctx.db, media_id=ctx.payload.get("media_id"), client=client, acct_id=acct.ig_user_id if acct else "")
+        r = daily.run(ctx.db, media_id=ctx.payload.get("media_id"), client=client, acct_id=acct.ig_user_id if acct else "")
+    if r.get("made") and len(daily.waiting()) < daily.KEEP:       # he rejected or approved some meanwhile: go on until the week is full
+        enqueue(ctx.db, "studio_daily", {}, priority=4, dedupe_key=f"studio_daily:more:{ctx.job_id}", trigger="event")
+    return r
 
 
 @handler("studio_trials")

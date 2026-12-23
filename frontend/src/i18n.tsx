@@ -126,6 +126,7 @@ const AR: Record<string, string> = {
   "Checked by two employees": "راجعوه موظفين اثنين",
   "Why not? (optional, I learn from it)": "ليش لا؟ (اختياري، أتعلم منه)",
   "Back": "رجوع",
+  "Just reject it": "بس ارفضه", "Sure?": "متأكد؟", "Rejected. It never comes back. The next one is being made.": "انرفض وما يرجع مرة ثانية. البديل قاعد ينسوى.",
   "What is wrong with it?": "شنو المشكلة فيه؟",
   "What is wrong with it? The editors learn from your answer.": "شنو المشكلة فيه؟ المونتير يتعلم من جوابك.",
   "The clip": "المقطع",
