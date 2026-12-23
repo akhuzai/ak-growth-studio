@@ -8,7 +8,7 @@ HERE = Path(__file__).parent
 
 
 def test_updates_import_only_what_the_packaged_app_contains():
-    have = set((HERE / "bundled_modules.txt").read_text().split()) | set(sys.builtin_module_names) | {"__future__"}
+    have = set((HERE / "bundled_modules.txt").read_text().split()) | {"__future__"}
     bad = {}
     for f in (HERE.parent / "akgs").rglob("*.py"):
         for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):

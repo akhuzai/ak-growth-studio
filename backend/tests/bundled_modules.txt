@@ -39,6 +39,7 @@ _threading_local
 _weakrefset
 abc
 argparse
+array
 ast
 asyncio
 asyncio.base_events
@@ -74,6 +75,7 @@ asyncio.windows_events
 asyncio.windows_utils
 base64
 bdb
+binascii
 bisect
 bz2
 calendar
@@ -134,6 +136,8 @@ email.quoprimime
 email.utils
 encodings
 enum
+errno
+faulthandler
 fileinput
 fnmatch
 fractions
@@ -181,6 +185,7 @@ importlib.util
 inspect
 io
 ipaddress
+itertools
 json
 json.decoder
 json.encoder
@@ -192,6 +197,7 @@ logging
 logging.config
 logging.handlers
 lzma
+math
 mimetypes
 multiprocessing
 multiprocessing.connection
@@ -267,11 +273,13 @@ statistics
 string
 stringprep
 subprocess
+sys
 sysconfig
 tarfile
 tempfile
 textwrap
 threading
+time
 timeit
 token
 tokenize
@@ -284,6 +292,7 @@ tracemalloc
 tty
 types
 typing
+unicodedata
 unittest
 unittest._log
 unittest.async_case
