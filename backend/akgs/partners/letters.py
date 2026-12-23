@@ -11,12 +11,24 @@ HOLE = re.compile(r"\[[^\]\n]{2,60}\]")                       # [something he mu
 PROMISE = re.compile(r"\bguarantee\w*|\bpromise you\b|will (?:get|reach|bring) (?:at least|over|more than)?\s*[\d,.]+[km]?\s*(?:views|sales|followers)|go viral|exclusive(?:ly)? for you", re.I)
 
 
+# what he films with and how: cars from outside at speed, action and 360 cameras, night, engine sound. (points, words in a product's name)
+SUITS = ((6, r"suction|car mount|vehicle|windshield|roof|hood|racing|track|lap timer|performance meter"), (5, r"action cam\w*|360|insta360|gopro|dual[- ]battery|fast charg\w*"), (4, r"magnetic mount|quick[- ]release|clamp|gimbal|wireless mic\w*|32-?bit|microsd|v90|v60|ssd|cpl|polari[sz]er|nd filter|drone|fpv|ceramic|detailing"),
+         (3, r"mount|camera|microphone|light|battery|charger|power bank|backpack|filter|lens|gps"))
+NOT_HIS = re.compile(r"\b(phone|smartphone|iphone|selfie|magsafe|tablet|ipad|laptop|makeup|vlog(?:ging)? kit|webcam|desk|baby|bike|bicycle|t-?shirt|hoodie|cap|hat|mug|case for|screen protector|screws?|adapter|bracket|cable tie|replacement|spare|strap|sacoche|wallet|gift|mystery|sticker|molle)\b", re.I)
+
+
+def suits(p: dict, category: str) -> int:
+    """How well one product fits his work, from its name and type. Words of its own category count, phone and fashion things do not."""
+    t = f"{p['title']} {p.get('type') or ''}"
+    n = max([k for k, w in SUITS if re.search(rf"\b(?:{w})", t, re.I)] or [0]) + sum(1 for w in CATEGORIES.get(category, ("", ()))[1] if re.search(rf"\b{re.escape(w)}", t, re.I))
+    return n - 8 * bool(NOT_HIS.search(p["title"])) + 2 * fresh(p)
+
+
 def pick(data: dict, category: str) -> dict | None:
-    """The product to ask for: new and really of his kind of use."""
-    ps = [p for p in data.get("products") or [] if not p.get("soon")]
-    words = CATEGORIES.get(category, ("", ()))[1]
-    fits = [p for p in ps if any(re.search(rf"\b{re.escape(w)}", f"{p['title']} {p.get('type') or ''}", re.I) for w in words)]
-    return next((p for p in fits if fresh(p)), None) or (fits[0] if fits else None) or (ps[0] if ps else None)
+    """The product to ask for: the one that suits his work best, the newest of equals. None when nothing suits: then the letter names no product."""
+    ps = [(suits(p, category), -n, p) for n, p in enumerate(data.get("products") or []) if not p.get("soon")]
+    best = max(ps, key=lambda x: x[:2], default=None)
+    return best[2] if best and best[0] >= 3 else None
 
 
 def _short(title: str) -> str:

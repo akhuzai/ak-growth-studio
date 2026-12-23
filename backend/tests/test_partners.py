@@ -440,3 +440,26 @@ def test_imap_client_speaks_the_protocol_and_never_opens_for_writing():
         imap.quote("a\r\nA9 DELETE x")
     c.logout()
     assert 'LOGIN "me" "p\\"w"' in seen and not any(s.startswith(("SELECT", "STORE", "DELETE")) for s in seen)
+
+
+def test_chooses_what_suits_him_not_the_newest():
+    ps = [{"title": t, "date": d, "type": ""} for t, d in (("Ulanzi U-Rig Pro Smartphone Video Rig", NEW), ("Mirror Bracket #289", NEW), ("SC-02 Triple Suction Car Mount for Action Camera", "2025-01-01"), ("Memory Card Case", NEW), ("Desk Light", NEW))]
+    assert "Suction Car Mount" in letters.pick({"products": ps}, "mount")["title"]
+    assert letters.pick({"products": ps[:2]}, "mount") is None
+
+
+def test_product_links_and_short_brand_names(db, sites):
+    sites["spinn.design"] = {"/": '<title>SPINN - camera carrying</title><p>magnet mount clamp</p><a href="/product/swift-lock">Swift-Lock Magnetic Mount</a><a href="/product/swift-lock">Buy now</a><a href="/product/category/x/">All mounts</a>'}
+    c = engine.add(db, "SPINN Design", "spinn.design", "mount", "x")
+    assert engine.examine(db, c), c.note
+    assert [p["title"] for p in c.data["products"]] == ["Swift-Lock Magnetic Mount"] and c.data["products"][0]["date"] is None
+
+
+def test_he_corrects_a_wrong_website(client, sites, db):
+    login(client)
+    r = client.post("/api/partners", json={"name": "Grippo", "website": "wrong.com", "category": "mount"}).json()
+    assert r["stage"] == "unverified"
+    r2 = client.post("/api/partners", json={"name": "Grippo", "website": "grippo.com", "category": "mount"}).json()
+    assert r2["id"] == r["id"] and r2["stage"] == "found"
+    d = client.get(f"/api/partners/{r2['id']}").json()
+    assert d["data"]["products"][0]["n"] == 0

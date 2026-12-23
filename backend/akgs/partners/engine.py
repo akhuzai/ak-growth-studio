@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from .. import activity, policy, settings
 from ..models import Media, Sponsor, utcnow
 from . import letters, mailbox, web
-from .catalog import CATEGORIES, SEARCHES, SEEDS
+from .catalog import BETTER, CATEGORIES, SEARCHES, SEEDS
 from .models import STAGES, Company, Event, Letter, ensure
 
 HIGH = 70
@@ -60,6 +60,12 @@ def add(db: Session, name: str, domain: str | None, category: str, source: str, 
     return c
 
 
+def move_site(db: Session, c: Company, name: str, site: str) -> None:
+    """The right website for a company whose first one was wrong."""
+    c.name, c.key, c.domain, c.stage, c.note = name[:160], key_of(name)[:160], web.registrable(site), "queued", None
+    c.data = {"start": site}
+
+
 def prepare(db: Session) -> None:
     ensure(db)
     if not settings.get(db, "partners.ready"):
@@ -68,6 +74,15 @@ def prepare(db: Session) -> None:
         for n, d, cat, src in SEEDS:
             add(db, n, d, cat, src)
         settings.set_(db, "partners.ready", True)
+    if settings.get(db, "partners.round") != 2:                  # better websites, and the new choice of products for those already read
+        for c in db.query(Company).filter(Company.stage.in_(("unverified", "found"))):
+            if c.name in BETTER and not find(db, None, BETTER[c.name][1]):
+                move_site(db, c, *BETTER[c.name])
+            elif c.stage == "unverified" and c.examined_at and c.domain:
+                c.stage = "queued"
+            elif c.stage == "found" and not db.query(Letter.id).filter(Letter.company_id == c.id).first():
+                c.stage = "queued"
+        settings.set_(db, "partners.round", 2)
     for s in db.query(Sponsor):                                   # what he registered himself on the Sponsors page
         if not find(db, s.brand, None, s.ig_username):
             add(db, s.brand, None, "other", "من صفحة الرعايات", handles=[s.ig_username] if s.ig_username else (), stage="partner" if s.verified_by_owner else "later")
@@ -103,7 +118,7 @@ def rate(db: Session, c: Company) -> None:
     use = CATEGORIES.get(c.category)
     R.append((use[2] if use else 5, f"تفيدك في شغلك: {use[0]}" if use else "الفايدة لشغلك مو واضحة"))
     p = letters.pick(d, c.category)
-    R.append((15, f"منتج جديد في موقعهم: {p['title'][:60]} (انضاف {p['date']})") if p and web.fresh(p) else (5, "عندهم منتج مناسب، بس مو جديد أو تاريخه غير معروف") if p else (0, "ما لقيت لستة منتجاتهم"))
+    R.append((15, f"منتج جديد يناسبك في موقعهم: {p['title'][:60]} (انضاف {p['date']})") if p and web.fresh(p) else (5, f"منتج يناسبك: {p['title'][:60]} (مو جديد أو تاريخه غير معروف)") if p else (0, "ما لقيت عندهم منتج يناسب شغلك" if d.get("products") else "ما لقيت لستة منتجاتهم"))
     cr = d.get("creators")
     R.append((15, "يتعاونون مع صناع محتوى (مكتوب في موقعهم)") if cr and cr["kind"] == "creators" else (6, "عندهم برنامج عمولة بس") if cr else (0, "ما في دليل إنهم يتعاونون مع صناع محتوى"))
     e = (d.get("emails") or [None])[0]

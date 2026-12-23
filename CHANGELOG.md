@@ -1,6 +1,10 @@
 # Changelog
 
 
+## Partnerships after the first real round (23 Dec 2026)
+- The product to ask for is chosen by how it suits his filming (suction, action camera, magnetic, engine sound), not by date alone; phone and fashion items never.
+- Shops without a public product list: product pages linked from the home page. Short brand names (SPINN), corrected websites, a "Not proven" tab, and he can enter the right website himself.
+
 ## 2.0.47 - 2026-12-23 (installer)
 - Repair: the partnerships update used two standard Python modules that the packaged Mac app does not contain, so the app could not start. They are replaced by own small readers
   (`partners/imap.py`, `web.Robots`), and `tests/test_bundle.py` now stops any update that imports something the packaged app lacks.

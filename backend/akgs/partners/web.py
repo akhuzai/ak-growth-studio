@@ -227,7 +227,7 @@ def products(site: Site, base: str, home: str) -> tuple[list[dict], str | None]:
             continue
     if out:
         real = [p for p in out if (p["price"] is None or p["price"] >= 8) and not re.search(r"gift card|warranty|shipping|replacement|spare|sticker|insurance|test\b|route|bundle deal", p["title"], re.I)]
-        return sorted(real or out, key=lambda p: p["date"], reverse=True)[:12], f"https://{site.host}/products.json"
+        return sorted(real or out, key=lambda p: p["date"], reverse=True)[:250], f"https://{site.host}/products.json"
     for m in re.finditer(r"""(?is)<script[^>]*application/ld\+json[^>]*>(.*?)</script>""", home):
         try:
             d = json.loads(m[1])
@@ -236,7 +236,14 @@ def products(site: Site, base: str, home: str) -> tuple[list[dict], str | None]:
         for x in (d if isinstance(d, list) else d.get("@graph", [d]) if isinstance(d, dict) else []):
             if isinstance(x, dict) and x.get("@type") == "Product" and x.get("name"):
                 out.append({"title": html.unescape(str(x["name"]))[:140], "date": None, "url": urljoin(base, str(x.get("url") or "")), "price": None, "type": "", "image": None, "soon": False})
-    return out[:12], base if out else None
+    if not out:                                              # other shops: the product pages the home page links to; their dates are unknown
+        seen = set()
+        for u, x in _links(base, home):
+            if registrable(u) == site.domain and re.search(r"/(?:products?|shop|store|p)/[^/?#]+", urlsplit(u).path, re.I) and not re.search(r"/(?:category|collections?|cart|account)/", u, re.I) and 4 <= len(x) <= 80 \
+                    and not re.match(r"(?:buy|shop|view|learn|see|add|more|order|read|discover)\b", x, re.I) and u.split("?")[0] not in seen:
+                seen.add(u.split("?")[0])
+                out.append({"title": x, "date": None, "url": u.split("?")[0], "price": None, "type": "", "image": None, "soon": bool(re.search(r"pre-?order|coming soon", x, re.I))})
+    return out[:40], base if out else None
 
 
 def shipping(pages: list[tuple[str, str]]) -> dict:
@@ -251,6 +258,12 @@ def shipping(pages: list[tuple[str, str]]) -> dict:
         if m:
             return {"bahrain": None, "worldwide": True, "quote": m[0].strip()[:220], "page": url}
     return {"bahrain": None}
+
+
+def _core(name: str) -> str:
+    """'SPINN Design' signs its website as SPINN."""
+    w = re.sub(r"\b(design|sports?|camera|industries|labs|audio|racing|motorsport|sound|digital)\b", " ", name, flags=re.I)
+    return _key(w) if len(re.sub(r"\W", "", w)) >= 4 else _key(name)
 
 
 def _key(name: str) -> str:
@@ -270,7 +283,7 @@ def examine(name: str, domain: str, words: tuple[str, ...]) -> dict:
         k = _key(name)
         hits = sorted({w for w in words if re.search(rf"\b{re.escape(w)}s?\b", f"{said} {t}", re.I)})
         parked = re.search(r"domain (?:is|may be) for sale|buy this domain|parked free|this domain has expired", t, re.I)
-        proof = None if parked else {"name_on_page": k in _key(said) or k in _key(t[:6000]), "name_in_address": k[:12] in registrable(base).replace("-", "").replace(".", "") or registrable(base).split(".")[0].replace("-", "") in k,
+        proof = None if parked else {"name_on_page": k in _key(said) or k in _key(t[:6000]) or _core(name) in _key(said), "name_in_address": k[:12] in registrable(base).replace("-", "").replace(".", "") or registrable(base).split(".")[0].replace("-", "") in k or _core(name) in registrable(base).replace("-", ""),
                                      "words": hits[:6], "page": base}
         links = [(u, x) for u, x in _links(base, home) if u.startswith("https://")]
         social = {}

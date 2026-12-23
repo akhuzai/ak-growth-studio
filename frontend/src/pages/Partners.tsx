@@ -17,6 +17,7 @@ const TABS: { key: string; name: L; empty: L }[] = [
   { key: "completed", name: ["خلصت", "Completed"], empty: ["ما خلص تعاون للحين.", "None completed yet."] },
   { key: "later", name: ["لوقت ثاني", "Later"], empty: ["ما حفظت شي لوقت ثاني.", "Nothing saved for later."] },
   { key: "partner", name: ["شركاؤك", "Your partners"], empty: ["ما في شركاء مسجلين.", "No partners recorded."] },
+  { key: "unverified", name: ["ما تأكدت منها", "Not proven"], empty: ["كل المواقع اللي فحصتها تأكدت منها.", "Every website read so far was proven."] },
   { key: "out", name: ["مستبعدة", "Excluded"], empty: ["ما استبعدت أحد.", "Nobody excluded."] },
 ];
 const NEXT: Record<string, { to: string; name: L; ask?: L }[]> = {
@@ -113,10 +114,11 @@ function Company({ id, mail, onChange }: { id: number; mail: any; onChange: () =
       {drafts.map((x: any) => <LetterBox key={x.id} x={x} form={d.form} mail={mail} onDone={() => { reload(); onChange(); }} />)}
       <ErrorBox error={err} />
       <div className="flex flex-wrap gap-2">
+        {c.stage === "unverified" && <p className="w-full text-muted">{s(["إذا تعرف موقعهم الصح، اكتبه تحت في \"ضيف شركة\" بنفس الاسم.", "If you know their real website, enter it under Add a company with the same name."])}</p>}
         {["found", "later"].includes(c.stage) && !c.letters.length && <Button kind="primary" onClick={() => act("write")}>{s(["اكتب لهم رسالة", "Write a letter"])}</Button>}
         {(NEXT[c.stage] || []).map((n) => <Button key={n.to} onClick={() => (n.ask ? setAsk({ to: n.to, q: n.ask }) : act("stage", { stage: n.to }))}>{s(n.name)}</Button>)}
         {["contacted", "talking"].includes(c.stage) && <Button onClick={() => setPaste("")}>{s(["الصق ردهم", "Paste their answer"])}</Button>}
-        {!HIDE.includes(c.stage) && c.stage !== "partner" && <><Button onClick={() => act("stage", { stage: "later" })}>{s(["لوقت ثاني", "Save for later"])}</Button><Button onClick={() => setAsk({ to: "rejected", q: ["ليش؟ (اختياري)", "Why? (optional)"] })}>{s(["ارفض", "Reject"])}</Button>
+        {!HIDE.includes(c.stage) && !["partner", "unverified"].includes(c.stage) && <><Button onClick={() => act("stage", { stage: "later" })}>{s(["لوقت ثاني", "Save for later"])}</Button><Button onClick={() => setAsk({ to: "rejected", q: ["ليش؟ (اختياري)", "Why? (optional)"] })}>{s(["ارفض", "Reject"])}</Button>
           <Button kind="danger" onClick={() => setAsk({ to: "blacklisted", q: ["ليش؟ (اختياري). ما بترجع تطلع لك", "Why? (optional). It will not come back"] })}>{s(["بلاك لست", "Blacklist"])}</Button></>}
         {HIDE.includes(c.stage) && <Button onClick={() => act("stage", { stage: "found" })}>{s(["رجّعها للفرص", "Bring back"])}</Button>}
       </div>
@@ -142,8 +144,8 @@ function Company({ id, mail, onChange }: { id: number; mail: any; onChange: () =
           <dt className="text-muted">{s(["منتجات قادمة", "Upcoming"])}</dt><dd dir="auto">{(d.upcoming || []).join(", ") || s(["ما أعلنوا شي في موقعهم", "Nothing announced on the site"])}</dd>
           <dt className="text-muted">{s(["مصدر الشركة", "Found through"])}</dt><dd dir="auto">{c.source}</dd>
         </dl></section>
-      {!!(d.products || []).length && <section className="space-y-2"><h4 className="text-[15px] font-semibold">{s(["منتجاتهم، الأحدث أول", "Products, newest first"])}</h4>
-        <ul className="divide-y divide-line">{d.products.map((p: any, i: number) => <li key={p.url + p.title} className="flex items-center gap-3 py-2">{p.image?.startsWith("https://") && <img src={`/api/partners/${id}/picture/${i}`} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.display = "none"; }} className="h-12 w-12 shrink-0 rounded-[8px] bg-white object-contain" />}<div className="min-w-0"><Out to={p.url}>{p.title}</Out><div className="text-[12.5px] text-muted">{p.date ? s([`انضاف لموقعهم ${p.date}`, `Added to their site ${p.date}`]) : s(["التاريخ غير معروف", "Date unknown"])}</div></div></li>)}</ul></section>}
+      {!!(d.products || []).length && <section className="space-y-2"><h4 className="text-[15px] font-semibold">{s(["منتجاتهم، الأنسب لك أول", "Products, best fit first"])}</h4>
+        <ul className="divide-y divide-line">{d.products.map((p: any, i: number) => <li key={p.url + p.title} className="flex items-center gap-3 py-2">{p.image?.startsWith("https://") && <img src={`/api/partners/${id}/picture/${p.n ?? i}`} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.display = "none"; }} className="h-12 w-12 shrink-0 rounded-[8px] bg-white object-contain" />}<div className="min-w-0"><Out to={p.url}>{p.title}</Out><div className="text-[12.5px] text-muted">{p.date ? s([`انضاف لموقعهم ${p.date}`, `Added to their site ${p.date}`]) : s(["التاريخ غير معروف", "Date unknown"])}</div></div></li>)}</ul></section>}
       <section className="space-y-2"><h4 className="text-[15px] font-semibold">{s(["السجل", "History"])}</h4>
         <ul className="space-y-1 text-[13px]">{c.events.map((e: any, i: number) => <li key={i} className="flex gap-3"><span className="shrink-0 text-muted">{bh(e.at)}</span><span dir="auto" className="min-w-0 break-words">{e.text}</span></li>)}</ul></section>
       <Button small kind="ghost" onClick={() => act("look")}>{s(["اقرا موقعهم من جديد", "Read their website again"])}</Button>

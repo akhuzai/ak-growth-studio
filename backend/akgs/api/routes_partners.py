@@ -85,7 +85,8 @@ def picture(cid: int, which: str, db: Session = Depends(get_db)):
 def company(cid: int, db: Session = Depends(get_db)):
     c = _get(db, cid)
     L = db.query(Letter).filter(Letter.company_id == cid).order_by(Letter.id).all()
-    return {**_row(c, L), "reasons": c.reasons, "data": c.data, "handles": c.handles, "examined_at": _z(c.examined_at), "letters": [_letter(x) for x in L if x.status != "dropped"],
+    ps = sorted(((c.data or {}).get("products") or []), key=lambda p: -engine.letters.suits(p, c.category))      # the pictures follow this order too
+    return {**_row(c, L), "reasons": c.reasons, "data": {**(c.data or {}), "products": [{**p, "n": (c.data["products"]).index(p)} for p in ps[:12]]}, "handles": c.handles, "examined_at": _z(c.examined_at), "letters": [_letter(x) for x in L if x.status != "dropped"],
             "events": [{"at": _z(e.at), "who": e.who, "text": e.text} for e in db.query(Event).filter(Event.company_id == cid).order_by(Event.id.desc()).limit(60)]}
 
 
@@ -201,6 +202,11 @@ class New(BaseModel):
 def add(b: New, db: Session = Depends(get_db)):
     engine.prepare(db)
     old = engine.find(db, b.name, b.website)
+    if old and old.stage == "unverified" and not engine.find(db, None, b.website):
+        engine.move_site(db, old, b.name, b.website)             # he knows their real website
+        old.category = b.category
+        engine.examine(db, old)
+        return {"id": old.id, "stage": old.stage, "note": old.note}
     if old:
         raise HTTPException(400, f"موجودة عندنا باسم {old.name}")
     c = engine.add(db, b.name, b.website, b.category, "ضفتها إنت")

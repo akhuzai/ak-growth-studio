@@ -52,14 +52,13 @@ CATEGORIES: dict[str, tuple[str, tuple[str, ...], int, str, tuple[str, ...]]] = 
 SEEDS: tuple[tuple[str, str, str, str], ...] = (
     ("Stickse", "stickse.com", "mount", "Startup: battery-powered suction mount Z1, nofilmschool.com 26 May 2026"),
     ("RaceBox", "racebox.pro", "telemetry", "25 Hz GPS lap timer and drag meter, racebox.pro"),
-    ("AulGo", "aulgo.com", "camera", "Startup TriLife: 56 g pocket camera with a magnetic base, cined.com 8 Jul 2026"),
-    ("Allen Sports", "allensportsusa.com", "mount", "Smart Suction Snap camera mount, digitalcameraworld.com 1 Apr 2026"),
+    ("Allen", "allen.bike", "mount", "Smart Suction Snap camera mount, digitalcameraworld.com 1 Apr 2026"),
     ("BuiltRight Industries", "builtrightind.com", "mount", "Mountech action camera mount for vehicles, 26 Feb 2026"),
     ("BlendMount", "blendmount.com", "mount", "Aluminium action camera mount for mirrors, blendmount.com 2026 series"),
     ("SPINN Design", "spinn.design", "mount", "Swift-Lock Go magnetic quick release, leicarumors.com 11 Dec 2026"),
     ("WANDRD", "wandrd.com", "bag", "Magnetic camera strap system, petapixel.com 14 Jul 2026"),
     ("Acumen Camera", "acumen-camera.com", "car", "Open ambassador program, acumen-camera.com"),
-    ("AiM Sports", "aimsports.com", "telemetry", "Solo 2 lap timer"), ("RaceChrono", "racechrono.com", "telemetry", "Lap timing app and devices"),
+    ("AiM Sportline", "aim-sportline.com", "telemetry", "Solo 2 lap timer"), ("RaceChrono", "racechrono.com", "telemetry", "Lap timing app and devices"),
     ("VBOX Motorsport", "vboxmotorsport.co.uk", "telemetry", "Performance Box Touch"), ("Garmin", "garmin.com", "telemetry", "Catalyst 2, 17 Feb 2026"),
     ("Neewer", "neewer.com", "mount", "Triple suction car mount"), ("Ulanzi", "ulanzi.com", "mount", "Suction mounts and lights"), ("K&F Concept", "kentfaith.com", "lens", "Filters and suction mounts"),
     ("Telesin", "telesin.com", "mount", "Action camera accessories"), ("Falcam", "falcam.com", "mount", "Quick release system"), ("PGYTECH", "pgytech.com", "mount", "Action camera accessories"),
@@ -81,6 +80,9 @@ SEEDS: tuple[tuple[str, str, str, str], ...] = (
     ("Gling", "gling.ai", "software", "AI editing startup"), ("Descript", "descript.com", "software", "AI editing"), ("Topaz Labs", "topazlabs.com", "software", "Video upscaling"), ("Gyroflow", "gyroflow.xyz", "software", "Open-source stabilisation"),
     ("Epidemic Sound", "epidemicsound.com", "software", "Licensed music"), ("Artlist", "artlist.io", "software", "Licensed music and effects"),
 )
+
+# websites that the first real round (23 Dec 2026) could not prove: name in the list -> name and website found since
+BETTER = {"Allen Sports": ("Allen", "allen.bike"), "AiM Sports": ("AiM Sportline", "aim-sportline.com")}
 
 # searches for new names, read as public news feeds
 SEARCHES = ("new action camera mount startup launch", "Kickstarter camera accessory filmmakers", "new wireless microphone startup creators launch", "new GPS performance meter car launch",
