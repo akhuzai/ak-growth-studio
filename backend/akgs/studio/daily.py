@@ -383,9 +383,11 @@ def run(db: Session, *, media_id: int | None = None, client=None, acct_id: str =
 
 
 # --------------------------------------------------------------------------- approve -> Instagram
-def _days(but: set | None = None) -> set:
-    """The days (Bahrain) that already have an approved or posted daily Reel."""
-    return {(datetime.fromisoformat(s["goes_up_at"]) + BAHRAIN).date() for s in sides()
+def _days(db: Session, but: set | None = None) -> set:
+    """The days (Bahrain) that already have a Reel: approved here, or on his profile however it got there (Trial Reels do not count)."""
+    posted = {(m.timestamp + BAHRAIN).date() for m in db.query(Media).filter(Media.media_product_type == "REELS", Media.timestamp > utcnow() - timedelta(days=30))
+              if not m.is_trial}
+    return posted | {(datetime.fromisoformat(s["goes_up_at"]) + BAHRAIN).date() for s in sides()
             if s.get("approved_at") and s.get("goes_up_at") and s["id"] not in (but or ())}
 
 
@@ -399,7 +401,7 @@ def next_slot(db: Session, now: datetime | None = None, taken: set | None = None
     def at(d: datetime) -> datetime:                             # the measured hour of that weekday once enough posts back it, else 19:00
         hour = fixed if fixed is not None else next((w["start_hour"] for w in wins if w.get("dow") == d.weekday() and (w.get("n") or 0) >= MIN_POSTS), 19)
         return d.replace(hour=int(hour), minute=0, second=0, microsecond=0)
-    taken = _days() if taken is None else taken
+    taken = _days(db) if taken is None else taken
     d = at(now + BAHRAIN)
     if d <= now + BAHRAIN + timedelta(minutes=5):
         d = at(d + timedelta(days=1))
@@ -421,7 +423,7 @@ def arrange(db: Session, order: list[str]) -> list[dict]:
         line.append((side, item))
     if any(it.scheduled_for and it.scheduled_for <= utcnow() + timedelta(minutes=5) for _, it in line):
         raise ValueError("one of these videos is about to go up")
-    taken = _days(but=seen)
+    taken = _days(db, but=seen)
     for side, item in line:
         when = next_slot(db, taken=taken)
         taken.add((when + BAHRAIN).date())

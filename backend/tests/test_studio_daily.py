@@ -168,3 +168,14 @@ def test_approved_reels_get_new_days_in_his_order_and_nothing_else_changes(clien
     # one he did not approve cannot get a day this way
     assert client.post(f"/api/studio/daily/{ids[1]}/unapprove").status_code == 200
     assert client.post("/api/studio/daily/arrange", json={"ids": ids}).status_code == 400
+
+
+def test_a_reel_he_posted_himself_keeps_its_distance_too(db, cfg):
+    now = utcnow().replace(hour=6)
+    first = daily.next_slot(db, now)
+    m = _reel(db, 9, 10, timestamp=first - timedelta(days=1), caption="mine")
+    db.commit()
+    assert (daily.next_slot(db, now) - first).days == 1
+    m.is_trial = True
+    db.commit()
+    assert daily.next_slot(db, now) == first
