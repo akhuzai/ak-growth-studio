@@ -79,6 +79,12 @@ def view(db: Session) -> dict:
     s = db.query(StrategyVersion).order_by(StrategyVersion.id.desc()).first()
     if s is not None and getattr(s, "status", "") == "draft":
         more.append({"id": "strategy", "kind": "link", "title": "استراتيجية جديدة", "to": "/reports"})
+    from ..partners import engine as partners
+    from ..partners.models import ensure as partner_tables
+    partner_tables(db)
+    n = partners.drafts(db).count()
+    if n:
+        more.append({"id": "partners", "kind": "link", "title": f"{n} رسالة شراكة تنتظر موافقتك", "to": "/partners", "count": n})
     return {"items": ps + vids + more, "counts": {"proposals": len(ps), "videos": len(vids), "other": len(more)}}
 
 

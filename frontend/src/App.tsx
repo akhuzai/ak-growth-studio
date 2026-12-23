@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
-  Activity, BadgeCheck, BarChart3, Bell, Bot, Brain, Building2, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Download, Film, FlaskConical, Gauge,
+  Activity, BadgeCheck, BarChart3, Bell, Bot, Brain, Building2, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Download, Film, FlaskConical, Gauge, Handshake,
   HardDrive, Home, LayoutGrid, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, RefreshCw, Repeat2, Rocket,
   Search, Settings, Shield, Smartphone, Sparkles, Stethoscope, Sun, Target, TrendingUp, Type, Users, Wand2, Wrench,
 } from "lucide-react";
@@ -21,7 +21,7 @@ const pages = {
   comments: P(() => import("./pages/Comments")), crosspost: P(() => import("./pages/CrossPost")), brain: P(() => import("./pages/Brain")), audience: P(() => import("./pages/Audience")), requests: P(() => import("./pages/Requests")),
   voice: P(() => import("./pages/Voice")), assistant: P(() => import("./pages/Assistant")), company: P(() => import("./pages/Company")), trends: P(() => import("./pages/Trends")),
   competitors: P(() => import("./pages/Competitors")), experiments: P(() => import("./pages/Experiments")),
-  planner: P(() => import("./pages/Planner")), sponsors: P(() => import("./pages/Sponsors")), reports: P(() => import("./pages/Reports")),
+  partners: P(() => import("./pages/Partners")), planner: P(() => import("./pages/Planner")), sponsors: P(() => import("./pages/Sponsors")), reports: P(() => import("./pages/Reports")),
   activity: P(() => import("./pages/ActivityPage")), agents: P(() => import("./pages/Agents")), health: P(() => import("./pages/Health")),
   automation: P(() => import("./pages/Automation")), costs: P(() => import("./pages/Costs")), security: P(() => import("./pages/Security")),
   backup: P(() => import("./pages/Backup")), network: P(() => import("./pages/NetworkPage")), setup: P(() => import("./pages/Setup")),
@@ -56,6 +56,7 @@ const NAV: Place[] = [
     { to: "/voice", label: "Brand voice", icon: MessagesSquare, page: "voice", hint: "your examples and rules" },
     { to: "/requests", label: "Requests", icon: Megaphone, page: "requests", hint: "what the audience asks for" },
     { to: "/audience", label: "Audience", icon: Users, page: "audience" },
+    { to: "/partners", label: "Partnerships", icon: Handshake, page: "partners", hint: "companies, letters for your approval, answers" },
     { to: "/sponsors", label: "Sponsors", icon: DollarSign, page: "sponsors" }] },
   { key: "numbers", label: "Numbers", icon: BarChart3, items: [
     { to: "/analytics", label: "Analytics", icon: BarChart3, page: "analytics", hint: "followers, reach, views" },
@@ -84,7 +85,7 @@ const ALL = NAV.flatMap((g) => g.items);
 // The side list (owner, 22 Dec: "the important things there, so I don't go looking"): what he opens daily, one press away.
 const SIDE: { to: string; label: string; icon: any }[] = [
   { to: "/", label: "Home", icon: Home }, { to: "/approvals", label: "Approvals", icon: BadgeCheck }, { to: "/assistant", label: "Assistant", icon: Sparkles },
-  { to: "/company", label: "Company", icon: Building2 }, { to: "/dev", label: "App updates", icon: Download },
+  { to: "/partners", label: "Partnerships", icon: Handshake }, { to: "/company", label: "Company", icon: Building2 }, { to: "/dev", label: "App updates", icon: Download },
   { to: "/live", label: "Live", icon: Activity }, { to: "/comments", label: "Comments", icon: MessageCircle },
   { to: "/reels", label: "Videos", icon: Film }, { to: "/crosspost", label: "YouTube", icon: Repeat2 },
   { to: "/analytics", label: "Numbers", icon: BarChart3 }, { to: "/automation", label: "Automation", icon: Settings },
@@ -114,6 +115,7 @@ function Shell({ mode, onLogout, appName = "AK Growth Studio" }: { mode: string;
   // red number = something there needs him to look or decide; no number = nothing to do
   const needs: Record<string, number> = {
     "/approvals": count + (box.data?.counts?.proposals || 0), "/company": (team.data?.team || []).filter((x: any) => x.status === "failing").length, "/dev": updates, "/comments": stats.data?.needs_attention || 0, "/crosspost": desk.data?.youtube_needs_you || 0,
+    "/partners": (box.data?.items || []).find((x: any) => x.id === "partners")?.count || 0,
     "/live": health.data?.verified_problems?.length || 0, "/automation": status.data && !status.data.autopilot ? 1 : 0,
   };
   const tab = useRef<HTMLAnchorElement>(null);

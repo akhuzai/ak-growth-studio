@@ -259,7 +259,7 @@ const AR: Record<string, string> = {
   "Requests": "طلبات الجمهور", "Audience": "الجمهور", "Studio": "الاستوديو", "Reels": "الريلز", "Library": "المكتبة", "Captions": "الكابشن",
   "Trial reels": "ريلز تجريبية", "Viral radar": "رادار الانتشار", "Video doctor": "دكتور الفيديو", "Publish next": "انشر التالي",
   "Calendar": "التقويم", "Editor": "المحرر", "Content DNA": "بصمة المحتوى", "AI chat": "اسأل الذكاء", "Trends": "الترندات",
-  "Competitors": "المنافسين", "Experiments": "التجارب", "Planner": "مخطط التصوير", "Sponsors": "الرعايات", "Reports": "التقارير",
+  "Competitors": "المنافسين", "Experiments": "التجارب", "Planner": "مخطط التصوير", "Sponsors": "الرعايات", "Partnerships": "الشراكات", "Reports": "التقارير",
   "Automation": "الأتمتة", "Account health": "صحة الحساب", "Activity": "النشاط", "AI costs": "تكلفة الذكاء", "Setup": "الإعداد",
   "Developer": "المطوّر", "Agents": "الوكلاء", "Security": "الأمان", "Backup": "النسخ الاحتياطي", "Network": "الشبكة", "More": "المزيد",
   "rings, speed, live log": "الدواير والسرعة والسجل", "what to do today": "شنو تسوي اليوم", "followers, reach, views": "المتابعين والوصول والمشاهدات",

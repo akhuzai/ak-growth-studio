@@ -1,0 +1,392 @@
+"""Brand partnerships: websites, mail servers and AI are MOCKED. No letter may leave without his press on that exact text."""
+import json
+import smtplib
+from datetime import timedelta
+
+import httpx
+import pytest
+
+from akgs import settings
+from akgs.jobs import core, handlers  # noqa: F401
+from akgs.models import IGAccount, Job, utcnow
+from akgs.office import inbox, tools
+from akgs.partners import engine, letters, mailbox, web
+from akgs.partners.models import Company, Event, Letter, ensure
+from akgs.policy import PolicyViolation
+
+from .conftest import login
+
+NEW = (utcnow() - timedelta(days=20)).strftime("%Y-%m-%d")
+HOME = """<html><head><title>Grippo | Camera mounts for cars</title><meta property="og:site_name" content="Grippo"><meta name="description" content="Suction and magnetic camera mounts">
+<link rel="apple-touch-icon" href="/icon.png"></head><body>Grippo makes a suction mount and a magnet clamp for your car.
+<a href="https://www.instagram.com/grippo.mounts/">ig</a><a href="https://youtube.com/@grippo">yt</a>
+<a href="/pages/ambassador">Become an ambassador</a><a href="/pages/contact">Contact</a><a href="/policies/shipping-policy">Shipping</a></body></html>"""
+PAGES = {"/": HOME, "/pages/ambassador": "<p>Our ambassador program is open. We work with content creators. Write to partnerships@grippo.com</p>",
+         "/pages/contact": "<p>support@grippo.com or other@gmail.com</p>", "/policies/shipping-policy": "<p>We ship to Kuwait, Bahrain and Oman.</p>",
+         "/products.json": json.dumps({"products": [{"title": "Gift card", "handle": "g", "published_at": f"{NEW}T00:00:00Z", "variants": [{"price": "50"}]},
+                                                    {"title": "Grippo Z1 Suction Mount", "handle": "z1", "published_at": f"{NEW}T00:00:00Z", "variants": [{"price": "99.00"}], "images": [{"src": "https://cdn.x/z1.jpg"}]}]})}
+
+
+@pytest.fixture
+def sites(db, monkeypatch):
+    ensure(db)
+    monkeypatch.setattr(web, "WAIT", 0)
+    s = {"grippo.com": dict(PAGES)}
+    hits = []
+
+    def handle(r: httpx.Request):
+        hits.append(str(r.url))
+        p = s.get(r.url.host, {}).get(r.url.path)
+        return httpx.Response(200, text=p) if p is not None else httpx.Response(404)
+    monkeypatch.setattr(web, "TRANSPORT", httpx.MockTransport(handle))
+    s["hits"] = hits
+    settings.set_(db, "partners.ready", True)
+    db.add(IGAccount(ig_user_id="u", username="akhuzai", login_type="facebook", token_secret_name="t", followers_count=17000, is_active=True)) if hasattr(IGAccount, "is_active") else db.add(IGAccount(ig_user_id="u", username="akhuzai", login_type="facebook", token_secret_name="t", followers_count=17000))
+    db.commit()
+    return s
+
+
+@pytest.fixture
+def company(db, sites):
+    c = engine.add(db, "Grippo", "grippo.com", "mount", "Startup: test")
+    assert engine.examine(db, c), c.note
+    db.commit()
+    return c
+
+
+class Post:
+    def __init__(self):
+        self.sent, self.fail = [], None
+
+    def __call__(self, host):
+        return self
+
+    def login(self, a, p):
+        if p != "app-pass":
+            raise smtplib.SMTPAuthenticationError(535, b"no")
+
+    def send_message(self, m):
+        if self.fail:
+            raise self.fail
+        self.sent.append(m)
+
+    def quit(self):
+        pass
+
+
+class Imap:
+    def __init__(self):
+        self.mails, self.selected = [], []
+
+    def __call__(self, host):
+        return self
+
+    def login(self, a, p):
+        pass
+
+    def logout(self):
+        pass
+
+    def list(self):
+        return "OK", [b'(\\HasNoChildren \\Sent) "/" "Sent Mail"']
+
+    def select(self, f, readonly=False):
+        assert readonly is True, "the mailbox must never be opened for writing"
+        self.selected.append(f)
+        return "OK", [b"1"]
+
+    def search(self, cs, *crit):
+        q = crit[-1].strip('"').lstrip("@")
+        return "OK", [b" ".join(str(i).encode() for i, m in enumerate(self.mails, 1) if q in m.split("\n")[0])] if "Sent" not in self.selected[-1] else [b""]
+
+    def fetch(self, n, what):
+        assert "PEEK" in what
+        return "OK", [(b"x", self.mails[int(n) - 1].encode())]
+
+
+@pytest.fixture
+def mail(db, monkeypatch):
+    p, i = Post(), Imap()
+    monkeypatch.setattr(mailbox, "SMTP", p)
+    monkeypatch.setattr(mailbox, "IMAP", i)
+    mailbox.connect(db, "ali@gmail.com", "app-pass")
+    db.commit()
+    p.imap = i
+    return p
+
+
+def ok(db, lt, how="mail", **kw):
+    r = engine.approve(db, lt.id, subject=kw.get("subject", lt.subject), body=kw.get("body", lt.body), address=kw.get("address", lt.address), how=how)
+    db.commit()
+    return r
+
+
+# --- websites
+def test_facts_come_from_their_own_pages(company):
+    d = company.data
+    assert company.stage == "found" and company.handles == ["grippo.mounts"]
+    assert d["emails"][0]["address"] == "partnerships@grippo.com" and d["emails"][0]["page"].endswith("/pages/ambassador")
+    assert all("gmail" not in e["address"] for e in d["emails"])
+    assert d["shipping"]["bahrain"] is True and d["creators"]["kind"] == "creators"
+    assert [p["title"] for p in d["products"]] == ["Grippo Z1 Suction Mount"]
+    assert company.score >= 90 and company.score == max(0, min(100, sum(r["points"] for r in company.reasons)))
+
+
+def test_unproven_or_missing_website_is_never_an_opportunity(db, sites):
+    sites["zeta.com"] = {"/": "<title>Zeta law office</title><p>Lawyers since 1950</p>"}
+    a, b = engine.add(db, "Zeta", "zeta.com", "mount", "x"), engine.add(db, "Nowhere", "nowhere.com", "mount", "x")
+    assert not engine.examine(db, a) and not engine.examine(db, b)
+    assert a.stage == b.stage == "unverified" and engine.write_first(db, a) is None
+
+
+def test_robots_and_unsafe_addresses(sites, monkeypatch):
+    sites["grippo.com"]["/robots.txt"] = "User-agent: *\nDisallow: /pages/"
+    d = web.examine("Grippo", "grippo.com", ("mount", "magnet"))
+    assert not any("/pages/" in h for h in sites["hits"]) and d["emails"] == []
+    monkeypatch.setattr(web, "TRANSPORT", None)
+    for h in ("localhost", "127.0.0.1", "192.168.100.1"):
+        with pytest.raises(web.Unreachable):
+            web.Site(h)._raw(f"https://{h}/")
+    with pytest.raises(web.Unreachable):
+        web.Site("grippo.com")._raw("http://grippo.com/")
+
+
+def test_shipping_refusal_and_unknown():
+    assert web.shipping([("u", "<p>We currently do not ship to Bahrain.</p>")])["bahrain"] is False
+    assert web.shipping([("u", "<p>Free worldwide shipping</p>")])["worldwide"] is True
+    assert web.shipping([("u", "<p>Fast delivery</p>")]) == {"bahrain": None}
+
+
+# --- no company twice
+def test_duplicates_and_current_partners(db, sites):
+    settings.set_(db, "partners.ready", None)
+    engine.prepare(db)
+    n = db.query(Company).count()
+    engine.prepare(db)
+    assert db.query(Company).count() == n > 70
+    assert engine.find(db, "Insta360").stage == "partner" and engine.find(db, None, None, "@theghostmount").stage == "partner"
+    for name, dom, h in (("Insta 360 Official", None, ()), ("Other name", "https://www.insta360.com/ae", ()), ("Third", None, ("theghostmount",)), ("RaceBox Ltd", None, ())):
+        assert engine.add(db, name, dom, "camera", "x", handles=h) is None, name
+    assert engine.write_first(db, engine.find(db, "Insta360")) is None
+
+
+def test_same_instagram_under_another_name(db, company, sites):
+    sites["grippostore.com"] = dict(PAGES)
+    c = engine.add(db, "Zygote", "grippostore.com", "mount", "x")
+    sites["grippostore.com"]["/"] = HOME.replace("Grippo ", "Zygote ").replace('content="Grippo"', 'content="Zygote"')
+    assert not engine.examine(db, c) and c.stage == "unverified"
+
+
+def test_blacklist_stays(db, company):
+    lt = engine.write_first(db, company)
+    engine.move(db, company, "blacklisted")
+    assert lt.status == "dropped" and engine.write_first(db, company) is None
+    assert engine.add(db, "Grippo Official", None, "mount", "x") is None
+    assert engine.add(db, "New name", "shop.grippo.com", "mount", "x") is None
+
+
+# --- letters
+def test_first_letter_is_personal_true_and_has_his_terms(db, company):
+    f = {"followers": 17000, "views_90d": 1200000, "best": "https://www.instagram.com/reel/x/"}
+    x = letters.first(company, f)
+    for w in ("Grippo Z1 Suction Mount", "since 2009", "Rising Talents", "17,000 followers", "1,200,000 views", "shipping to Bahrain", "customs", "no deposit", "can't promise"):
+        assert w in x["body"], w
+    assert letters.check(x["body"], f, "first") == {"stop": [], "warn": []}
+    assert "views" not in letters.first(company, {"followers": None, "views_90d": None})["body"].split("Instagram as")[1][:40]
+
+
+def test_check_finds_holes_promises_and_invented_numbers():
+    c = letters.check("Hello, customs are yours. I guarantee 500K views. My price is [PRICE] and I live in block 804.", {"followers": 17000}, "first")
+    assert c["stop"] and len(c["warn"]) >= 3
+
+
+def test_nothing_leaves_without_his_press(db, company, mail):
+    lt = engine.write_first(db, company)
+    db.commit()
+    engine.send_due(db)
+    assert mail.sent == [] and lt.status == "draft"
+    lt.status = "approved"                                       # approved without a recorded press
+    db.commit()
+    with pytest.raises(PolicyViolation):
+        engine.send_due(db)
+    assert mail.sent == []
+
+
+def test_sends_exactly_what_he_approved_once(db, company, mail):
+    lt = engine.write_first(db, company)
+    ok(db, lt, body=lt.body + "\n\nPS: see you at the track")
+    assert engine.send_due(db) == {"sent": 1, "failed": 0}
+    engine.send_due(db)
+    assert len(mail.sent) == 1 and mail.sent[0]["To"] == "partnerships@grippo.com" and "PS: see you" in mail.sent[0].get_content()
+    assert company.stage == "contacted" and engine.write_first(db, company) is None
+    with pytest.raises(ValueError):
+        ok(db, lt)
+
+
+def test_hole_missing_mail_and_daily_limit(db, company, mail):
+    lt = engine.write_first(db, company)
+    with pytest.raises(ValueError):
+        ok(db, lt, body=lt.body + " [PRICE]")
+    for i in range(engine.DAY_MAX):
+        db.add(Letter(company_id=999, kind="first", status="sent", how="mail", approved_at=utcnow()))
+    db.commit()
+    with pytest.raises(ValueError):
+        ok(db, lt)
+    mailbox.disconnect(db)
+    with pytest.raises(ValueError):
+        ok(db, lt)
+    ok(db, lt, how="hand")
+    assert lt.status == "sent" and company.stage == "contacted" and mail.sent == []
+
+
+def test_interrupted_letter_is_never_sent_again(db, company, mail):
+    lt = engine.write_first(db, company)
+    ok(db, lt)
+    mail.fail = smtplib.SMTPServerDisconnected("gone")
+    assert engine.send_due(db)["failed"] == 1 and lt.status == "unsure"
+    mail.fail = None
+    assert engine.send_due(db)["sent"] == 0 and mail.sent == []
+    lt.status = "sending"
+    db.commit()
+    engine.send_due(db)
+    assert lt.status == "unsure" and mail.sent == []
+
+
+def test_refused_letter_comes_back_to_him(db, company, mail):
+    lt = engine.write_first(db, company)
+    ok(db, lt)
+    mail.fail = smtplib.SMTPRecipientsRefused({"x": (550, b"no such user")})
+    engine.send_due(db)
+    assert lt.status == "draft" and lt.approved_at is None and lt.info["error"]
+
+
+def test_password_is_not_in_settings(db, mail):
+    assert "app-pass" not in json.dumps(settings.get(db, mailbox.K)) and mailbox.state(db)["connected"]
+    with pytest.raises(ValueError):
+        mailbox.connect(db, "ali@gmail.com", "wrong")
+
+
+# --- follow-up
+def test_two_followups_then_quiet(db, company, mail):
+    lt = engine.write_first(db, company)
+    ok(db, lt)
+    engine.send_due(db)
+    assert engine.followups(db) == 0
+    for n in (1, 2):
+        for x in db.query(Letter).filter(Letter.status == "sent"):
+            x.sent_at = utcnow() - timedelta(days=30)
+        assert engine.followups(db) == 1 and engine.followups(db) == 0
+        f = engine.drafts(db, company).one()
+        assert f.kind == "followup" and f.reply_to
+        ok(db, f)
+        engine.send_due(db)
+    for x in db.query(Letter).filter(Letter.status == "sent"):
+        x.sent_at = utcnow() - timedelta(days=30)
+    assert engine.followups(db) == 0 and company.stage == "later"
+
+
+# --- answers
+@pytest.mark.parametrize("text,key,bad", [
+    ("We can offer you 40% off your order.", "discount", True), ("Please buy the product first and we will reimburse you after the video.", "refund", True), ("You would pay for shipping and customs.", "shipping", True),
+    ("Import duties are the recipient's responsibility.", "shipping", True), ("We need full usage rights in perpetuity.", "rights", True), ("Can you share your shipping address?", "address", False),
+    ("What is your rate card?", "paid", False), ("Unfortunately we are at capacity.", "no", False), ("We require 5 reels.", "many", True)])
+def test_answers_are_understood(text, key, bad):
+    a = letters.analyse(text + "\n\nOn Mon, Dec 1, 2026 Ali wrote:\n> customs or taxes would be on your side, no deposit")
+    assert key in [f["key"] for f in a["found"]] and bool(a["against_his_terms"]) is bad
+    assert "deposit" not in [f["key"] for f in a["found"]]
+
+
+def test_reads_only_that_company_and_prepares_a_reply(db, company, mail):
+    lt = engine.write_first(db, company)
+    ok(db, lt)
+    engine.send_due(db)
+    now = utcnow().strftime("%a, %d %b %Y %H:%M:%S +0000")
+    mail.imap.mails = [f"From: Bank <a@bank.com>\nSubject: private\nMessage-ID: <1>\nDate: {now}\n\nsecret",
+                       f"From: Sam <sam@grippo.com>\nSubject: Re: hello\nMessage-ID: <2>\nDate: {now}\n\nWe'd love to! Please send your shipping address. Customs are your responsibility.",
+                       f"From: Fake <x@grippo.com.evil.io>\nSubject: hi\nMessage-ID: <3>\nDate: {now}\n\nhello"]
+    assert engine.check_mail(db)["new"] == 1 and engine.check_mail(db)["new"] == 0
+    assert company.stage == "talking" and db.query(Letter).filter(Letter.kind == "in").count() == 1
+    r = engine.drafts(db, company).one()
+    assert r.kind == "answer" and r.address == "sam@grippo.com" and r.reply_to == "<2>" and "duties paid" in r.body
+    assert r.info["stop"], "his address is a hole that only he can fill"
+    with pytest.raises(ValueError):
+        ok(db, r)
+    assert len(mail.sent) == 1
+
+
+# --- the round by itself, and the rest of the app
+def test_round_prepares_but_sends_nothing(db, sites, mail):
+    engine.add(db, "Grippo", "grippo.com", "mount", "Startup")
+    db.commit()
+    core.enqueue(db, "partners_scan", {})
+    db.commit()
+    j = db.query(Job).filter(Job.kind == "partners_scan").one()
+    r = engine.scan(db)
+    assert j and r["proven"] == 1 and r["letters"] == 1 and mail.sent == []
+    assert any(i["id"] == "partners" for i in inbox.view(db)["items"])
+    assert engine.overview(db)["waiting_for_him"][0]["company"] == "Grippo"
+    assert "partnerships" in tools.READING
+
+
+def test_old_mails_with_them_stop_the_first_letter(db, sites, mail):
+    engine.add(db, "Grippo", "grippo.com", "mount", "Startup")
+    mail.imap.mails = ["From: Sam <sam@grippo.com>\n\nold"]
+    r = engine.scan(db)
+    assert r["letters"] == 0 and db.query(Company).one().data["mails_before"] == 1
+
+
+def test_new_names_from_news_need_the_headline_and_a_website(db, sites, monkeypatch):
+    from akgs.ai import router
+    from akgs.intel import external
+    monkeypatch.setattr(external, "_fetch", lambda u: b"x")
+    monkeypatch.setattr(external, "parse_feed", lambda b: [{"title": "Grippo launches a magnetic mount on Kickstarter"}])
+    monkeypatch.setattr(router, "available", lambda *a: True)
+
+    class R:
+        data = {"companies": [{"name": "Grippo", "category": "mount", "line": 1}, {"name": "Invented Co", "category": "mount", "line": 1}, {"name": "Grippo", "category": "mount", "line": 99}]}
+    monkeypatch.setattr(router, "call", lambda *a, **k: R)
+    assert engine.discover(db)["added"] == 1
+    c = db.query(Company).one()
+    assert c.name == "Grippo" and "Kickstarter" in c.source and c.stage == "queued"
+
+
+def test_page(client, sites, db, mail):
+    login(client)
+    r = client.post("/api/partners", json={"name": "Grippo", "website": "grippo.com", "category": "mount"})
+    assert r.status_code == 200 and r.json()["stage"] == "found"
+    i = r.json()["id"]
+    assert client.post("/api/partners", json={"name": "Grippo Inc", "website": "x.com", "category": "mount"}).status_code == 400
+    lt = client.post(f"/api/partners/{i}/write").json()
+    b = {"subject": lt["subject"], "body": lt["body"], "address": lt["address"], "how": "mail"}
+    assert client.post(f"/api/partners/letters/{lt['id']}/approve", json=b).json()["status"] == "approved"
+    db.expire_all()
+    assert db.query(Job).filter(Job.kind == "partners_send").count() == 1
+    d = client.get(f"/api/partners/{i}").json()
+    assert d["events"] and d["reasons"] and d["letters"]
+    assert client.post(f"/api/partners/{i}/stage", json={"stage": "nonsense"}).status_code == 400
+    assert client.post(f"/api/partners/{i}/stage", json={"stage": "shipping", "note": "DHL"}).json()["stage"] == "shipping"
+    assert "password" not in client.get("/api/partners").text
+
+
+def test_pictures_are_redrawn_and_only_from_their_site(client, sites, db, company, monkeypatch):
+    import io
+
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGB", (900, 600), "red").save(b, "JPEG")
+    monkeypatch.setattr(web, "TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(200, content=b.getvalue() if r.url.host == "cdn.x" else b"<svg/>")))
+    login(client)
+    r = client.get(f"/api/partners/{company.id}/picture/0")
+    assert r.status_code == 200 and r.content[:4] == b"\x89PNG" and Image.open(io.BytesIO(r.content)).size == (240, 160)
+    assert client.get(f"/api/partners/{company.id}/picture/logo").status_code == 404 and client.get(f"/api/partners/{company.id}/picture/9").status_code == 404
+
+
+def test_tables_come_back_after_a_restore_and_during_a_write(db):
+    from sqlalchemy import text
+    ensure(db)
+    db.commit()
+    for t in ("partner_companies", "partner_letters", "partner_events"):
+        db.execute(text(f"DROP TABLE {t}"))
+    settings.set_(db, "ui.x", 1)                                 # a write is open
+    assert engine.overview(db)["stages"] == {}
+    db.commit()

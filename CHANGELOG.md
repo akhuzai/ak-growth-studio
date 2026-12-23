@@ -1,6 +1,11 @@
 # Changelog
 
 
+## Brand Partnerships (23 Dec 2026)
+- New page `/partners` and package `akgs/partners`: finds companies, proves them on their own websites (robots.txt respected, public https only), scores them out of 100 with reasons, writes personal letters, follows up twice at most, reads answers and flags terms against the owner's conditions.
+- Nothing is sent before the owner approves that exact text. At most 5 letters a day; an interrupted letter is never sent again by itself.
+- His mailbox is optional (app password in the secret store, opened read-only, only companies he wrote to).
+
 ## Update (23 Dec 2026): a real Reject button
 - Approvals: a red Reject next to Approve, and on the videos he already approved. A rejected video never comes back (its footage counts as used)
   and the next one is made at once, until seven wait again. New album videos come first, his archive only when the album has nothing left.

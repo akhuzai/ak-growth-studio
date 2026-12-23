@@ -22,7 +22,7 @@ BAHRAIN = timedelta(hours=3)
 SAFE_JOBS = {"ig_incremental_sync": "يحدّث البوستات من انستقرام", "comment_sync": "يقرا الكومنتات الجديدة", "studio_analyze": "يحلل دفعة فيديوهات",
              "studio_daily": "يجهز ريلز الانستا الجاية", "studio_recut": "يصنع شورتس من أقوى اللحظات", "studio_rescue": "يعيد مونتاج ريل ضعيف على يوتيوب",
              "office_market": "يبحث في المنافسين والترندات", "competitors_refresh": "يحدّث أرقام المنافسين", "trends_refresh": "يقرا الأخبار",
-             "office_library": "يحلل ليش الريلز تنجح", "office_ideas": "يطلع أفكار تصوير", "office_partners": "يجهز عروض رعاية", "video_doctor": "يشخص الريلز",
+             "office_library": "يحلل ليش الريلز تنجح", "office_ideas": "يطلع أفكار تصوير", "office_partners": "يجهز عروض رعاية", "partners_scan": "يدور شركات للشراكة ويكتب رسايلها", "video_doctor": "يشخص الريلز",
              "audience_requests": "يجمع طلبات الجمهور", "health_check": "يفحص صحة النظام", "youtube_analytics": "يحدّث أرقام يوتيوب", "report_generate": "يطلع تقرير الشهر",
              "studio_trials": "يجهز نفس الريل بافتتاحيات مختلفة كتجربة تريل",
              "youtube_languages": "يترجم عناوين يوتيوب ويحطها لموافقته"}
@@ -160,6 +160,25 @@ def business(c: Ctx):
             "offers": [{"id": p.id, "title": p.title, "status": p.status, "numbers": p.evidence} for p in c.db.query(Proposal).filter_by(kind="collab")]}
 
 
+@tool("partnerships {} - companies found for product partnerships, their scores, letters waiting for him, answers")
+def partnerships(c: Ctx):
+    from ..partners import engine
+    return _public(engine.overview(c.db))
+
+
+@tool("write_to_company {name:str} - prepare a partnership letter to one found company; he approves it before it is sent")
+def write_to_company(c: Ctx, name: str):
+    from ..partners import engine
+    engine.prepare(c.db)
+    x = engine.find(c.db, name)
+    if x is None:
+        return {"error": "this company is not in the list; he can add it with its website on the Partners page"}
+    if x.stage not in ("found", "later"):
+        return {"error": f"stage is '{x.stage}'"}
+    lt = engine.write_first(c.db, x)
+    return {"ready": True, "subject": lt.subject, "note": "waits on the Partners page"} if lt else {"error": "there is a letter already"}
+
+
 @tool("search_memory {query:str} - what the company knows about him")
 def search_memory(c: Ctx, query: str = ""):
     return [{"id": m.id, "topic": m.topic, "text": m.statement, "from": m.source} for m in memory.recall(c.db, query, 25)]
@@ -274,7 +293,7 @@ def plan(c: Ctx, title: str, date: str, notes: str = ""):
     return {"calendar_id": it.id}
 
 
-READING = ("numbers", "find_reels", "reel", "why_reels_win", "market", "comments", "team", "problems", "inbox", "costs", "business", "search_memory", "search_knowledge")
+READING = ("numbers", "find_reels", "reel", "why_reels_win", "market", "comments", "team", "problems", "inbox", "costs", "business", "partnerships", "search_memory", "search_knowledge")
 STAFF_TOOLS = READING + ("tell_team", "propose", "remember", "make_edit", "make_compilation", "run_job")
 MAX_STAFF = 6
 

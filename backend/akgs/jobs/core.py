@@ -229,6 +229,8 @@ DEFAULT_SCHEDULES = [
     ("office_market", "office_market", 24 * 3600, 3),
     ("office_ideas", "office_ideas", 12 * 3600, 3),
     ("office_partners", "office_partners", 24 * 3600, 2),
+    ("partners_scan", "partners_scan", 3 * 3600, 2),     # partnerships: read company websites, write letters for his approval
+    ("partners_mail", "partners_mail", 30 * 60, 3),      # answers of companies he wrote to
     ("office_staff", "office_staff", 60 * 60, 3),
     ("office_day", "office_day", 30 * 60, 4),          # does its work once, after 21:00 Bahrain
     ("monthly_report", "report_generate", 30 * 24 * 3600, 1),

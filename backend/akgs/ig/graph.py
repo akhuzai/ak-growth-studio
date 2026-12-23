@@ -270,7 +270,7 @@ class GraphClient:
     def business_discovery(self, ig_user_id: str, username: str) -> dict:
         safe = "".join(c for c in username if c.isalnum() or c in "._")[:30]
         return self.get(ig_user_id, fields=(
-            f"business_discovery.username({safe}){{username,name,followers_count,media_count,biography,"
+            f"business_discovery.username({safe}){{username,name,followers_count,media_count,biography,website,"
             "media.limit(25){id,caption,media_type,media_product_type,like_count,comments_count,timestamp,permalink}}"))
 
     def publishing_limit(self, ig_user_id: str) -> dict:

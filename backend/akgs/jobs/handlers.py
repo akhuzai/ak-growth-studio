@@ -1048,6 +1048,32 @@ def h_office_partners(ctx: JobContext):
     return {"proposed": research.partner_offers(ctx.db)}
 
 
+@handler("partners_scan")
+def h_partners_scan(ctx: JobContext):
+    """Prepares only: nothing is sent from here."""
+    ctx.require("recommend")
+    from ..partners import engine
+    client, uid = _office_client(ctx)
+    return engine.scan(ctx.db, client, uid)
+
+
+@handler("partners_mail")
+def h_partners_mail(ctx: JobContext):
+    ctx.require("recommend")
+    from ..partners import engine
+    from ..partners.models import ensure
+    ensure(ctx.db)
+    return engine.check_mail(ctx.db)
+
+
+@handler("partners_send")
+def h_partners_send(ctx: JobContext):
+    """Letters whose exact text he approved (engine.approve checks and records that press)."""
+    ctx.require("business_commitment", owner_approved=True)
+    from ..partners import engine
+    return engine.send_due(ctx.db)
+
+
 @handler("office_review")
 def h_office_review(ctx: JobContext):
     ctx.require("recommend")
