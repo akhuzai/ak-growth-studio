@@ -1,6 +1,11 @@
 # Changelog
 
 
+## 2.0.47 - 2026-12-23 (installer)
+- Repair: the partnerships update used two standard Python modules that the packaged Mac app does not contain, so the app could not start. They are replaced by own small readers
+  (`partners/imap.py`, `web.Robots`), and `tests/test_bundle.py` now stops any update that imports something the packaged app lacks.
+- Safe mode: an update is confirmed 45 s after the whole app was built, not 45 s after the program began (a slow start used to confirm a broken update).
+
 ## Brand Partnerships (23 Dec 2026)
 - New page `/partners` and package `akgs/partners`: finds companies, proves them on their own websites (robots.txt respected, public https only), scores them out of 100 with reasons, writes personal letters, follows up twice at most, reads answers and flags terms against the owner's conditions.
 - Nothing is sent before the owner approves that exact text. At most 5 letters a day; an interrupted letter is never sent again by itself.

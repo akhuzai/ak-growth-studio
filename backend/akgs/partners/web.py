@@ -10,7 +10,6 @@ import socket
 import time
 from datetime import datetime, timedelta
 from urllib.parse import urljoin, urlsplit
-from urllib.robotparser import RobotFileParser
 
 import httpx
 
@@ -26,6 +25,36 @@ WANT = (("creators", r"ambassador|influencer|creator|collab|affiliate|sponsor|pa
 BEST = (("partnership", 5), ("collab", 5), ("influencer", 5), ("ambassador", 5), ("creator", 5), ("sponsor", 5), ("affiliate", 4), ("partner", 5), ("marketing", 5), ("press", 4), ("media", 4), ("pr", 4), ("social", 4), ("brand", 3),
         ("hello", 2), ("info", 2), ("contact", 2), ("hi", 2), ("team", 2), ("sales", 1), ("support", 1), ("service", 1), ("help", 1))
 MAIL = re.compile(r"[A-Za-z0-9][\w.+\-]{0,63}@[A-Za-z0-9][A-Za-z0-9.\-]{1,120}\.[A-Za-z]{2,12}")
+
+
+class Robots:
+    """What a website's robots.txt allows this app to read: the group for our name, else the one for everybody; the longest rule wins.
+    (Python's own reader of these files is not part of the packaged app.)"""
+    def __init__(self, txt: str):
+        groups, names, open_ = {}, [], False
+        for ln in txt.splitlines():
+            k, _, v = ln.split("#")[0].partition(":")
+            k, v = k.strip().lower(), v.strip()
+            if k == "user-agent":
+                names = names + [v.lower()] if open_ else [v.lower()]
+                open_ = True
+                groups.setdefault(v.lower(), [])
+            elif k in ("allow", "disallow"):
+                open_ = False
+                if v:
+                    for n in names:
+                        groups[n].append((k == "allow", v))
+        mine = next((g for n, g in groups.items() if n != "*" and n and n in AGENT.lower()), None)
+        self.rules = mine if mine is not None else groups.get("*", [])
+
+    def allowed(self, url: str) -> bool:
+        u = urlsplit(url)
+        path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+        best = (0, True)
+        for ok, rule in self.rules:
+            if re.match(re.escape(rule).replace(r"\*", ".*").removesuffix(r"\$") + ("$" if rule.endswith("$") else ""), path):
+                best = max(best, (len(rule), ok))
+        return best[1]
 
 
 class Unreachable(Exception):
@@ -92,12 +121,11 @@ class Site:
         if url in self.pages:
             return self.pages[url]
         if self.robots is None:
-            self.robots = RobotFileParser()
             try:
-                self.robots.parse(self._raw(f"https://{self.host}/robots.txt")[1].splitlines())
+                self.robots = Robots(self._raw(f"https://{self.host}/robots.txt")[1])
             except Unreachable:
-                self.robots.parse([])
-        if not self.robots.can_fetch(AGENT, url):
+                self.robots = Robots("")
+        if not self.robots.allowed(url):
             self.pages[url] = None
             return None
         try:

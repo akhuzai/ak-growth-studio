@@ -84,7 +84,10 @@ def serve(args) -> None:
     print(f"AK Growth Studio {__version__} - data: {cfg.data_dir}")
     for u in access_urls():
         print(f"  open: {u}")
-    uvicorn.run(create_app(), host=cfg.boot.bind_host, port=cfg.boot.port, log_level="warning", **kw)
+    app = create_app()
+    from . import hotpatch
+    hotpatch.started()
+    uvicorn.run(app, host=cfg.boot.bind_host, port=cfg.boot.port, log_level="warning", **kw)
 
 
 def status(_args) -> None:

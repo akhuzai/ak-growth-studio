@@ -127,7 +127,9 @@ class _Finder(importlib.abc.MetaPathFinder):
         return None
 
 
-def _confirm_later() -> None:
+def started() -> None:
+    """Called by main.serve when the whole app has been built. Only from here on do patches count as good: 45 s later they are confirmed.
+    (Before 23 Dec 2026 the 45 s ran from the first line of the program. On a slow start they ended before the crash, so safe mode never came.)"""
     def run():
         time.sleep(45)
         s = load_state()
@@ -163,8 +165,6 @@ def install() -> None:
                 return
             save_state(s)
         sys.meta_path.insert(0, _Finder(active_root()))
-        if s["unconfirmed"]:
-            _confirm_later()
     except Exception:  # noqa: BLE001 - a broken patch store must never stop the app
         pass
 

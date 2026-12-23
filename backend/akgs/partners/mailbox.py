@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import email
 import email.policy
-import imaplib
 import re
 import smtplib
 import ssl
@@ -16,13 +15,14 @@ from sqlalchemy.orm import Session
 
 from .. import settings
 from ..security.core import secret_store
+from .imap import Client, ImapError, quote
 from .web import registrable, text_of
 
 K, SECRET = "partners.mail", "partners:mail"
 KNOWN = {"gmail.com": ("smtp.gmail.com", "imap.gmail.com"), "googlemail.com": ("smtp.gmail.com", "imap.gmail.com"), "icloud.com": ("smtp.mail.me.com", "imap.mail.me.com"), "me.com": ("smtp.mail.me.com", "imap.mail.me.com"),
          "mac.com": ("smtp.mail.me.com", "imap.mail.me.com"), "yahoo.com": ("smtp.mail.yahoo.com", "imap.mail.yahoo.com"), "zoho.com": ("smtp.zoho.com", "imap.zoho.com")}
 SMTP = lambda host: smtplib.SMTP_SSL(host, 465, timeout=40, context=ssl.create_default_context())       # noqa: E731 - replaced in tests
-IMAP = lambda host: imaplib.IMAP4_SSL(host, 993, timeout=40, ssl_context=ssl.create_default_context())   # noqa: E731
+IMAP = lambda host: Client(host)                                                                       # noqa: E731
 
 
 class MailError(Exception):
@@ -64,7 +64,7 @@ def connect(db: Session, address: str, password: str, smtp: str | None = None, i
         i = IMAP(hosts[1])
         i.login(address, password)
         i.logout()
-    except (smtplib.SMTPAuthenticationError, imaplib.IMAP4.error) as e:
+    except (smtplib.SMTPAuthenticationError, ImapError) as e:
         raise ValueError("الايميل رفض الدخول. لازم App Password، مو الباسورد العادي") from e
     except (OSError, smtplib.SMTPException) as e:
         raise ValueError(f"ما قدرت أوصل للايميل ({type(e).__name__})") from e
@@ -131,44 +131,37 @@ class Box:
         try:
             self.i = IMAP(m["imap"])
             self.i.login(m["address"], p)
-        except (OSError, imaplib.IMAP4.error) as e:
+        except (OSError, ImapError) as e:
             raise MailError(f"ما قدرت أقرا الايميل ({type(e).__name__})") from e
 
     def close(self):
-        try:
-            self.i.logout()
-        except (OSError, imaplib.IMAP4.error):
-            pass
+        self.i.logout()
 
     def _sent(self) -> str | None:
-        ok, rows = self.i.list()
-        for r in rows or []:
-            r = r.decode(errors="ignore") if isinstance(r, bytes) else str(r)
+        for r in self.i.folders():
+            r = r.decode(errors="ignore")
             if "\\Sent" in r:
                 return r.split('"')[-2] if r.endswith('"') else r.split()[-1]
         return None
 
-    def _search(self, folder: str, *crit: str) -> list[bytes]:
-        if self.i.select(f'"{folder}"', readonly=True)[0] != "OK":
-            return []
-        ok, d = self.i.search(None, *crit)
-        return d[0].split() if ok == "OK" and d and d[0] else []
+    def _search(self, folder: str, *crit: str) -> list[int]:
+        return self.i.search(*crit) if self.i.examine(folder) else []
 
     def before(self, domain: str) -> int:
         """How many mails he and this company already exchanged: only counted, not read."""
-        n = len(self._search("INBOX", "FROM", f'"@{domain}"'))
+        n = len(self._search("INBOX", "FROM", quote("@" + domain)))
         s = self._sent()
-        return n + (len(self._search(s, "TO", f'"@{domain}"')) if s else 0)
+        return n + (len(self._search(s, "TO", quote("@" + domain))) if s else 0)
 
     def answers(self, domains: set[str], since: datetime) -> list[dict]:
         """New mail from exactly these companies."""
         out = []
         for d in sorted(domains):
-            for n in self._search("INBOX", "SINCE", (since - timedelta(days=1)).strftime("%d-%b-%Y"), "FROM", f'"{d}"')[-20:]:
-                ok, raw = self.i.fetch(n, "(BODY.PEEK[])")
-                if ok != "OK" or not raw or not isinstance(raw[0], tuple):
+            for n in self._search("INBOX", "SINCE", (since - timedelta(days=1)).strftime("%d-%b-%Y"), "FROM", quote(d))[-20:]:
+                raw = self.i.fetch(n)
+                if not raw:
                     continue
-                m = email.message_from_bytes(raw[0][1], policy=email.policy.default)
+                m = email.message_from_bytes(raw, policy=email.policy.default)
                 a = parseaddr(str(m.get("From", "")))[1].lower()
                 if registrable(a.split("@")[-1]) != d:
                     continue

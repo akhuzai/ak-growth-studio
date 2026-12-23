@@ -197,3 +197,26 @@ def test_a_phone_approves_only_after_the_computer_allowed_it(cfg, client, monkey
         assert client.post("/api/dev/approve-all").json()["approved"] == ["akgs/activity.py"]
         mac.post("/api/dev/phones", json={"device_id": phone["id"], "allowed": False})
         assert client.get("/api/dev/status").status_code == 403
+
+
+def test_a_broken_update_is_not_confirmed_before_the_app_was_built(cfg, monkeypatch):
+    from akgs import hotpatch as hp
+    monkeypatch.delenv("AKGS_NO_PATCHES", raising=False)
+    monkeypatch.setattr(hp.time, "sleep", lambda s: None)
+    monkeypatch.setattr(hp.sys, "meta_path", list(hp.sys.meta_path))
+    f = hp.active_root() / "akgs/x_broken.py"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("import nothing_like_this")
+    hp.save_state({**hp.load_state(), "unconfirmed": True, "boot_tries": 0})
+    hp.install()
+    hp.install()
+    assert hp.load_state()["boot_tries"] == 2 and hp.active_files()
+    hp.install()
+    assert not hp.active_files(), "safe mode at the third start"
+    hp.save_state({**hp.load_state(), "unconfirmed": True})
+    hp.started()
+    for _ in range(200):
+        if not hp.load_state()["unconfirmed"]:
+            break
+        __import__("threading").Event().wait(0.01)
+    assert not hp.load_state()["unconfirmed"]

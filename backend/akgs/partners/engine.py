@@ -410,7 +410,7 @@ def check_mail(db: Session) -> dict:
                     if lt:
                         new.append(lt)
         m["error"] = None
-    except mailbox.MailError as e:
+    except (mailbox.MailError, mailbox.ImapError, OSError) as e:
         m["error"] = str(e)
     m["checked_at"] = utcnow().isoformat(timespec="seconds") + "Z"
     settings.set_(db, mailbox.K, m)
@@ -433,7 +433,7 @@ def _before(db: Session, cs: list[Company]) -> None:
             n = {c.id: b.before(c.domain) for c in todo}
         finally:
             b.close()
-    except mailbox.MailError:
+    except (mailbox.MailError, mailbox.ImapError, OSError):
         return
     for c in todo:
         c.data = {**c.data, "mails_before": n[c.id]}

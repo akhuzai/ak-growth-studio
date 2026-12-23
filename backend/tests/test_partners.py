@@ -87,21 +87,19 @@ class Imap:
     def logout(self):
         pass
 
-    def list(self):
-        return "OK", [b'(\\HasNoChildren \\Sent) "/" "Sent Mail"']
+    def folders(self):
+        return [b'(\\HasNoChildren \\Sent) "/" "Sent Mail"']
 
-    def select(self, f, readonly=False):
-        assert readonly is True, "the mailbox must never be opened for writing"
+    def examine(self, f):
         self.selected.append(f)
-        return "OK", [b"1"]
+        return True
 
-    def search(self, cs, *crit):
+    def search(self, *crit):
         q = crit[-1].strip('"').lstrip("@")
-        return "OK", [b" ".join(str(i).encode() for i, m in enumerate(self.mails, 1) if q in m.split("\n")[0])] if "Sent" not in self.selected[-1] else [b""]
+        return [i for i, m in enumerate(self.mails, 1) if q in m.split("\n")[0]] if "Sent" not in self.selected[-1] else []
 
-    def fetch(self, n, what):
-        assert "PEEK" in what
-        return "OK", [(b"x", self.mails[int(n) - 1].encode())]
+    def fetch(self, n):
+        return self.mails[n - 1].encode()
 
 
 @pytest.fixture
@@ -390,3 +388,55 @@ def test_tables_come_back_after_a_restore_and_during_a_write(db):
     settings.set_(db, "ui.x", 1)                                 # a write is open
     assert engine.overview(db)["stages"] == {}
     db.commit()
+
+
+def test_robots_rules():
+    r = web.Robots("User-agent: a\nUser-agent: *\nDisallow: /admin\nDisallow: /*?q=\nAllow: /admin/open\nDisallow: /x$\n\nUser-agent: Bad\nDisallow: /")
+    u = "https://s.com"
+    assert r.allowed(u) and r.allowed(u + "/admin/open") and r.allowed(u + "/xy") and not r.allowed(u + "/admin") and not r.allowed(u + "/s?q=1") and not r.allowed(u + "/x")
+    assert not web.Robots("User-agent: AKGrowthStudio\nDisallow: /").allowed(u + "/a") and web.Robots("").allowed(u)
+
+
+def test_imap_client_speaks_the_protocol_and_never_opens_for_writing():
+    import socket
+    import threading
+
+    from akgs.partners import imap
+    a, b = socket.socketpair()
+    seen = []
+
+    def server():
+        f = b.makefile("rb")
+        b.sendall(b"* OK ready\r\n")
+        for ln in f:
+            tag, cmd = ln.decode().strip().split(" ", 1)
+            seen.append(cmd)
+            if "wrong" in cmd or '"Nope"' in cmd:
+                b.sendall(f"{tag} NO refused\r\n".encode())
+                continue
+            if cmd.startswith("LIST"):
+                b.sendall(b'* LIST (\\HasNoChildren \\Sent) "/" "[Gmail]/Sent Mail"\r\n')
+            if cmd.startswith("SEARCH"):
+                b.sendall(b"* SEARCH 3 7\r\n")
+            if cmd.startswith("FETCH"):
+                b.sendall(b"* 3 FETCH (BODY[] {11}\r\nFrom: x\r\n\r\n)\r\n")
+            b.sendall(f"{tag} OK done\r\n".encode())
+
+    class Ctx:
+        def wrap_socket(self, s, server_hostname):
+            return a
+    threading.Thread(target=server, daemon=True).start()
+    old, imap.socket = imap.socket, type("S", (), {"create_connection": staticmethod(lambda *x: None)})
+    try:
+        c = imap.Client("h", context=Ctx())
+    finally:
+        imap.socket = old
+    c.login("me", 'p"w')
+    assert b"Sent Mail" in c.folders()[0] and c.examine("INBOX") and not c.examine("Nope")
+    assert c.search("FROM", imap.quote("a.com")) == [3, 7] and c.fetch(3) == b"From: x\r\n\r\n"
+    with pytest.raises(imap.ImapError):
+        c.login("me", "wrong")
+    with pytest.raises(imap.ImapError):
+        imap.quote("a\r\nA9 DELETE x")
+    c.logout()
+    assert 'LOGIN "me" "p\\"w"' in seen and not any(s.startswith(("SELECT", "STORE", "DELETE")) for s in seen)

@@ -3,7 +3,7 @@ name: Release installers
 # Runner labels: macos-13 was retired on 2025-12-04 and macos-14 on 2026-11-02, so the Mac jobs
 # use macos-26 (Apple Silicon; macos-15 arm jobs sat unassigned and were cancelled on 2026-12-15) and macos-15-intel (the last x86_64 image, supported until Aug 2027).
 # Signing/notarization run only when the corresponding secrets exist (see docs/BUILD.md).
-# Pushing a tag v* also publishes a GitHub Release with the three installers.
+# Pushing a tag v* also publishes a GitHub Release with the Mac (Apple Silicon) installer, the only one the owner uses; the others are built by hand.
 on:
   workflow_dispatch:
     inputs:
@@ -24,7 +24,7 @@ jobs:
     outputs: { matrix: "${{ steps.m.outputs.matrix }}" }
     steps:
       - id: m
-        env: { ONLY: "${{ inputs.only || 'all' }}" }
+        env: { ONLY: "${{ inputs.only || 'mac-apple-silicon' }}" }
         run: |
           win='{"key":"windows","os":"windows-latest","target":"x86_64-pc-windows-msvc","bundles":"nsis","ext":".exe","asset":"AK-Growth-Studio-Windows-x64-Setup.exe"}'
           arm='{"key":"mac-apple-silicon","os":"macos-latest","target":"aarch64-apple-darwin","bundles":"app,dmg","ext":"","asset":"AK-Growth-Studio-macOS-AppleSilicon.dmg"}'

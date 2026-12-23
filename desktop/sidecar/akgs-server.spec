@@ -12,7 +12,9 @@ datas += collect_data_files("reportlab") + collect_data_files("alembic")
 ffbin = os.path.join(SPECPATH, "ffbin")  # ffmpeg/ffprobe bundled by the release workflow
 binaries = [(os.path.join(ffbin, f), "ffbin") for f in os.listdir(ffbin)] if os.path.isdir(ffbin) else []
 hidden = (collect_submodules("akgs") + collect_submodules("uvicorn") + collect_submodules("zeroconf")
-          + collect_submodules("keyring.backends") + collect_submodules("qrcode") + ["sqlalchemy.dialects.sqlite", "anthropic"])
+          + collect_submodules("keyring.backends") + collect_submodules("qrcode") + ["sqlalchemy.dialects.sqlite", "anthropic",
+          # standard modules an update may need later: without them it cannot start (23 Dec 2026)
+          "imaplib", "poplib", "smtplib", "urllib.robotparser", "wave", "colorsys", "statistics", "graphlib", "html.parser", "xml.etree.ElementTree", "zoneinfo", "tomllib"])
 
 a = Analysis([os.path.join(SPECPATH, "akgs_server.py")], pathex=[os.path.join(root, "backend")], datas=datas, binaries=binaries,
              hiddenimports=hidden, excludes=["tkinter", "matplotlib", "IPython", "pytest"], noarchive=False)
