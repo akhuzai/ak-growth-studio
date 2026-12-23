@@ -225,6 +225,29 @@ def make(db: Session, m: Media, rows: list[Media], *, client=None, acct_id: str 
         return _finish(db, m, entry, path, best, better, rows, client=client, acct_id=acct_id, width=width, height=height)
 
 
+def album_rank(db: Session, rid: str) -> int:
+    """The measured strength of its best moment, in steps of ten: the measurement is too rough for finer differences."""
+    try:
+        e = score.score_entry(db, album.entry_of(rid), m=None, ctx=None)
+    except (OSError, ValueError, KeyError):
+        return 0
+    return max((m["estimate"]["score"] for m in e["moments"] if m["kind"] != "calm"), default=0) // 10
+
+
+def album_plan(entry: dict) -> dict:
+    """Nobody saw this video, so nothing has to look different from an earlier post. When the eye finds the first seconds clearly stronger
+    than every later shot (a launch), the video simply starts there: no weaker shot in front of it."""
+    pl = rescue.plan(entry)
+    hook, whole = pl["segments"]
+
+    def power(a: float, b: float) -> int | None:
+        return max((m["seen"]["power"] for m in entry["moments"] if m.get("seen") and a <= m["peak"] <= b), default=None)
+    first, later = power(whole["in"], whole["in"] + rescue.HOOK_S + rescue.START_MIN_S), power(hook["in"] - 0.1, hook["out"])
+    if first is not None and later is not None and first >= later + 2:
+        return {**pl, "segments": [whole], "duration": round(whole["out"] - whole["in"], 2), "loop": "from_start"}
+    return pl
+
+
 def make_new(db: Session, rid: str, rows: list[Media], *, client=None, acct_id: str = "", width: int = 1080, height: int = 1920) -> dict:
     """A video of his album that he never posted. Nobody told us which car it is, so the caption does not name one."""
     entry = score.score_entry(db, album.entry_of(rid), m=None, ctx=None)
@@ -238,13 +261,15 @@ def make_new(db: Session, rid: str, rows: list[Media], *, client=None, acct_id: 
 
 def _finish(db: Session, m, entry: dict, path: Path, best: Path, better: str, rows: list[Media], *, album_id: str | None = None, client=None,
             acct_id: str = "", width: int, height: int) -> dict:
-    pl, mid, key = rescue.plan(entry), None if album_id else m.id, f"album:{album_id}" if album_id else f"media:{m.id}"
+    pl, mid, key = album_plan(entry) if album_id else rescue.plan(entry), None if album_id else m.id, f"album:{album_id}" if album_id else f"media:{m.id}"
     clips = [{**s, "key": key, "media_id": mid, "asset_id": None, "path": str(best), "has_audio": True,
               "label": None, "car_source": None, "caption": recut._first_line(m.caption)} for s in pl["segments"]]
     rid = hashlib.sha1(json.dumps([SERIES, album_id or m.id, width, [(c["in"], c["out"]) for c in clips]]).encode()).hexdigest()[:16]
     out = recut.recuts_dir() / f"{rid}.mp4"
     recut.render(clips, out, width=width, height=height, mark=not logo.on(best), crf=17 if better else 20)
     diff, checks = rescue.difference(out, path, pl)
+    if album_id:                                                 # there is no earlier post that it could be too close to
+        checks = [c for c in checks if c[0] == "race_shown_whole"]
     bad = [f"{n}: {d}" for n, ok, d in checks if not ok]
     if bad:
         out.unlink(missing_ok=True)
@@ -307,6 +332,7 @@ def run(db: Session, *, media_id: int | None = None, client=None, acct_id: str =
     pool = candidates(db, rows) if want > 0 else []
     # what nobody saw yet takes turns with the best of his archive
     fresh = album.unseen(db, {s["album_id"] for s in recut.all_recuts() if s.get("album_id")}, rows) if want > 0 else []
+    fresh.sort(key=lambda x: -album_rank(db, x[0]))              # stable: the newest first among equals
     while fresh and len(made) < want and len(waiting()) < KEEP:
         if len(made) >= (want + 1) // 2 and pool:
             break

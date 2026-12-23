@@ -1,6 +1,11 @@
 # Changelog
 
 
+## Update (23 Dec 2026): new album videos start at the launch
+- The exam ran on his Mac: qwen3.5:9b found a strong shot first in 8 of 12 Reels, the measured numbers in 6 of 12, so it is in use.
+- A video he never posted starts at its first second when the eye finds the launch clearly stronger than every later shot (before, a weaker shot
+  from after the finish line was put in front). New videos with the strongest measured moment come first.
+
 ## Update (23 Dec 2026): a course and an exam for the editor
 - `studio/eye.py`: a free local model that understands pictures gets a lesson from his own Reels (strong next to weak shots; openings he approves join it),
   then an exam on 12 other Reels labelled by a person. It chooses openings only when it beats the measured numbers; otherwise nothing changes.

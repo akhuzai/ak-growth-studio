@@ -117,3 +117,26 @@ def test_foreign_addresses_and_a_missing_link_are_refused(db, cfg):
         with pytest.raises(album.NoAlbum):
             album._apple(bad, ".icloud.com", ".icloud-content.com")
     assert rescue.MAX_S - rescue.HOOK_S == album.MAX_S
+
+
+def test_a_new_video_starts_at_its_launch_when_that_is_the_strongest_shot():
+    def entry(first, later):
+        mk = lambda t, p: {"kind": "visual", "peak": t, "strength": 1.0, "estimate": {"score": p * 8}, "seen": {"see": "launch", "power": p}}  # noqa: E731
+        return {"duration": 30.0, "width": 1080, "height": 1920, "has_audio": True, "cuts": [], "moments": [mk(1.0, first), mk(25.0, later)]}
+    whole = daily.album_plan(entry(9, 4))["segments"]
+    assert [s["role"] for s in whole] == ["whole"] and whole[0]["in"] == 0 and whole[0]["out"] > 29.9
+    assert [s["role"] for s in daily.album_plan(entry(6, 8))["segments"]] == ["opening", "whole"]
+    e = entry(9, 4)
+    for m in e["moments"]:                                       # without the eye nothing changes
+        m.pop("seen")
+    assert len(daily.album_plan(e)["segments"]) == 2
+
+
+def test_a_new_video_without_an_opening_in_front_is_rendered_and_passes(db, cfg, cloud, monkeypatch):
+    album.look_through(db)
+    db.commit()                                                  # as the job does
+    keep = daily.rescue.plan
+    monkeypatch.setattr(daily, "album_plan", lambda e: {**keep(e), "segments": keep(e)["segments"][1:], "loop": "from_start"})
+    s = daily.make_new(db, "FRESH-2", [])
+    assert s["status"] == "ready", s["qc"]["reasons"]
+    assert [c["role"] for c in s["sources"]] == ["whole"] and daily.album_rank(db, "FRESH-2") >= 0 and daily.album_rank(db, "none") == 0
