@@ -14,7 +14,7 @@ from .probe import ffmpeg_bin, ffprobe, summarize_probe
 
 MAX_BYTES = 280 * 1024 * 1024  # Meta's limit is 300 MB; keep a safety margin
 MAX_WIDTH = 1920
-MAX_VIDEO_BPS = 20_000_000  # Meta's limit is 25 Mbps
+MAX_VIDEO_BPS = 24_000_000  # Meta's limit is 25 Mbps
 TARGET_BYTES = 255 * 1024 * 1024
 
 
@@ -81,7 +81,7 @@ def ensure_api_ready(src: Path, out_dir: Path, name: str, on_progress: Callable[
     if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime and dst.stat().st_size <= MAX_BYTES:
         return dst, "; ".join(why)
     dur = probe.get("duration") or 0
-    maxrate = MAX_VIDEO_BPS - 4_000_000  # 16 Mbps
+    maxrate = MAX_VIDEO_BPS - 2_000_000  # 22 Mbps: as sharp as the limit allows
     if dur:
         maxrate = int(min(maxrate, TARGET_BYTES * 8 / dur - 200_000))
     maxrate = max(maxrate, 2_000_000)

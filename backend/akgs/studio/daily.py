@@ -31,6 +31,8 @@ KEEP = 7                       # a week ahead
 PER_RUN = 4
 OLD_DAYS = 90                  # footage his followers saw at least this long ago
 K_HOUR = "studio.daily_hour"   # Bahrain hour
+K_EVERY = "studio.daily_every"     # one Reel every this many days
+EVERY = 2                      # his words, 24 Dec 2026: "every two days a video"
 K_PARTNERS = "studio.daily_partners"
 K_KNOWN = "studio.known_accounts"
 K_LEARNED = "studio.learned_tags"
@@ -381,22 +383,54 @@ def run(db: Session, *, media_id: int | None = None, client=None, acct_id: str =
 
 
 # --------------------------------------------------------------------------- approve -> Instagram
-def next_slot(db: Session, now: datetime | None = None) -> datetime:
-    """The next day (his hour, Bahrain) that has no approved daily Reel yet, in UTC."""
+def _days(but: set | None = None) -> set:
+    """The days (Bahrain) that already have an approved or posted daily Reel."""
+    return {(datetime.fromisoformat(s["goes_up_at"]) + BAHRAIN).date() for s in sides()
+            if s.get("approved_at") and s.get("goes_up_at") and s["id"] not in (but or ())}
+
+
+def next_slot(db: Session, now: datetime | None = None, taken: set | None = None) -> datetime:
+    """The next day (his hour, Bahrain) that is far enough from every other approved daily Reel, in UTC."""
     now = now or utcnow()
     wins = (settings.get(db, "intel.posting_times", {}) or {}).get("windows") or []
     fixed = settings.get(db, K_HOUR)
+    every = max(1, int(settings.get(db, K_EVERY) or EVERY))
 
     def at(d: datetime) -> datetime:                             # the measured hour of that weekday once enough posts back it, else 19:00
         hour = fixed if fixed is not None else next((w["start_hour"] for w in wins if w.get("dow") == d.weekday() and (w.get("n") or 0) >= MIN_POSTS), 19)
         return d.replace(hour=int(hour), minute=0, second=0, microsecond=0)
-    taken = {(datetime.fromisoformat(s["goes_up_at"]) + BAHRAIN).date() for s in sides() if s.get("approved_at") and s.get("goes_up_at")}
+    taken = _days() if taken is None else taken
     d = at(now + BAHRAIN)
     if d <= now + BAHRAIN + timedelta(minutes=5):
         d = at(d + timedelta(days=1))
-    while d.date() in taken:
+    while any(abs((d.date() - t).days) < every for t in taken):
         d = at(d + timedelta(days=1))
     return d - BAHRAIN
+
+
+def arrange(db: Session, order: list[str]) -> list[dict]:
+    """New days for videos he already approved, in this order. Nothing else about them changes and nothing new is approved."""
+    from ..jobs.core import enqueue
+    line, seen = [], set()
+    for rid in order:
+        side = recut.load(rid)
+        item = db.get(PublishItem, side.get("publish_item_id") or 0)
+        if rid in seen or side.get("series") != SERIES or not side.get("approved_at") or item is None or item.status != "pending":
+            raise ValueError("only approved videos that did not go up yet can move")
+        seen.add(rid)
+        line.append((side, item))
+    if any(it.scheduled_for and it.scheduled_for <= utcnow() + timedelta(minutes=5) for _, it in line):
+        raise ValueError("one of these videos is about to go up")
+    taken = _days(but=seen)
+    for side, item in line:
+        when = next_slot(db, taken=taken)
+        taken.add((when + BAHRAIN).date())
+        item.scheduled_for = when
+        enqueue(db, "publish_execute", {}, priority=6, dedupe_key=f"publish_execute:{when.isoformat()}", run_after=when, trigger="owner")
+        side["goes_up_at"] = when.isoformat(timespec="minutes")
+    db.commit()                                                  # the upload times first: the page only shows them
+    activity.log(db, "editor", f"New days for {len(line)} approved Reels", "ok", evidence={"order": order})
+    return [recut.save(s) for s, _ in line]
 
 
 def _names(xs: list[str], n: int) -> list[str]:

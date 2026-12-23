@@ -179,6 +179,19 @@ def refresh_daily(db: Session = Depends(get_db)):
     return {"queued": True}
 
 
+class OrderBody(BaseModel):
+    ids: list[str]
+
+
+@router.post("/daily/arrange")
+def arrange_daily(body: OrderBody, db: Session = Depends(get_db)):
+    """New days, in this order, for Reels he already approved."""
+    try:
+        return [_public(s) for s in daily.arrange(db, body.ids)]
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @router.post("/daily/{rid}/approve")
 def approve_daily(rid: str, body: DailyBody, db: Session = Depends(get_db)):
     """The owner's approval of one Instagram Reel, with this caption and these people."""

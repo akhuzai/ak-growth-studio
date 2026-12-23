@@ -76,7 +76,7 @@ def test_nothing_goes_out_without_his_press_and_it_can_never_go_to_youtube(clien
     j = db.query(Job).filter(Job.kind == "publish_execute", Job.dedupe_key.like("%:%")).one()
     assert j.run_after == it.scheduled_for
     assert settings.get(db, daily.K_LEARNED)["tags"] == {"nissan": ["gtr.club"]}         # remembered for the next GT-R
-    assert daily.next_slot(db).date() > it.scheduled_for.date()                          # one a day
+    assert (daily.next_slot(db).date() - it.scheduled_for.date()).days == 2                # one every two days
     assert client.post(f"/api/studio/daily/{s['id']}/unapprove").status_code == 200
     db.expire_all()
     assert db.query(PublishItem).one().status == "cancelled" and len(daily.waiting()) == 1
@@ -141,3 +141,30 @@ def test_a_reel_whose_old_chopped_edit_was_thrown_away_gets_a_new_one(db, made):
     assert daily.run(db, media_id=m.id, client=c, acct_id="u", width=108, height=192)["made"] == 0        # he said no to this one
     recut.save({**recut.load(s["id"]), "sources": [{**x, "role": "moment"} for x in s["sources"]]})
     assert daily.run(db, media_id=m.id, client=c, acct_id="u", width=108, height=192)["made"] == 1
+
+
+def test_approved_reels_get_new_days_in_his_order_and_nothing_else_changes(client, db, made):
+    """24 Dec 2026: one Reel every two days, mixed."""
+    _m, s, _c = made
+    login(client)
+    ids = [s["id"]]
+    for n in ("b", "c"):
+        ids.append(recut.save({**s, "id": n * 16})["id"])
+    for i in ids:
+        assert client.post(f"/api/studio/daily/{i}/approve", json={"caption": f"words {i}", "collaborators": ["drag_bah"]}).status_code == 200
+    want = [ids[2], ids[0], ids[1]]
+    before = {i: recut.load(i) for i in ids}
+    r = client.post("/api/studio/daily/arrange", json={"ids": want})
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    at = [db.get(PublishItem, recut.load(i)["publish_item_id"]).scheduled_for for i in want]
+    assert [(b - a).days for a, b in zip(at, at[1:])] == [2, 2] and at[0] > utcnow()
+    for i, when in zip(want, at):
+        side = recut.load(i)
+        assert side["goes_up_at"] == when.isoformat(timespec="minutes")
+        assert {k: side[k] for k in ("caption", "approved_at", "publish_item_id", "file")} == {k: before[i][k] for k in ("caption", "approved_at", "publish_item_id", "file")}
+        assert db.query(Job).filter(Job.dedupe_key == f"publish_execute:{when.isoformat()}", Job.status == "queued").count() == 1
+    assert db.query(PublishItem).count() == 3
+    # one he did not approve cannot get a day this way
+    assert client.post(f"/api/studio/daily/{ids[1]}/unapprove").status_code == 200
+    assert client.post("/api/studio/daily/arrange", json={"ids": ids}).status_code == 400
