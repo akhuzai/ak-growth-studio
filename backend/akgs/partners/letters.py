@@ -1,12 +1,12 @@
-"""The words. First letters are built from proven facts only: the product and its page, his real numbers, one video idea and the terms he set
-(23 Dec 2026): product, shipping, customs and taxes cost him nothing, nothing to buy first, no deposit, honest review, no promised views."""
+"""The words. First letters follow his own two models and his real numbers of the day. His terms (23 Dec 2026), used in the answers: the product becomes
+his, shipping, customs and taxes cost him nothing, nothing to buy first, no discount, loan or deposit, honest review, no promised views."""
 from __future__ import annotations
 
 import re
 
 from .catalog import CATEGORIES
 from .web import fresh
-from .wishlist import ARABIC, GULF
+from .wishlist import GULF
 
 HOLE = re.compile(r"\[[^\]\n]{2,60}\]")                       # [something he must fill in]: such a letter cannot leave
 PROMISE = re.compile(r"أضمن|نضمن|مشاهدات مضمونة|ريفيو إيجابي|positive review|\bguarantee\w*|\bpromise you\b|will (?:get|reach|bring) (?:at least|over|more than)?\s*[\d,.]+[km]?\s*(?:views|sales|followers)|go viral|exclusive(?:ly)? for you", re.I)
@@ -32,24 +32,26 @@ def pick(data: dict, category: str) -> dict | None:
     return best[2] if best and best[0] >= 3 else None
 
 
-def _short(title: str) -> str:
-    return re.split(r"\s+[|–—]\s+|\s+-\s+|,|\(", title)[0].strip()[:70]
+def short_number(n: int, lang: str = "en") -> tuple[str, int]:
+    """37,594 -> 37K / 37 ألف. Always rounded down, so "over" is true. Also the plain value, for the check."""
+    for size, en, ar in ((1_000_000, " million", " مليون"), (1_000, "K", " ألف")):
+        if n >= size:
+            v = n // (size // 10) / 10 if n < 10 * size else n // size
+            return f"{v:g}{en if lang == 'en' else ar}", int(v * size)
+    return f"{n:,}", n
 
 
 def facts_line(f: dict, lang: str = "en") -> str:
-    n = []
-    if f.get("followers"):
-        n.append(f"{f['followers']:,} followers" if lang == "en" else f"{f['followers']:,} متابع")
-    if f.get("views_90d"):
-        n.append(f"{f['views_90d']:,} views in the last 90 days" if lang == "en" else f"{f['views_90d']:,} مشاهدة في آخر 90 يوم")
-    if not n:
-        return ""
-    return f"My Instagram has {' and '.join(n)}." if lang == "en" else f"حسابي في إنستغرام فيه {' و'.join(n)}."
+    a, b = f.get("followers"), f.get("views_90d")
+    x, y = (short_number(v, lang)[0] if v else None for v in (a, b))
+    if lang == "ar":
+        return (f"حسابي على الإنستغرام فيه أكثر من {x} متابع" + (f"، وحقق أكثر من {y} مشاهدة خلال آخر 90 يوم." if y else ".")) if x else f"حسابي على الإنستغرام حقق أكثر من {y} مشاهدة خلال آخر 90 يوم." if y else ""
+    return (f"My Instagram currently has over {x} followers" + (f" and has generated over {y} views in the past 90 days." if y else ".")) if x else f"My Instagram has generated over {y} views in the past 90 days." if y else ""
 
 
 def sign(f: dict, lang: str) -> str:
     p = f.get("phone")
-    return ((f"Contact: {p}\n" if lang == "en" else f"رقمي: \u200e{p}\n") if p else "") + "Instagram: @akhuzai"
+    return ((f"Contact: {p}\n" if lang == "en" else f"للتواصل: \u200e{p}\n") if p else "") + "Instagram: @akhuzai"
 
 
 def language(c) -> str:
@@ -57,50 +59,71 @@ def language(c) -> str:
     return "ar" if (c.data or {}).get("country") in GULF else "en"
 
 
-def first(c, f: dict, lang: str | None = None) -> dict:
-    """{'subject', 'body', 'product', 'idea'} in his own tone (his two model letters of 23 Dec 2026), different for every company, product and category."""
+# what he could use from a company of each kind, in his own wide field (never one product, never only the circuit): (Arabic, English)
+NEED: dict[str, tuple[str, str]] = {
+    "mount": ("تثبيت الكاميرات على السيارات وتصوير زوايا مختلفة", "mounting cameras on cars and getting different angles"), "camera": ("تصوير السيارات والفعاليات، ليل ونهار", "filming cars and events, day and night"),
+    "telemetry": ("إظهار السرعة والأرقام الحقيقية في فيديواتي", "showing real speed and data in my videos"), "audio": ("تسجيل أصوات السيارات والكلام في الفيديوات", "recording car sound and voice for my videos"),
+    "power": ("شحن وتشغيل معداتي وقت التصوير", "keeping my gear charged and running on shoots"), "light": ("إضاءة السيارات والتفاصيل وقت التصوير", "lighting cars and details on shoots"),
+    "storage": ("حفظ ونقل لقطاتي وأرشيف شغلي", "storing and moving my footage and archive"), "lens": ("تصوير السيارات والتفاصيل والتحكم بالانعكاسات", "shooting cars and details and controlling reflections"),
+    "drone": ("تصوير لقطات واسعة من الجو في الأماكن المسموحة", "wide aerial shots where flying is allowed"), "car": ("التصوير داخل السيارات وحولها وفي استخدامي اليومي", "filming in and around cars, and in my daily driving"),
+    "care": ("العناية بالسيارات وتجهيزها للتصوير", "car care and getting cars ready for the camera"), "race": ("تغطية رياضة المحركات والسواق", "covering motorsport and its drivers"),
+    "software": ("المونتاج وتجهيز المحتوى", "editing and preparing content"), "bag": ("حمل معدات التصوير وحمايتها", "carrying and protecting my camera gear"),
+    "shop": ("التصوير وإنتاج الفيديو والمونتاج", "photography, video production and editing"), "wheels": ("محتوى السيارات وتجهيزها", "my content about cars and how they are set up"),
+    "dealer": ("محتوى السيارات وإكسسواراتها", "my content about cars and their accessories"), "computer": ("المونتاج وتجهيز الصور والفيديوات", "editing photos and videos"), "other": ("شغلي في التصوير وصناعة المحتوى", "my filming and content work"),
+}
+
+
+def _words(body: list[str], c, words: dict | None) -> list[str]:
+    """What he changed in an earlier letter is written his way in the next ones."""
+    return [(words or {}).get(p.replace(c.name, "{name}"), p).replace("{name}", c.name) for p in body]
+
+
+def first(c, f: dict, lang: str | None = None, words: dict | None = None) -> dict:
+    """{'subject', 'body'}: his two model letters and rules of 23 Dec 2026, shaped by what the company does. It opens the door: no single product is asked for,
+    no date, no number of videos and no idea tied to the circuit. The terms (his to keep, no costs) are settled in the answers."""
     lang = lang or language(c)
-    d, k = c.data or {}, c.id
-    p = pick(d, c.category)
-    thing = _short(p["title"]) if p else None
-    near = d.get("country") == "Bahrain"
+    k, need = c.id or 0, NEED.get(c.category) or NEED["other"]
+    creators = ((c.data or {}).get("creators") or {}).get("kind") == "creators"
     if lang == "ar":
-        use, ideas = ARABIC.get(c.category) or ARABIC["other"]
-        idea = ideas[k % 2]
-        hook = ((f"لفت انتباهي {thing} في موقعكم، وأشوفه يناسبني في {use}.", f"كنت أدور شي يساعدني في {use}، ولقيت عندكم {thing}.", f"شفت {thing} عندكم، وعلى طول فكرت فيه حق {use}.")[k % 3] if thing
-                else (f"أتابع شغلكم، وحاب أستخدم شي من عندكم في {use}.", f"أدور شي يساعدني في {use}، وشغلكم قريب من اللي أحتاجه.")[k % 2])
-        cost = "بدون أي تكلفة علي" if near else "بدون أي تكلفة علي، بما فيها الشحن والجمارك"
-        body = [f"هلا فريق {c.name} 👋", " ".join(x for x in ("أنا علي الرمضان (Akhuzai) من البحرين، مصور وصانع محتوى سيارات ورياضة محركات، وأصور في حلبة البحرين الدولية من 2009.", facts_line(f, "ar")) if x), f"{hook} وعندي فكرة فيديو: {idea}.",
-                f"إذا توفرون لي المنتج {cost}، أجربه في تصويري وأسوي لكم محتوى احترافي وريفيو بتجربتي الفعلية. ونتفق على التفاصيل قبل ما نبدأ.", ("إذا الفكرة تناسبكم، يسعدني نتواصل ونرتب التفاصيل.", "شنو رايكم؟ إذا مهتمين نرتب التفاصيل.", "إذا في شخص مسؤول عن التعاونات، ياليت توصلون له الرسالة.")[k % 3], sign(f, "ar")]
-        subject = f"فكرة تعاون: {thing} في حلبة البحرين" if thing else f"فكرة تعاون مع {c.name}"
+        body = [f"هلا فريق {c.name}، يعطيكم العافية 👋", "معاكم علي الرمضان (Akhuzai)، مصور وصانع محتوى متخصص في السيارات ورياضة المحركات، وأصور في حلبة البحرين الدولية من 2009.", facts_line(f, "ar"),
+                (f"حبيت أشوف إذا في مجال للتعاون معاكم على بعض منتجاتكم اللي ممكن أستفيد منها في {need[0]}، بحيث توفرون لي المنتج مقابل إنتاج محتوى احترافي عنه وعرضه من خلال تجربتي واستخدامي الفعلي له.",
+                 f"عندكم منتجات أقدر أستفيد منها في {need[0]}، وحبيت أشوف إذا في مجال نتعاون: توفرون لي المنتج، وأنا أنتج عنه محتوى احترافي من تجربتي واستخدامي الفعلي له.")[k % 2],
+                ("إذا مهتمين بالفكرة، نقدر نتناقش ونشوف شنو المنتجات المناسبة للطرفين.", "إذا الفكرة تناسبكم، يسعدني أعرف شنو المنتجات اللي تشوفونها مناسبة، ونتناقش في التفاصيل.")[k // 2 % 2], sign(f, "ar")]
+        subject = f"فكرة تعاون مع {c.name}"
     else:
-        _ar, _w, _u, use, ideas = CATEGORIES.get(c.category) or CATEGORIES["mount"]
-        idea = ideas[k % 2]
-        a = f"your {thing}" if thing else "your products"
-        hook = ((f"Your {thing} caught my attention. I think it would work well for {use}.", f"I came across the {thing} on your website while looking for something for {use}.", f"I've been looking for help with {use}, and your {thing} looks right for it.")[k % 3] if thing
-                else (f"I found you while looking for something for {use}, and your work looks close to what I need.", f"I'd like to use one of your products for {use}.")[k % 2])
-        pr = d.get("creators")
-        body = [f"Hey {c.name} team! 👋", " ".join(x for x in ("I'm Ali, better known as Akhuzai, an automotive videographer and content creator based in Bahrain. I've been filming at Bahrain International Circuit since 2009, and my work includes the Rising Talents content.", facts_line(f)) if x), f"{hook} The video I have in mind: {idea}.",
-                ("I saw that you work with creators. " if pr and pr.get("kind") == "creators" else "") + f"If you're open to providing {a if thing else 'the product'} with all costs covered on your end, including shipping to Bahrain, customs and taxes, I'd be happy to create professional content and share an honest review based on using it. We'd agree on the details before anything ships.",
-                ("Let me know if you're interested, and we can discuss the details!", "Would you be up for it?", "If someone else handles collaborations, could you pass this on to them?")[k % 3], sign(f, "en")]
-        subject = (f"Collab idea: {thing} at Bahrain International Circuit", f"{thing} on a race night in Bahrain", f"A track video with your {thing}")[k % 3] if thing else (f"Collab idea with {c.name}", f"{c.name} at Bahrain International Circuit")[k % 2]
-    return {"subject": subject[:120], "body": "\n\n".join(body), "product": thing, "idea": idea}
+        body = [f"Hey {c.name} team! 👋", "I'm Ali Al Ramadhan (Akhuzai), an automotive photographer and content creator based in Bahrain, covering motorsport at the Bahrain International Circuit since 2009.", facts_line(f),
+                ("I saw that you work with creators. " if creators else "") + (f"I'd love to explore a potential collaboration with your brand, where you provide products that fit my work, especially {need[1]}, in exchange for professional content showcasing them through real-world use and my personal experience.",
+                 f"Some of your products could really help me with {need[1]}. I'd love to explore a collaboration where you provide products that fit, and I create professional content showing them in real-world use and my personal experience.")[k % 2],
+                ("If you're interested, I'd be happy to discuss which products would be a good fit for both of us.", "If that sounds interesting, let me know which products you think would fit, and we can discuss the details.")[k // 2 % 2], sign(f, "en")]
+        subject = (f"Collaboration idea with {c.name}", f"{c.name} x Akhuzai: collaboration idea")[k % 2]
+    return {"subject": subject[:120], "body": "\n\n".join(_words([p for p in body if p], c, words)), "product": None}
 
 
-def both(c, f: dict) -> dict:
+def both(c, f: dict, words: dict | None = None) -> dict:
     """The two versions; only the one he approves is ever sent."""
-    en, ar = first(c, f, "en"), first(c, f, "ar")
-    return {"lang": language(c), "product": en["product"], "en": {k: en[k] for k in ("subject", "body")}, "ar": {k: ar[k] for k in ("subject", "body")}}
+    en, ar = first(c, f, "en", words), first(c, f, "ar", words)
+    return {"lang": language(c), "product": None, "en": {k: en[k] for k in ("subject", "body")}, "ar": {k: ar[k] for k in ("subject", "body")}}
+
+
+def lessons(c, was: str, now: str) -> dict:
+    """{our paragraph: his paragraph}, both without the company's name. Lines with numbers, links or holes are never kept: they belong to one letter."""
+    a, b, out = was.strip().split("\n\n"), now.strip().split("\n\n"), {}
+    if len(a) == len(b):
+        for x, y in zip(a, b):
+            y = y.strip()
+            if x.strip() != y and 15 <= len(y) <= 900 and not re.search(r"\d|https?:|@|\[", re.sub(r"\b2009\b", "", y)):
+                out[x.strip().replace(c.name, "{name}")] = y.replace(c.name, "{name}")
+    return out
 
 
 def followup(c, n: int, product: str | None, lang: str = "en", f: dict | None = None) -> str:
     s = sign(f or {}, lang)
     if lang == "ar":
         x = f"بخصوص {product}" if product else "بخصوص فكرة التعاون"
-        return (f"هلا فريق {c.name}،\n\nأذكركم برسالتي {x}. الفكرة نفسها: أصور تجربتي الفعلية، والمنتج يكون بدون أي تكلفة علي.\n\nإذا في شخص ثاني مسؤول عن التعاونات، يسعدني أكلمه.\n\n{s}" if n == 1
+        return (f"هلا فريق {c.name}،\n\nأذكركم برسالتي {x}. الفكرة نفسها: توفرون المنتج اللي يناسب، وأنا أنتج عنه محتوى احترافي من تجربتي الفعلية.\n\nإذا في شخص ثاني مسؤول عن التعاونات، يسعدني أكلمه.\n\n{s}" if n == 1
                 else f"هلا فريق {c.name}،\n\nهاي آخر رسالة مني {x} عشان ما أزعجكم. إذا ناسبكم الوقت بعدين، ردوا علي هني ونكمل.\n\n{s}")
     x = f"the {product}" if product else "the collaboration idea"
-    return (f"Hey {c.name} team,\n\nA short follow-up on my note about {x}. The idea is the same: real use at the track and an honest review, with the product and its delivery covered on your end.\n\nIf someone else looks after this, I'd be glad to write to them instead.\n\n{s}" if n == 1
+    return (f"Hey {c.name} team,\n\nA short follow-up on my note about {x}. The idea is the same: you provide a product that fits, and I create professional content from real use.\n\nIf someone else looks after this, I'd be glad to write to them instead.\n\n{s}" if n == 1
             else f"Hey {c.name} team,\n\nThis is my last note about {x}, so I don't fill your inbox. If the timing is better later, just reply here and I'll pick it up.\n\n{s}")
 
 
@@ -110,6 +133,7 @@ RULES: tuple[tuple[str, str, str, str], ...] = (
     ("no", r"not (?:interested|able to|looking|taking|something we)|unfortunately|no longer|at capacity|we (?:have to )?(?:pass|decline)|don'?t (?:currently )?(?:offer|do|have) (?:any )?(?:sponsor|collab|partner|free)", "رفضوا أو ما عندهم مجال الحين", ""),
     ("discount", r"\d{1,2}\s*% (?:off|discount)|discount(?:ed)? (?:code|price|rate)|promo code|at cost|wholesale price", "يعرضون خصم، مو منتج مجاني", "Thank you for the discount offer. I only work with products that are sent free of charge, so a discount isn't something I can use."),
     ("refund", r"reimburse|refund(?:ed)? (?:you )?(?:after|once|when)|purchase (?:it|the product) (?:first|yourself)|buy (?:it|the product) (?:first|yourself)|money back after", "يبونك تشتري أول ويرجعون الفلوس", "I can't buy the product first and be refunded later. It would need to be sent to me directly."),
+    ("loan", r"\bloan(?:er|ed)?\b|\blend\b|on loan|(?:return|send|ship) (?:it|them|the (?:product|unit|item|sample)s?) back|return (?:it|the (?:product|unit|item)) (?:after|once|when|within)", "يبون المنتج يرجع لهم بعد التصوير", "I only work with products that I keep after the collaboration, not loans or trial units that go back."),
     ("deposit", r"\bdeposit\b|security payment|hold on your card|credit card (?:on file|details)", "يطلبون تأمين أو بطاقة", "I can't pay a deposit or leave card details."),
     ("shipping", r"(?:you|creator|influencer)s? (?:would |will |must |need to |to )?(?:pay|cover|handle|be responsible for)[^.]{0,40}(?:shipping|postage|delivery|customs|dut(?:y|ies)|tax)|shipping (?:is |fee )?(?:not (?:included|covered)|at your (?:cost|expense))|(?:customs|duties|taxes)[^.]{0,30}(?:your|recipient'?s?) (?:responsibility|side|account)", "الشحن أو الجمارك عليك", "Shipping to Bahrain, customs and taxes would need to be on your side, for example by sending it duties paid (DDP)."),
     ("affiliate", r"affiliate|commission (?:on|per|for)|referral (?:link|code)", "برنامج عمولة على المبيعات", "An affiliate link can be a nice addition, but it doesn't replace sending the product."),
@@ -126,7 +150,7 @@ RULES: tuple[tuple[str, str, str, str], ...] = (
 )
 # the same points when they answer in Arabic: (pattern, sentence)
 AR = {"no": (r"للأسف|نعتذر|ما نقدر|لا يمكننا|غير مهتمين|مو مهتمين", ""), "discount": (r"خصم|تخفيض|سعر خاص|كود", "شكراً على عرض الخصم، بس أشتغل فقط على منتجات توصلني مجاناً."),
-      "refund": (r"(?:تشتري|اشتر\w*|شراء)[^.\n]{0,40}(?:نرجع|نعوض|استرجاع|تعويض)", "ما أقدر أشتري المنتج أول وأسترجع المبلغ بعدين. يكون منكم مباشرة."), "deposit": (r"تأمين|عربون|مبلغ مقدم", "ما أدفع تأمين ولا عربون."),
+      "refund": (r"(?:تشتري|اشتر\w*|شراء)[^.\n]{0,40}(?:نرجع|نعوض|استرجاع|تعويض)", "ما أقدر أشتري المنتج أول وأسترجع المبلغ بعدين. يكون منكم مباشرة."), "loan": (r"إعارة|استعارة|(?:ترجع|ترد|ترجعون|نسترجع|نسترد|يرجع)[^.\n]{0,12}(?:المنتج|القطعة|الجهاز|لنا)", "أشتغل على منتجات تكون لي بعد التعاون، مو إعارة أو تجربة وترجع."), "deposit": (r"تأمين|عربون|مبلغ مقدم", "ما أدفع تأمين ولا عربون."),
       "shipping": (r"(?:الشحن|التوصيل|الجمارك)[^.\n]{0,25}(?:عليك|على حسابك|من عندك)", "الشحن والجمارك والتوصيل يكونون عليكم."), "affiliate": (r"عمولة|نسبة من المبيعات", "العمولة إضافة طيبة، بس ما تغني عن توفير المنتج."),
       "rights": (r"حقوق|إعلان(?:ات)? ممول\w*|الملفات الأصلية|بدون حدود", "عادي تعيدون نشر البوست مع ذكر حسابي. الإعلانات المدفوعة والملفات الأصلية لها اتفاق ثاني."), "exclusive": (r"حصري\w*|ما تتعامل مع", "ما أقدر ألتزم بحصرية مقابل منتج."),
       "many": (r"(?:[3-9]|\d{2}|ثلاث\w*|أربع\w*|خمس\w*)\s*(?:فيديو|ريل|بوست|منشور)", "مقابل منتج واحد أقترح ريل واحد مع ريفيو صادق."), "script": (r"إيجابي|تقول إن|نص جاهز|سكربت", "الريفيو يكون رأيي الصادق. ويسعدني أراجع معاكم المعلومات التقنية قبل النشر."),
@@ -164,7 +188,7 @@ def analyse(text: str) -> dict:
     if "no" in ks:
         ks.discard("yes")
         found = [f for f in found if f["key"] != "yes"]
-    bad = [f for f in found if f["key"] in ("discount", "refund", "deposit", "shipping", "rights", "exclusive", "many", "script")]
+    bad = [f for f in found if f["key"] in ("discount", "refund", "loan", "deposit", "shipping", "rights", "exclusive", "many", "script")]
     return {"found": found, "against_his_terms": [f["key"] for f in bad], "mood": "no" if "no" in ks else "talk" if bad else "yes" if "yes" in ks or "address" in ks else "talk", "shipped": bool(SHIPPED.search(t))}
 
 
@@ -177,9 +201,9 @@ def answer(c, a: dict, f: dict, product: str | None, lang: str = "en") -> str:
         if "numbers" in keys:
             L.append((facts_line(f, "ar") + " وأقدر أرسل لكم صور من إحصائيات إنستغرام.").strip())
         if a["against_his_terms"]:
-            L.append("شرطي بسيط: المنتج وكل التكاليف عليكم، وأنا أسوي ريفيو صادق وريل نتفق عليه قبل. يناسبكم؟")
+            L.append("شرطي بسيط: المنتج يكون لي وكل التكاليف عليكم، وأنا أسوي ريفيو صادق وريل نتفق عليه قبل. يناسبكم؟")
         elif "address" in keys or "yes" in keys:
-            L.append("للتأكيد: توفرون " + (product or "المنتج") + " بدون أي تكلفة علي، وأنا أسوي ريل واحد مع ريفيو صادق وأذكر إن المنتج وصلني منكم. صح؟")
+            L.append("للتأكيد: توفرون " + (product or "المنتج") + " ويكون لي بدون أي تكلفة علي، وأنا أسوي ريل واحد مع ريفيو صادق وأذكر إن المنتج وصلني منكم. صح؟")
         elif len(L) == 2:
             L.append("[جاوب على سؤالهم هني]")
         return "\n\n".join([*L, "علي الرمضان"])
@@ -190,9 +214,9 @@ def answer(c, a: dict, f: dict, product: str | None, lang: str = "en") -> str:
     if "numbers" in keys:
         L.append(facts_line(f) + " I can send screenshots from Instagram.")
     if a["against_his_terms"]:
-        L.append("My terms are simple: the product, shipping to Bahrain, customs and taxes are covered by you, and I make an honest review and a Reel that we agree on in writing first. Does that work for you?")
+        L.append("My terms are simple: the product is mine to keep, and shipping to Bahrain, customs and taxes are covered by you, and I make an honest review and a Reel that we agree on in writing first. Does that work for you?")
     elif "address" in keys or "yes" in keys:
-        L.append("To keep it clear, this is what I understand: " + (f"you send the {product}" if product else "you send the product") + ", with shipping to Bahrain, customs and taxes covered by you. I make one Reel with an honest review and say that the product was sent to me. Please confirm that this is right.")
+        L.append("To keep it clear, this is what I understand: " + (f"you send the {product}" if product else "you send the product") + ", with shipping to Bahrain, customs and taxes covered by you, and it is mine to keep. I make one Reel with an honest review and say that the product was sent to me. Please confirm that this is right.")
     elif len(L) == 2:
         L.append("[جاوب على سؤالهم هني]")
     L.append("Ali Al-Ramadhan")
@@ -208,12 +232,12 @@ def check(body: str, f: dict, kind: str) -> dict:
         stop.append("الرسالة فاضية أو قصيرة وايد")
     if PROMISE.search(body):
         warn.append("فيها وعد بنتيجة أو مشاهدات")
-    known = {re.sub(r"\D", "", str(v)) for v in (f.get("followers"), f.get("views_90d")) if v}
-    for n in re.findall(r"\d[\d,.]*\s*(?:followers|views|subscribers|متابع|مشاهدة)|\d[\d.]*\s*[kKmM]\b", re.sub(r"https?://\S+|\S+\.com/\S+", "", body)):
-        if re.sub(r"\D", "", n) not in known:
-            warn.append(f"رقم مو من إحصائياتك الحالية: {n.strip()}")
-    if kind == "first" and not re.search(r"customs|جمارك|بدون أي تكلفة", body, re.I):
-        warn.append("ما فيها شرط إن كل التكاليف عليهم")
+    known = {x for v in (f.get("followers"), f.get("views_90d")) if v for x in (v, short_number(v)[1])}
+    for m in re.finditer(r"(\d[\d,.]*)\s*(k\b|m\b|million|thousand|ألف|الف|مليون)?\s*(followers|views|subscribers|متابع|مشاهدة)?", re.sub(r"https?://\S+|\S+\.com/\S+", "", body), re.I):
+        if m[2] or m[3]:
+            size = {"k": 1_000, "thousand": 1_000, "ألف": 1_000, "الف": 1_000, "m": 1_000_000, "million": 1_000_000, "مليون": 1_000_000}.get((m[2] or "").lower(), 1)
+            if round(float(m[1].replace(",", "").rstrip(".") or 0) * size) not in known:
+                warn.append(f"رقم مو من إحصائياتك الحالية: {m[0].strip()}")
     mine = re.sub(r"\D", "", str(f.get("phone") or ""))
     rest = re.sub(r"\+?[\d][\d \-]{6,}\d", lambda m: "" if mine and re.sub(r"\D", "", m[0]) in (mine, mine[-8:]) else m[0], body)
     if re.search(r"\b(?:block|road|building|flat|villa)\s*(?:no\.?\s*)?\d+|\+?973[\s\-]?\d{4}|\b\d{8}\b", rest, re.I):

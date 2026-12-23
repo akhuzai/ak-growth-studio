@@ -186,11 +186,19 @@ def test_blacklist_stays(db, company):
 
 
 # --- letters
-def test_first_letter_is_personal_true_and_has_his_terms(db, company):
-    f = {"followers": 17000, "views_90d": 1200000, "best": "https://www.instagram.com/reel/x/"}
+def test_first_letter_follows_his_model_and_opens_the_door(db, company):
+    f = {"followers": 17594, "views_90d": 11264592, "best": "https://www.instagram.com/reel/x/"}
     x = letters.first(company, f)
-    for w in ("Grippo Z1 Suction Mount", "since 2009", "Rising Talents", "17,000 followers", "1,200,000 views", "shipping to Bahrain", "customs", "all costs covered on your end", "honest review", "Akhuzai"):
+    for w in ("Hey Grippo team! 👋", "since 2009", "over 17K followers", "over 11 million views in the past 90 days", "real-world use", "Akhuzai"):
         assert w in x["body"], w
+    a = letters.first(company, f, "ar")["body"]
+    for w in ("هلا فريق Grippo، يعطيكم العافية", "معاكم علي الرمضان (Akhuzai)", "أكثر من 17 ألف متابع", "أكثر من 11 مليون مشاهدة", "واستخدامي الفعلي له"):
+        assert w in a, w
+    for body in (a, x["body"]):                                   # no single product, date, number of videos or begging
+        assert "Z1" not in body and not letters.re.search(r"free|مجان|same day|نفس اليوم|\b\d+ (?:reels|videos)", body, letters.re.I)
+        assert letters.check(body, f, "first") == {"stop": [], "warn": []}
+    assert letters.check(x["body"].replace("17K", "37K"), f, "first")["warn"] and letters.check(a.replace("11 مليون", "20 مليون"), f, "first")["warn"]
+    assert letters.short_number(1_250_000)[0] == "1.2 million" and letters.short_number(940)[0] == "940"
     assert letters.check(x["body"], f, "first") == {"stop": [], "warn": []}
     assert "views in" not in letters.first(company, {"followers": None, "views_90d": None})["body"]
 
@@ -489,7 +497,7 @@ def test_two_languages_and_only_the_shown_one_leaves(db, company, mail):
     lt = engine.write_first(db, company)
     ar, en = lt.info["ar"]["body"], lt.info["en"]["body"]
     assert lt.info["lang"] == "en" and lt.body == en and NUMBER in en and NUMBER in ar
-    assert "هلا فريق Grippo" in ar and "الجمارك" in ar and "بدون أي تكلفة علي" in ar and "ريفيو بتجربتي الفعلية" in ar
+    assert "هلا فريق Grippo" in ar
     assert not lt.info["warn"], "his own number is no warning"
     assert letters.check(ar + " 39999999", {"phone": NUMBER}, "first")["warn"] and not letters.check(ar, {"phone": NUMBER, **engine.facts(db)}, "first")["warn"]
     engine.approve(db, lt.id, subject=lt.info["ar"]["subject"], body=ar, address=lt.address, how="mail", lang="ar")
@@ -505,7 +513,7 @@ def test_two_languages_and_only_the_shown_one_leaves(db, company, mail):
 def test_shops_in_bahrain_get_arabic_without_customs(db, company):
     company.data = {**company.data, "country": "Bahrain"}
     b = letters.both(company, {})
-    assert b["lang"] == "ar" and "الجمارك" not in b["ar"]["body"] and "بدون أي تكلفة علي" in b["ar"]["body"]
+    assert b["lang"] == "ar" and "الجمارك" not in b["ar"]["body"]
 
 
 def test_every_kind_has_words_in_both_languages(db, company):
@@ -514,21 +522,21 @@ def test_every_kind_has_words_in_both_languages(db, company):
     assert set(CATEGORIES) <= set(ARABIC)
     seen = set()
     for k in CATEGORIES:
-        for n in range(6):
+        for n in range(4):
             c = Company(id=n, name="X", category=k, data={"country": "Bahrain"} if n % 2 else {})
             for lang in ("ar", "en"):
                 x = letters.first(c, {}, lang)
                 assert letters.check(x["body"], {}, "first") == {"stop": [], "warn": []}, (k, x["body"])
                 seen.add(x["body"])
-    assert len(seen) >= len(CATEGORIES) * 6
+    assert len(seen) == len(CATEGORIES) * 8 and set(CATEGORIES) <= set(letters.NEED)
 
 
-@pytest.mark.parametrize("text,key,bad", [("نقدر نعطيك خصم 30%", "discount", True), ("الشحن عليك والباقي علينا", "shipping", True), ("تشتري المنتج ونرجع لك المبلغ", "refund", True), ("نعتذر، ما عندنا مجال الحين", "no", False), ("موافقين، شنو عنوانك؟", "address", False), ("نبي حقوق الاستخدام كاملة", "rights", True)])
+@pytest.mark.parametrize("text,key,bad", [("نقدر نعطيك خصم 30%", "discount", True), ("نعطيك الجهاز وترجع لنا المنتج بعد أسبوع", "loan", True), ("We can send a loaner unit for two weeks", "loan", True), ("الشحن عليك والباقي علينا", "shipping", True), ("تشتري المنتج ونرجع لك المبلغ", "refund", True), ("نعتذر، ما عندنا مجال الحين", "no", False), ("موافقين، شنو عنوانك؟", "address", False), ("نبي حقوق الاستخدام كاملة", "rights", True)])
 def test_arabic_answers(db, company, mail, text, key, bad):
     a = letters.analyse(text)
     assert key in [f["key"] for f in a["found"]] and bool(a["against_his_terms"]) is bad
     engine.take_in(db, company, sender="", subject="رد", text=text, message_id=None, at=utcnow())
-    assert "هلا فريق" in engine.drafts(db, company).one().body
+    assert ("هلا فريق" in engine.drafts(db, company).one().body) == letters.is_arabic(text)
 
 
 class Meta:
@@ -597,3 +605,52 @@ def test_companies_he_named_get_a_letter_without_a_high_score(db, sites):
     assert r["letters"] == 1 and c.score < engine.HIGH - 10
     lt = engine.drafts(db, c).one()
     assert lt.address is None and "هلا فريق Curven" in lt.body
+
+
+def test_marked_as_sent_by_mistake_comes_back(client, sites, db, company):
+    login(client)
+    lt = engine.write_first(db, company)
+    db.commit()
+    b = {"subject": lt.subject, "body": lt.body, "address": None, "how": "hand"}
+    assert client.post(f"/api/partners/letters/{lt.id}/approve", json=b).json()["status"] == "sent"
+    db.expire_all()
+    assert not any("انرسلت:" in e.text for e in db.query(Event).filter(Event.company_id == company.id)), "the app did not send it and must not say so"
+    assert client.post(f"/api/partners/letters/{lt.id}/settle", json={"sent": False}).json()["status"] == "draft"
+    db.expire_all()
+    assert company.stage == "found" and lt.sent_at is None
+
+
+def test_sharaf_letter_returns_in_the_new_words_and_rules_reach_the_memory(db, sites, monkeypatch):
+    from akgs.office import memory
+    c = engine.find(db, "Sharaf DG Bahrain") or engine.add(db, "Sharaf DG Bahrain", "bahrain.sharafdg.com", "shop", "من قائمتك")
+    c.stage, c.data = "contacted", {"country": "Bahrain", "his": True}
+    lt = Letter(company_id=c.id, kind="first", status="sent", how="hand", sent_at=utcnow(), subject="New Launch 32% OFF", body="old", info={"lang": "en", "en": {"subject": "New Launch 32% OFF", "body": "old"}})
+    db.add(lt)
+    settings.set_(db, "partners.round", 2)
+    db.commit()
+    engine.prepare(db)
+    assert c.stage == "found" and lt.status == "draft" and "هلا فريق Sharaf DG Bahrain" in lt.body and "32%" not in lt.subject
+    assert sum(m.key.startswith("rule:partners-") for m in memory.recall(db)) == 4
+    settings.set_(db, "partners.ready", True)
+    n = db.query(Letter).count()
+    engine.prepare(db)
+    assert db.query(Letter).count() == n
+
+
+def test_his_correction_is_used_in_the_next_letters(client, sites, db, company):
+    login(client)
+    lt = engine.write_first(db, company)
+    other = engine.add(db, "Clampix", None, "mount", "x")
+    other.data, other.stage = {}, "found"
+    kept = engine.add(db, "Holdon", None, "mount", "x")
+    kept.data, kept.stage = {}, "found"
+    o, h = engine.write_first(db, other), engine.write_first(db, kept)
+    db.commit()
+    mine = h.body + "\n\nmy own line"
+    client.post(f"/api/partners/letters/{h.id}/save", json={"subject": h.subject, "body": mine, "lang": "en"})
+    body = lt.body.replace("Hey Grippo team! 👋", "Hello Grippo team, hope you are well!")
+    client.post(f"/api/partners/letters/{lt.id}/save", json={"subject": lt.subject, "body": body, "lang": "en"})
+    client.post(f"/api/partners/letters/{lt.id}/approve", json={"subject": lt.subject, "body": body, "how": "hand", "lang": "en"})
+    db.expire_all()
+    assert o.body.startswith("Hello Clampix team, hope you are well!") and h.body == mine
+    assert not letters.lessons(company, "Hey there my friends", "Call me on 39999999 my friends")

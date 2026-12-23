@@ -39,7 +39,7 @@ def _row(c: Company, letters: list[Letter]) -> dict:
     p = engine.letters.pick(d, c.category)
     sent = [x for x in letters if x.status == "sent"]
     answers = [x for x in letters if x.kind == "in"]
-    asks = {f["key"]: f["ar"] for x in answers for f in (x.info or {}).get("found") or [] if f["key"] in ("rights", "exclusive", "shipping", "refund", "deposit", "discount")}
+    asks = {f["key"]: f["ar"] for x in answers for f in (x.info or {}).get("found") or [] if f["key"] in ("rights", "exclusive", "shipping", "refund", "loan", "deposit", "discount")}
     return {"id": c.id, "name": c.name, "domain": c.domain, "category": CATEGORIES.get(c.category, ("أخرى",))[0], "stage": c.stage, "score": c.score, "source": c.source, "note": c.note, "updated_at": _z(c.updated_at), "logo": d.get("logo"),
             "product": p, "waiting": next((x.kind for x in letters if x.status == "draft"), None), "mails_before": d.get("mails_before"),
             "website": d.get("website"), "instagram": (d.get("social") or {}).get("instagram"), "account": d.get("account"), "country": COUNTRY_AR.get(d.get("country") or "", d.get("country")), "his": bool(d.get("his")),
@@ -126,7 +126,9 @@ def save(lid: int, b: LetterBody, db: Session = Depends(get_db)):
         raise HTTPException(400, "هالرسالة انتهت")
     lt.subject, lt.body, lt.address = b.subject.strip(), b.body.strip(), (b.address or "").strip() or None
     if b.lang in ("ar", "en"):
-        lt.info = {**(lt.info or {}), "lang": b.lang, b.lang: {"subject": lt.subject, "body": lt.body}}
+        old = lt.info or {}
+        ours = {b.lang: (old.get(b.lang) or {}).get("body") or "", **(old.get("ours") or {})}       # how the app wrote it, to learn from his change
+        lt.info = {**old, "ours": ours, "lang": b.lang, b.lang: {"subject": lt.subject, "body": lt.body}}
     lt.info = {**(lt.info or {}), **engine.letters.check(lt.body, engine.facts(db), lt.kind)}
     return _letter(lt)
 
@@ -146,8 +148,11 @@ class Unsure(BaseModel):
 
 @router.post("/letters/{lid}/settle")
 def settle(lid: int, b: Unsure, db: Session = Depends(get_db)):
-    """He looked in his Sent folder and says whether an interrupted letter went out."""
+    """He says whether a letter really went out: one that was interrupted, or one that he marked as sent by hand and did not send."""
     lt = db.get(Letter, lid)
+    if lt is not None and lt.status == "sent" and lt.how == "hand" and not b.sent and not db.query(Letter.id).filter(Letter.company_id == lt.company_id, Letter.kind == "in").first():
+        engine.not_sent(db, _get(db, lt.company_id), lt)
+        return _letter(lt)
     if lt is None or lt.status != "unsure":
         raise HTTPException(400, "هالرسالة انتهت")
     lt.info = {k: v for k, v in (lt.info or {}).items() if k != "error"}

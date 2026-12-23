@@ -1,6 +1,11 @@
 # Changelog
 
 
+## 2026-12-23 - Partnership letters in his own words
+- First letters follow his two model letters: they open the door, name no single product, date or number of videos, and are shaped by the kind of company. Numbers are rounded down from today's real ones.
+- "I sent it" only recorded a letter and looked like sending. It is now "Mark as sent by me", the page says when the app cannot send, and a letter marked by mistake can be brought back. The Sharaf DG letter returns to the waiting list.
+- His terms are rules in the central memory. Loans and trial units that go back are recognised in answers and refused. What he changes in a letter is used in the next ones.
+
 ## Partnerships: letters to the shops' Instagram (23 Dec 2026)
 - "Approve and open their chat" copies the approved letter and opens that shop's chat in his own Instagram; he presses send. The app still has no access to messages (Meta lets no app start a conversation).
 - Companies he named himself get a letter without a high score. Prices and offers are cut from product names.

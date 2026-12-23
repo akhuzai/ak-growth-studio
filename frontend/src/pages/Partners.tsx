@@ -82,10 +82,10 @@ function LetterBox({ x, form, ig, mail, onDone }: { x: any; form?: string | null
       {[...(info.stop || [])].map((w: string) => <p key={w} className="text-[13px] text-bad">{w}</p>)}
       {[...(info.warn || [])].map((w: string) => <p key={w} className="text-[13px] text-warn">{s(["انتبه: ", "Check: "])}{w}</p>)}
       <ErrorBox error={err} />
-      {!canMail && <p className="text-[13px] text-muted">{mail?.connected ? s(["انسخ الرسالة وارسلها من موقعهم أو من حسابك في إنستغرام، وبعدها اضغط أرسلتها.", "Copy the letter into the form on their website or send it from your own Instagram, then press I sent it."]) : s(["إيميلك مو مربوط. اربطه تحت في هالصفحة، أو انسخ الرسالة وارسلها إنت.", "Your mailbox is not connected. Connect it at the bottom of the page, or copy the letter and send it yourself."])}</p>}
+      {!canMail && <p className="text-[13px] text-muted">{mail?.connected ? s(["ما لهم إيميل، فالبرنامج ما يقدر يرسلها. افتح محادثتهم، الصق الرسالة وارسلها، وبعدها سجّل إنك أرسلتها.", "They have no email address, so the app cannot send it. Open their chat, paste and send it, then mark it as sent."]) : s(["إيميلك مو مربوط، فالبرنامج ما يرسل شي للحين. افتح محادثتهم، الصق الرسالة وارسلها إنت، وبعدها سجّل إنك أرسلتها. أو اربط إيميلك تحت.", "Your mailbox is not connected, so the app sends nothing yet. Open their chat, paste and send it yourself, then mark it as sent. Or connect your mailbox below."])}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {canMail ? <Button kind="primary" disabled={edit} onClick={() => go("approve", { how: "mail" })}>{s(["وافق وارسل", "Approve and send"])}</Button>
-          : <>{ig?.name && !edit && !(info.stop || []).length && <Chat text={body} name={ig.name} />}<Copy text={body} />{form && <Out to={form}>{s(["نموذج موقعهم", "Their form"])}</Out>}{ig?.url && <Out to={ig.url}>{`@${ig.name}`}</Out>}<Button disabled={edit} onClick={() => go("approve", { how: "hand" })}>{s(["أرسلتها", "I sent it"])}</Button></>}
+          : <>{ig?.name && !edit && !(info.stop || []).length && <Chat text={body} name={ig.name} />}<Copy text={body} />{form && <Out to={form}>{s(["نموذج موقعهم", "Their form"])}</Out>}{ig?.url && <Out to={ig.url}>{`@${ig.name}`}</Out>}<Button disabled={edit} onClick={() => go("approve", { how: "hand" })}>{s(["سجّل إني أرسلتها بنفسي", "Mark as sent by me"])}</Button></>}
         <Button kind="ghost" onClick={() => go("drop")}>{s(["امسح الرسالة", "Discard letter"])}</Button>
       </div>
     </section>
@@ -129,7 +129,7 @@ function Company({ id, mail, onChange }: { id: number; mail: any; onChange: () =
         <dt className="text-muted">{s(["البلد", "Country"])}</dt><dd>{c.country || s(["غير معروف", "Unknown"])}</dd>
         <dt className="text-muted">{s(["المنتج المناسب", "Recommended product"])}</dt><dd dir="auto">{c.product ? <Out to={c.product.url}>{c.product.title}</Out> : s(["ما لقيت منتج يناسب شغلك في موقعهم", "Nothing on their site suits your work"])}</dd>
         <dt className="text-muted">{s(["فكرة الفيديو", "Video idea"])}</dt><dd>{c.idea}</dd>
-        <dt className="text-muted">{s(["التكاليف", "Costs"])}</dt><dd>{s(["عليك: صفر. كل شي عليهم، وهذا مكتوب في الرسالة.", "You: nothing. Everything is on them, and the letter says so."])} {c.price && <span className="text-muted">{s([`سعر المنتج في موقعهم ${c.price} (بعملة موقعهم).`, `Price on their site: ${c.price} (their currency).`])}</span>}</dd>
+        <dt className="text-muted">{s(["التكاليف", "Costs"])}</dt><dd>{s(["عليك: صفر. كل شي عليهم والمنتج يكون لك، ونثبتها معاهم قبل أي اتفاق.", "You: nothing. Everything is on them, the product is yours to keep, and that is settled before any agreement."])} {c.price && <span className="text-muted">{s([`سعر المنتج في موقعهم ${c.price} (بعملة موقعهم).`, `Price on their site: ${c.price} (their currency).`])}</span>}</dd>
         <dt className="text-muted">{s(["حقوق الاستخدام", "Usage rights"])}</dt><dd>{c.asks?.rights || c.asks?.exclusive ? <span className="text-warn">{[c.asks.rights, c.asks.exclusive].filter(Boolean).join("، ")}</span> : s(["يعيدون نشر البوست مع ذكر حسابك. الإعلانات المدفوعة والملفات الأصلية والحصرية ما تنعطى إلا بموافقتك.", "They may repost with credit. Paid ads, original files and exclusivity only if you agree."])}</dd>
       </dl>
       {drafts.map((x: any) => <LetterBox key={x.id} x={x} form={d.form} ig={d.social?.instagram} mail={mail} onDone={() => { reload(); onChange(); }} />)}
@@ -150,10 +150,11 @@ function Company({ id, mail, onChange }: { id: number; mail: any; onChange: () =
 
       {!!rest.length && <section className="space-y-3"><h4 className="text-[15px] font-semibold">{s(["المراسلات", "Letters"])}</h4>{rest.map((x: any) => (
         <details key={x.id} open={x.kind === "in"} className="rounded-[12px] border border-line px-3 py-2">
-          <summary className="cursor-pointer text-[13.5px]"><b>{s(stat[x.status] || [x.status, x.status])}</b> <bdi>{x.subject}</bdi> <span className="text-muted">{bh(x.at)}</span></summary>
+          <summary className="cursor-pointer text-[13.5px]"><b>{s(x.status === "sent" && x.how === "hand" ? ["سجلت إنك أرسلتها بنفسك", "You marked it as sent"] : stat[x.status] || [x.status, x.status])}</b> <bdi>{x.subject}</bdi> <span className="text-muted">{bh(x.at)}</span></summary>
           {x.info?.summary && <p className="mt-2">{x.info.summary}</p>}
           {(x.info?.found || []).map((f: any) => <p key={f.key} className={`mt-1 ${(x.info.against_his_terms || []).includes(f.key) ? "text-warn" : "text-muted"}`}>{f.ar}{" "}<bdi className="text-[12.5px]">“{f.quote}”</bdi></p>)}
           <div dir="auto" className="mt-2 whitespace-pre-wrap break-words text-[13.5px]">{x.body}</div>
+          {x.status === "sent" && x.how === "hand" && !c.answers && <div className="mt-2 flex flex-wrap items-center gap-3"><span className="text-[13px] text-muted">{s(["البرنامج ما أرسل هالرسالة.", "The app did not send this letter."])}</span><Button small onClick={async () => { await post(`/api/partners/letters/${x.id}/settle`, { sent: false }); reload(); onChange(); }}>{s(["ما أرسلتها، رجّعها", "I did not send it, bring it back"])}</Button></div>}
           {x.status === "unsure" && <div className="mt-2 space-y-2"><p className="text-warn">{x.info?.error} {s(["شوف مجلد Sent في إيميلك:", "Look in your Sent folder:"])}</p><div className="flex gap-2"><Button small onClick={async () => { await post(`/api/partners/letters/${x.id}/settle`, { sent: true }); reload(); onChange(); }}>{s(["انرسلت", "It was sent"])}</Button><Button small onClick={async () => { await post(`/api/partners/letters/${x.id}/settle`, { sent: false }); reload(); onChange(); }}>{s(["ما انرسلت", "It was not"])}</Button></div></div>}
         </details>))}</section>}
 

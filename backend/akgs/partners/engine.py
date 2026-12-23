@@ -22,11 +22,16 @@ DAY_MAX = 10                     # letters a day: personal mail, not a campaign
 PER_RUN = 20
 AGAIN_D = 45
 FOLLOW_D = (7, 9)                # days until the first follow-up, and from there to the second and last
-K_SEEN, K_LAST, K_PHONE = "partners.seen", "partners.last", "partners.phone"      # the phone number stays in his own settings, never in the code
+K_SEEN, K_LAST, K_PHONE, K_WORDS = "partners.seen", "partners.last", "partners.phone", "partners.words"      # the phone number stays in his own settings, never in the code
 KEEP = ("start", "country", "group", "mails_before", "account")                     # what a new reading of the website must not lose
 # companies he already works with or uses on the account: never offered as new
 CURRENT = (("Insta360", "insta360.com", ("insta360",)), ("Ghost Mount", "theghostmount.com", ("theghostmount",)), ("MOVMAX", "movmax.com", ("movmaxglobal",)), ("SmallRig", "smallrig.com", ("smallrig.global",)),
            ("Dragy", "godragy.com", ("dragy_motorsports",)), ("LapTimer", None, ("laptimer_com",)), ("Rider Camera Bahrain", None, ("ridercamera_bh",)), ("Blaupunkt", None, ("blaupunkt.brand",)))
+# his instructions of 23 Dec 2026, kept in the central memory: every conversation and every manager reads them
+RULES = (("goal", "رسايل الشركات: نفتح باب تعاون ونخلي الشركة تقترح المنتجات المناسبة، بدون ما نطلب منتج محدد أو نحصرها في قطعة. يستفيد منها في التصوير والفيديو والسيارات والمونتاج والتقنية."),
+         ("terms", "أي منتج من تعاون يكون ملك له، مو إعارة ولا تجربة وترجع، وبدون أي تكلفة عليه: لا شحن ولا جمارك ولا رسوم. ما يقبل خصومات ولا شراء واسترجاع مبلغ."),
+         ("tone", "رسايل الشركات طبيعية وعفوية وشبه رسمية كأنه كاتبها، بدون مبالغة ولا استعطاف. عربي للمحلية والعربية وإنجليزي للأجنبية، بأحدث أرقامه ورقمه. وما تكون كل الأفكار في الحلبة."),
+         ("never", "ما نوعد شركة بمشاهدات أو عدد فيديوات أو موعد قبل الاتفاق. ولا تنرسل رسالة ولا ينقبل عرض أو منتج إلا بموافقته، والشركات اللي يتعامل معاها ما نراسلها."))
 OPEN = ("contacted", "talking", "accepted", "shipping", "received", "completed", "partner", "blacklisted", "rejected")
 
 
@@ -76,7 +81,8 @@ def prepare(db: Session) -> None:
         for n, d, cat, src in SEEDS:
             add(db, n, d, cat, src)
         settings.set_(db, "partners.ready", True)
-    if settings.get(db, "partners.round") != 2:                  # better websites, and the new choice of products for those already read
+    done = settings.get(db, "partners.round") or 0
+    if done < 2:                                                  # better websites, and the new choice of products for those already read
         for c in db.query(Company).filter(Company.stage.in_(("unverified", "found"))):
             if c.name in BETTER and not find(db, None, BETTER[c.name][1]):
                 move_site(db, c, *BETTER[c.name])
@@ -94,11 +100,42 @@ def prepare(db: Session) -> None:
             more = {k: v for k, v in (("country", COUNTRY.get(c.name)), ("group", key_of(GROUPS[c.name]) if c.name in GROUPS else None)) if v and not (c.data or {}).get(k)}
             if more:
                 c.data = {**(c.data or {}), **more}
-        settings.set_(db, "partners.round", 2)
+    if done < 3:
+        from ..office import memory
+        for k, text in RULES:
+            memory.remember(db, "rule", text, source="owner", key=f"rule:partners-{k}", evidence={"said": "2026-12-23"})
+        c = find(db, "Sharaf DG Bahrain")                         # he pressed "I sent it" there, thinking that the app would send it (his message of 23 Dec 2026)
+        for x in db.query(Letter).filter(Letter.company_id == c.id, Letter.kind == "first", Letter.status == "sent", Letter.how == "hand") if c is not None else ():
+            not_sent(db, c, x)
+        rewrite(db)
+        settings.set_(db, "partners.round", 3)
     for s in db.query(Sponsor):                                   # what he registered himself on the Sponsors page
         if not find(db, s.brand, None, s.ig_username):
             add(db, s.brand, None, "other", "من صفحة الرعايات", handles=[s.ig_username] if s.ig_username else (), stage="partner" if s.verified_by_owner else "later")
     db.flush()
+
+
+def rewrite(db: Session) -> int:
+    """Waiting first letters in the newest words. One that he edited himself stays as he left it."""
+    f, n = facts(db), 0
+    for x in db.query(Letter).filter(Letter.kind == "first", Letter.status == "draft").all():
+        i = x.info or {}
+        if i.get("ours") or x.body.strip() != str((i.get(i.get("lang") or "") or {}).get("body") or "").strip():
+            continue
+        c = db.get(Company, x.company_id)
+        b = letters.both(c, f, settings.get(db, K_WORDS))
+        x.subject, x.body = b[b["lang"]]["subject"], b[b["lang"]]["body"]
+        x.info = {**b, **letters.check(x.body, f, "first")}
+        n += 1
+    return n
+
+
+def not_sent(db: Session, c: Company, lt: Letter) -> None:
+    """A letter that he marked as sent by hand, but that never left: it waits for him again."""
+    lt.status, lt.sent_at, lt.approved_at, lt.how = "draft", None, None, None
+    if lt.kind == "first" and c.stage == "contacted":
+        c.stage = "found"
+    say(db, c, "owner", "ما انرسلت، رجعت تنتظرك")
 
 
 def facts(db: Session) -> dict:
@@ -327,7 +364,7 @@ def write_first(db: Session, c: Company, f: dict | None = None) -> Letter | None
     if c.stage not in ("found", "later") or db.query(Letter.id).filter(Letter.company_id == c.id, Letter.status.in_(("draft", "approved", "sending", "sent", "unsure"))).first() or relative(db, c):
         return None
     f = f or facts(db)
-    b = letters.both(c, f)
+    b = letters.both(c, f, settings.get(db, K_WORDS))
     x = b[b["lang"]]
     e = ((c.data or {}).get("emails") or [None])[0]
     lt = Letter(company_id=c.id, kind="first", address=e["address"] if e else None, subject=x["subject"], body=x["body"], info={**b, **letters.check(x["body"], f, "first")})
@@ -391,16 +428,24 @@ def approve(db: Session, letter_id: int, *, subject: str, body: str, address: st
     lt.how, lt.approved_at, lt.info = how, utcnow(), {**(lt.info or {}), **({"lang": lang} if lang in ("ar", "en") else {}), **chk}
     from ..office import memory
     memory.decide(db, "partner", str(c.id), "edited" if was.strip() != lt.body else "approved", features={"category": c.category, "letter": lt.kind}, changes={"body": {"from": was[:1500], "to": lt.body[:1500]}} if was.strip() != lt.body else {})
+    i, k = lt.info or {}, lang or (lt.info or {}).get("lang") or ""
+    new = letters.lessons(c, (i.get("ours") or {}).get(k) or (i.get(k) or {}).get("body") or was, lt.body) if lt.kind == "first" else {}
+    if new:                                                       # his corrections are the words of the next letters
+        settings.set_(db, K_WORDS, dict([*(settings.get(db, K_WORDS) or {}).items(), *new.items()][-60:]))
+        for y in new.values():
+            memory.remember(db, "business", f"في رسايل الشركات يكتبها جذي: {y[:300]}", source="decision")
+        rewrite(db)
     if how == "hand":
         _went_out(db, c, lt)
-    say(db, c, "owner", "وافقت على الرسالة" if how == "mail" else "أرسلتها إنت")
+    say(db, c, "owner", "وافقت على الرسالة" if how == "mail" else "سجلت إنك أرسلتها بنفسك")
     return lt
 
 
 def _went_out(db: Session, c: Company, lt: Letter) -> None:
     if lt.kind == "first" or c.stage in ("found", "later"):
         c.stage = "contacted"
-    say(db, c, "app", f"انرسلت: {lt.subject[:100]}")
+    if lt.how == "mail":
+        say(db, c, "app", f"انرسلت: {lt.subject[:100]}")
 
 
 def send_due(db: Session) -> dict:
