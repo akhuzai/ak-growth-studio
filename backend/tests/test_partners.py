@@ -656,6 +656,14 @@ def test_his_correction_is_used_in_the_next_letters(client, sites, db, company):
     assert not letters.lessons(company, "Hey there my friends", "Call me on 39999999 my friends")
 
 
+def test_a_name_or_a_promise_to_one_company_never_reaches_the_next(db, company):
+    was = letters.first(company, {}, "en")["body"].split("\n\n")
+    now = [was[0].replace("Grippo", "GRIPPO"), *was[1:-2], "If you like the idea, I can pass by the store to talk about it.", was[-1]]
+    assert letters.lessons(company, "\n\n".join(was), "\n\n".join(now)) == {}
+    old = {"Hey {name} team! 👋": "Hey CHARGERY team! 👋", was[-2]: now[-2]}                 # what was already kept before this rule
+    assert letters.first(company, {}, "en", old)["body"].split("\n\n") == was
+
+
 def test_one_press_copies_opens_and_records(client, sites, db, company, monkeypatch):
     from akgs.api import routes_partners as rp
     login(client)

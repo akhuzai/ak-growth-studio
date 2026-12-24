@@ -1,5 +1,8 @@
 # Changelog
 
+## Letters keep each company's own name (24 Dec 2026)
+- A name or a store visit written in one company's letter was learned as his wording and copied into the next letters. Such changes are no longer learned, and the ones already kept are not used.
+
 ## One Reel every two days, sharper uploads (24 Dec 2026)
 - Approved Reels go up every second day (setting `studio.daily_every`). Approved ones can get new days in a chosen order; their text and people stay as he approved them.
 - Videos made from his album keep the size and frame rate of the original file. Approved ones that were made smaller are rendered again, cut for cut; text, people, day and approval stay.

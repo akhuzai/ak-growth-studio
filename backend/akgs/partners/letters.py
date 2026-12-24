@@ -73,9 +73,18 @@ NEED: dict[str, tuple[str, str]] = {
 }
 
 
+ONLY_ONE = re.compile(r"\b(?:pass|drop|stop) by\b|\bvisit (?:you|your|the)\b|أمر (?:عليكم|المحل)|أزوركم", re.I)      # a promise to one company is not a way of writing
+
+
+def _general(was: str, now: str) -> bool:
+    """A change that fits every company: a name in the line stays a place for a name, and nothing was promised to one of them."""
+    return ("{name}" not in was or "{name}" in now) and not ONLY_ONE.search(now)
+
+
 def _words(body: list[str], c, words: dict | None) -> list[str]:
     """What he changed in an earlier letter is written his way in the next ones."""
-    return [(words or {}).get(p.replace(c.name, "{name}"), p).replace("{name}", c.name) for p in body]
+    w = {k: v for k, v in (words or {}).items() if _general(k, v)}
+    return [w.get(p.replace(c.name, "{name}"), p).replace("{name}", c.name) for p in body]
 
 
 def first(c, f: dict, lang: str | None = None, words: dict | None = None) -> dict:
@@ -112,7 +121,9 @@ def lessons(c, was: str, now: str) -> dict:
         for x, y in zip(a, b):
             y = y.strip()
             if x.strip() != y and 15 <= len(y) <= 900 and not re.search(r"\d|https?:|@|\[", re.sub(r"\b2009\b", "", y)):
-                out[x.strip().replace(c.name, "{name}")] = y.replace(c.name, "{name}")
+                k, v = x.strip().replace(c.name, "{name}"), y.replace(c.name, "{name}")
+                if _general(k, v):
+                    out[k] = v
     return out
 
 
