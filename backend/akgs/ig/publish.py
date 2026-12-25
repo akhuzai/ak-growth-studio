@@ -108,6 +108,32 @@ def _wait_container(client: GraphClient, cid: str, timeout_s: int = 900, sleep=t
         sleep(10)
 
 
+def _container(db: Session, client: GraphClient, acct_id: str, data: dict) -> dict:
+    """An account that does not allow tags (or changed its name) makes Instagram refuse the whole video. Then each tag is asked for alone
+    (an empty container: nothing is uploaded or posted) and the video goes up with the ones that are allowed."""
+    try:
+        return client.post(f"{acct_id}/media", **data)
+    except GraphError as e:
+        tags = json.loads(data.get("user_tags") or "[]")
+        if not tags or e.kind in ("network", "transient", "throttled", "token", "permission"):
+            raise
+        ok, bad = [], []
+        for t in tags:
+            try:
+                client.post(f"{acct_id}/media", media_type="REELS", upload_type="resumable", user_tags=json.dumps([t]))
+                ok.append(t)
+            except GraphError as x:
+                if x.kind in ("network", "transient", "throttled", "token", "permission"):
+                    raise
+                bad.append(t["username"])
+        if not bad:
+            raise                                                  # the tags are fine: the reason is something else
+        activity.log(db, "publishing_strategist", "Instagram does not allow some tags; the Reel goes up without them", "warn",
+                     source="instagram_graph_api", evidence={"left_out": bad, "reason": str(e)[:200]})
+        rest = {k: v for k, v in data.items() if k != "user_tags"}
+        return client.post(f"{acct_id}/media", **rest, **({"user_tags": json.dumps(ok)} if ok else {}))
+
+
 def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], client: GraphClient | None = None,
                  sleep=time.sleep) -> dict:
     asset = db.get(LocalAsset, item.asset_id)
@@ -179,7 +205,7 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
                          source="ffmpeg", evidence={"asset": asset.filename, "reason": why,
                                                     "note": "the original file is untouched"})
         _set_progress(item.id, 20, "preparing the upload · نجهز الرفع")
-        c = client.post(f"{acct.ig_user_id}/media", **data)
+        c = _container(db, client, acct.ig_user_id, data)
         item.container_id = str(c["id"])
         size = upload_path.stat().st_size
         _set_progress(item.id, 22, "uploading the video · نرفع الفيديو")

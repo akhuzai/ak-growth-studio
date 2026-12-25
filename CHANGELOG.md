@@ -1,5 +1,9 @@
 # Changelog
 
+## More tags by the kind of car, Collab invites that arrive (25 Dec 2026)
+- Tags: the maker, its Gulf and Bahrain accounts, the big pages and the owners' groups of that car, up to Instagram's 20. An account that allows no tags is left out instead of stopping the upload.
+- Tags, up to 5 Collab partners and the place can change on a Reel he already approved (`POST /api/studio/daily/{id}/people`); it approves nothing. Those partners are invited from Instagram itself after the upload, because an invite named by an app is listed as pending without telling the person.
+
 ## Letters keep each company's own name (24 Dec 2026)
 - A name or a store visit written in one company's letter was learned as his wording and copied into the next letters. Such changes are no longer learned, and the ones already kept are not used.
 

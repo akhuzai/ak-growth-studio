@@ -28,6 +28,7 @@ from . import album, alike, dupes, eye, logo, moments, qc, recut, rescue, score
 
 SERIES = "daily"
 MAX_PARTNERS = 3               # resumable upload: "up to 3 Instagram usernames" (Meta docs, 2026-12)
+MAX_INVITES = 5                # in Instagram itself
 MIN_POSTS = 8                  # a posting window measured on 2-3 posts is chance, not a rule
 KEEP = 7                       # a week ahead
 PER_RUN = 4
@@ -60,7 +61,28 @@ ACCOUNTS = {
     "mitsubishi": (("mitsubishimotors",), ("mitsubishibahrain",)),
     "dodge": (("dodgeofficial",), ()),
     "lexus": (("lexus",), ("lexusbahrain",)),
+    "aston martin": (("astonmartin",), ("astonmartinbahrain",)),
 }
+# 25 Dec 2026, his words: many more tags, by the kind of car - the maker, its Gulf and Bahrain accounts, the big pages and the owners' groups.
+# Every name was looked up on Instagram by hand that day. The first line that fits the car is used.
+BOOK = (
+    ("porsche", r"gt[234] ?rs", ("porsche", "porsche.middleeast", "porschecentrebahrain", "porscheclubbahrain", "porsche_collection_bh", "porschesaudiarabia",
+                                 "poc.sa_", "porscheclubq8", "porschecentredubai", "pcqtr", "911legendsneverdie", "gt3rs.only", "gt3rs.community", "gt3rs")),
+    ("porsche", r"", ("porsche", "porsche.middleeast", "porschecentrebahrain", "porscheclubbahrain", "porsche_collection_bh", "porschesaudiarabia",
+                      "poc.sa_", "porscheclubq8", "porschecentredubai", "pcqtr", "911legendsneverdie")),
+    ("nissan", r"gt-?r|r35|skyline", ("nissan", "nissanmiddleeast", "nissaninbahrain", "nissansaudi", "nismo", "nissan_gtr_lovers", "nissangtrpage",
+                                      "gtrbahrainclub", "bahraingtr", "kuwait.gtr.club", "uae.gtr", "oman_gtr_club")),
+    ("nissan", r"", ("nissan", "nissanmiddleeast", "nissaninbahrain", "nissansaudi")),
+    ("toyota", r"supra|mk[45]", ("toyota_gazoo_racing", "toyotabahrain", "toyotakw", "tgruae", "supramk5", "supra_bhclub", "grsupra.bh", "a9x.club")),
+    ("toyota", r"yaris", ("toyota_gazoo_racing", "toyotabahrain", "toyotakw", "tgruae", "gryarisdaily")),
+    ("toyota", r"", ("toyota_gazoo_racing", "toyotabahrain", "toyotakw", "tgruae")),
+    ("honda", r"type ?r|fl5", ("honda", "hondamena", "honda_bah", "honda_saudia", "typerclub", "typer_bh")),
+    ("honda", r"", ("honda", "hondamena", "honda_bah", "honda_saudia")),
+    ("aston martin", r"", ("astonmartin", "astonmartinbahrain", "astonmartinuae")),
+    ("chevrolet", r"camaro", ("chevrolet", "chevroletarabia", "chevrolet_bah", "bahraincamaroclub", "camaro.bh", "camaro_maniacs", "dailycamaros_", "badass_camaros")),
+    ("chevrolet", r"", ("chevrolet", "chevroletarabia", "chevrolet_bah")),
+    ("ferrari", r"", ("ferrari", "ferrarimiddleeast", "ferraribahrain", "ferrariownersclubbh", "ferrari_saudi", "focsaudiarabia", "ferrarialzayanikuwait", "ferrarigroupkuwait")),
+)
 # models he writes without the brand
 BRAND_OF = (("porsche", r"911|gt[234]\b|carrera|cayman|taycan"), ("ferrari", r"488|458|296|f8|sf90|812|pista|laferrari"),
             ("nissan", r"gt-?r|r3[2-5]|skyline|godzilla"), ("toyota", r"supra|mk[45]"), ("honda", r"s2000|nsx"),
@@ -120,7 +142,7 @@ def tags_for(db: Session, m: Media, car: str | None, client, acct_id: str) -> li
     out = [{"username": u, "why": "always"} for u in FIXED]
 
     def add(u, why):
-        if u.lower().rstrip(".") not in [x["username"].lower() for x in out] and len(out) < 12:
+        if u.lower().rstrip(".") not in [x["username"].lower() for x in out] and len(out) < 20:                 # Instagram's own limit
             out.append({"username": u.rstrip("."), "why": why})
     for u in HANDLE.findall(m.caption or ""):
         add(u, "your_caption")
@@ -132,7 +154,10 @@ def tags_for(db: Session, m: Media, car: str | None, client, acct_id: str) -> li
                 add(u, "you_added")
         else:
             maker, dealer = ACCOUNTS[brand]
-            for names, words in ((maker, (brand,)), (dealer, (brand, "bahrain"))):
+            book = next((names for b, pat, names in BOOK if b == brand and re.search(pat, car.lower())), ())
+            for u in book:
+                add(u, "brand")
+            for names, words in ((maker, (brand,)), (dealer, (brand, "bahrain"))) if not book else ():
                 hit = next((u for u in names if confirmed(db, client, acct_id, u, words)), None)
                 if hit:
                     add(hit, "brand")
@@ -584,6 +609,28 @@ def approve(db: Session, rid: str, *, caption: str, collaborators: list[str], us
     return recut.save(side)
 
 
+def people(db: Session, rid: str, *, collaborators: list[str], user_tags: list[str], place: str | None = None, car: str | None = None) -> dict:
+    """Other people on a video he already approved and that did not go up yet. Text, file, day and his approval stay as they are.
+    Up to 5 Collab partners, invited from Instagram itself after the upload: an app can name only 3, and Instagram then lists the invite
+    without telling the person (25 Dec 2026: "it was put there but it never reached them")."""
+    side = recut.load(rid)
+    item = db.get(PublishItem, side.get("publish_item_id") or 0)
+    if side.get("series") != SERIES or not side.get("approved_at") or item is None or item.status != "pending":
+        raise ValueError("only an approved video that did not go up yet can change")
+    if item.scheduled_for and item.scheduled_for <= utcnow() + timedelta(minutes=5):
+        raise ValueError("this video is about to go up")
+    if len(_names(collaborators, 99)) > MAX_INVITES or len(_names(user_tags, 99)) > 20:
+        raise ValueError("Instagram allows up to 5 Collab partners and 20 tags")
+    who = _names(collaborators, MAX_INVITES)
+    tags = [t for t in _names(user_tags, 20) if t.lower() not in {p.lower() for p in who}]
+    item.collaborators, item.user_tags = [], tags
+    db.commit()
+    side.update(collaborators=[{"username": p, "why": "approved"} for p in who], user_tags=[{"username": t, "why": "approved"} for t in tags],
+                invite_by_hand=who, place=(place or "").strip()[:80] or None, car=(car or "").strip()[:60] or side.get("car"))
+    activity.log(db, "editor", f"Tags, Collab and place changed: {side['title']}", "ok", evidence={"recut": rid, "collaborators": who, "tags": tags, "place": side["place"]})
+    return recut.save(side)
+
+
 def take_back(db: Session, rid: str) -> dict:
     side = recut.load(rid)
     item = db.get(PublishItem, side.get("publish_item_id") or 0)
@@ -604,6 +651,9 @@ def refresh(db: Session) -> None:
             m = db.query(Media).filter(Media.ig_media_id == item.published_ig_media_id).first()
             s.update(status="published", published_at=utcnow().isoformat(timespec="seconds"), url=m.permalink if m else None)
             recut.save(s)
+            if s.get("invite_by_hand"):
+                activity.notify(db, "collab_invites", "نزل الريل، باقي دعوات الكولاب واللوكيشن من الإنستغرام",
+                                f"{s['title']}: {'، '.join(s['invite_by_hand'])} · {s.get('place') or ''}", dedupe_key=f"collab_invites:{s['id']}")
         elif item.status in ("failed", "cancelled"):
             s.update(approved_at=None, goes_up_at=None, publish_item_id=None, error=item.error)
             recut.save(s)

@@ -26,7 +26,7 @@ def _public(side: dict) -> dict:
                                      "sources", "estimate", "estimate_note", "title", "description", "tags", "status",
                                      "qc", "video_id", "url", "published_at", "error", "media_id", "original", "difference", "loop",
                                      "approved_at", "goes_up_at",
-                                     "caption", "collaborators", "user_tags", "target")}
+                                     "caption", "collaborators", "user_tags", "target", "place", "invite_by_hand")}
     out["file_name"] = (side.get("file") or "").rsplit("/", 1)[-1] or None
     return out
 
@@ -197,6 +197,22 @@ def approve_daily(rid: str, body: DailyBody, db: Session = Depends(get_db)):
     """The owner's approval of one Instagram Reel, with this caption and these people."""
     try:
         return _public(daily.approve(db, rid, **body.model_dump()))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+class PeopleBody(BaseModel):
+    collaborators: list[str] = []
+    user_tags: list[str] = []
+    place: str | None = None
+    car: str | None = None
+
+
+@router.post("/daily/{rid}/people")
+def people_daily(rid: str, body: PeopleBody, db: Session = Depends(get_db)):
+    """Other tags, Collab partners and place on a Reel he already approved. Approves nothing."""
+    try:
+        return _public(daily.people(db, rid, **body.model_dump()))
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 

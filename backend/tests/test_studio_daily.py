@@ -46,7 +46,8 @@ def test_caption_people_and_tags_come_from_his_own_posts(db, made):
     assert line != "Flames on the main straight 🔥" and rest == [
         "ما شاء الله", "Camera: @insta360 #insta360x5\nMount: @theghostmount", "#risingtalents #GTR35 #Bahrain #insta360"]
     assert [c["username"] for c in s["collaborators"]] == ["drag_bah", "drag973", "theghostmount"]      # his three, always
-    assert [t["username"] for t in s["user_tags"]] == ["insta360", "ali.gtr", "nissan", "nissaninbahrain"]
+    assert [t["username"] for t in s["user_tags"]] [:6] == ["insta360", "ali.gtr", "nissan", "nissanmiddleeast", "nissaninbahrain", "nissansaudi"]
+    assert "gtrbahrainclub" in [t["username"] for t in s["user_tags"]] and len(s["user_tags"]) <= 20
     assert daily.run(db, client=c, acct_id="u", width=108, height=192)["made"] == 0       # once per Reel
 
 
@@ -179,3 +180,42 @@ def test_a_reel_he_posted_himself_keeps_its_distance_too(db, cfg):
     m.is_trial = True
     db.commit()
     assert daily.next_slot(db, now) == first
+
+
+def test_more_tags_five_partners_and_a_place_without_touching_the_approval(client, db, made):
+    """25 Dec 2026."""
+    _m, s, _c = made
+    login(client)
+    url, body = f"/api/studio/daily/{s['id']}/people", {"collaborators": ["drag_bah", "drag973", "theghostmount", "super_tuner", "shakersalmabad"],
+                                                        "user_tags": ["insta360", "theghostmount", "nissan"], "place": "Bahrain International Circuit", "car": "Nissan GT-R R35"}
+    assert client.post(url, json=body).status_code == 400                                 # not approved: this can never approve it
+    assert client.post(f"/api/studio/daily/{s['id']}/approve", json={"caption": "words", "collaborators": ["drag_bah"]}).status_code == 200
+    was = recut.load(s["id"])
+    r = client.post(url, json=body)
+    assert r.status_code == 200 and r.json()["place"] == "Bahrain International Circuit" and len(r.json()["invite_by_hand"]) == 5, r.text
+    db.expire_all()
+    it, now = db.query(PublishItem).one(), recut.load(s["id"])
+    assert (it.collaborators, it.user_tags, it.caption, it.status) == ([], ["insta360", "nissan"], "words", "pending")
+    assert all(now[k] == was[k] for k in ("approved_at", "goes_up_at", "caption", "file", "publish_item_id"))
+    assert client.post(url, json={**body, "collaborators": list("abcdef")}).status_code == 400
+
+
+def test_one_account_that_refuses_tags_does_not_stop_the_reel(db):
+    import json
+    from types import SimpleNamespace
+
+    from akgs.ig import publish
+    from akgs.ig.graph import GraphError
+    sent = []
+
+    def post(_path, **d):
+        sent.append(d)
+        if "closed" in (d.get("user_tags") or ""):
+            raise GraphError("Invalid user id", kind="error")
+        return {"id": "9"}
+    c = SimpleNamespace(post=post)
+    data = {"media_type": "REELS", "caption": "x", "user_tags": json.dumps([{"username": u} for u in ("open", "closed", "fine")])}
+    assert publish._container(db, c, "me", data) == {"id": "9"}
+    assert json.loads(sent[-1]["user_tags"]) == [{"username": "open"}, {"username": "fine"}] and sent[-1]["caption"] == "x"
+    with pytest.raises(GraphError):
+        publish._container(db, SimpleNamespace(post=lambda *_a, **_k: (_ for _ in ()).throw(GraphError("x", kind="network"))), "me", data)
