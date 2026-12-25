@@ -6,3 +6,7 @@ English = Kokoro voice "puck" (speaker 18) + word captions. Arabic = word captio
 3. cat lexicon-extra.txt >> kokoro-multi-lang-v1_0/lexicon-us-en.txt . IMPORTANT: a word missing from the lexicon is silently skipped ("OOV word skipped" in the output), which happens with car names. Add a line for every new name and rebuild until no OOV line is printed.
 4. cp CairoBlack.ttf ~/.fonts ; fc-cache -f . Anton is already installed.
 5. KS=18 python3 make.py spec.json [en|ar] . Read the "heard" line: it must contain the whole script.
+
+Skills to use (copies, MIT, in kit/skills):
+- Before writing a script read skills/instagram-agent/ig-reel/SKILL.md and skills/marketing/video/SKILL.md.
+- Score every English hook: cd kit/skills/instagram-agent/ig-reel && python3 -I hookscore.py --hook "..." . Rewrite until 55 or more, but never make a claim untrue to raise the score. It does not score Arabic.
