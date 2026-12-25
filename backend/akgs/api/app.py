@@ -85,7 +85,7 @@ def create_app(start_background: bool = True) -> FastAPI:
         return resp
 
     from . import (routes_auth, routes_brain, routes_community, routes_company, routes_content, routes_crosspost,
-                   routes_dev, routes_office, routes_partners, routes_studio, routes_system)
+                   routes_dev, routes_office, routes_partners, routes_photos, routes_studio, routes_system)
     app.include_router(routes_auth.router)
     app.include_router(routes_brain.router)
     app.include_router(routes_crosspost.router)
@@ -94,6 +94,7 @@ def create_app(start_background: bool = True) -> FastAPI:
     app.include_router(routes_community.router)
     app.include_router(routes_company.router)
     app.include_router(routes_studio.router)
+    app.include_router(routes_photos.router)
     app.include_router(routes_office.router)
     app.include_router(routes_partners.router)
     app.include_router(routes_system.router)

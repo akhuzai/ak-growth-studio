@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity, BadgeCheck, BarChart3, Bell, Bot, Brain, Building2, CalendarDays, Camera, ClipboardList, Cpu, Dna, DollarSign, Download, Film, FlaskConical, Gauge, Handshake,
-  HardDrive, Home, LayoutGrid, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, RefreshCw, Repeat2, Rocket,
+  HardDrive, Home, Image as ImageIcon, LayoutGrid, LogOut, Megaphone, MessageCircle, MessagesSquare, Moon, Network, Radar, RefreshCw, Repeat2, Rocket,
   Search, Settings, Shield, Smartphone, Sparkles, Stethoscope, Sun, Target, TrendingUp, Type, Users, Wand2, Wrench,
 } from "lucide-react";
 import { api, post, setCsrf, useApi } from "./api";
@@ -25,7 +25,7 @@ const pages = {
   activity: P(() => import("./pages/ActivityPage")), agents: P(() => import("./pages/Agents")), health: P(() => import("./pages/Health")),
   automation: P(() => import("./pages/Automation")), costs: P(() => import("./pages/Costs")), security: P(() => import("./pages/Security")),
   backup: P(() => import("./pages/Backup")), network: P(() => import("./pages/NetworkPage")), setup: P(() => import("./pages/Setup")),
-  notifications: P(() => import("./pages/Notifications")), dev: P(() => import("./pages/Dev")), studio: P(() => import("./pages/Studio")),
+  notifications: P(() => import("./pages/Notifications")), dev: P(() => import("./pages/Dev")), studio: P(() => import("./pages/Studio")), photos: P(() => import("./pages/Photos")),
 };
 
 type NavItem = { to: string; label: string; icon: any; page: keyof typeof pages; hint?: string };
@@ -41,6 +41,7 @@ const NAV: Place[] = [
     { to: "/company", label: "Company", icon: Building2, page: "company", hint: "employees, memory, market, log" }] },
   { key: "videos", label: "Videos", icon: Film, items: [
     { to: "/reels", label: "Reels", icon: Film, page: "reels", hint: "hook, skip rate, watch time" },
+    { to: "/photos", label: "Photos", icon: ImageIcon, page: "photos", hint: "photo posts for your approval" },
     { to: "/crosspost", label: "YouTube", icon: Repeat2, page: "crosspost", hint: "Instagram to YouTube and TikTok" },
     { to: "/studio", label: "Studio", icon: Building2, page: "studio" },
     { to: "/editor", label: "Editor", icon: Wand2, page: "editor" },
@@ -84,7 +85,7 @@ const NAV: Place[] = [
 const ALL = NAV.flatMap((g) => g.items);
 // The side list (owner, 22 Dec: "the important things there, so I don't go looking"): what he opens daily, one press away.
 const SIDE: { to: string; label: string; icon: any }[] = [
-  { to: "/", label: "Home", icon: Home }, { to: "/approvals", label: "Approvals", icon: BadgeCheck }, { to: "/assistant", label: "Assistant", icon: Sparkles },
+  { to: "/", label: "Home", icon: Home }, { to: "/approvals", label: "Approvals", icon: BadgeCheck }, { to: "/photos", label: "Photos", icon: ImageIcon }, { to: "/assistant", label: "Assistant", icon: Sparkles },
   { to: "/partners", label: "Partnerships", icon: Handshake }, { to: "/company", label: "Company", icon: Building2 }, { to: "/dev", label: "App updates", icon: Download },
   { to: "/live", label: "Live", icon: Activity }, { to: "/comments", label: "Comments", icon: MessageCircle },
   { to: "/reels", label: "Videos", icon: Film }, { to: "/crosspost", label: "YouTube", icon: Repeat2 },
@@ -109,12 +110,14 @@ function Shell({ mode, onLogout, appName = "AK Growth Studio" }: { mode: string;
   const box = useApi<any>("/api/office/inbox", [loc.pathname], 30000);
   const team = useApi<any>("/api/office/company", [], 120000);
   const dev = useApi<any>("/api/dev/status", [], 30000);      // answers on his computer only
+  const photos = useApi<any>("/api/photos", [loc.pathname], 60000);
   const updates = dev.data?.pending?.length || 0;
   const stats = useApi<any>("/api/comments/stats", [], 30000);
   const health = useApi<any>("/api/health", [], 60000);
   // red number = something there needs him to look or decide; no number = nothing to do
   const needs: Record<string, number> = {
     "/approvals": count + (box.data?.counts?.proposals || 0), "/company": (team.data?.team || []).filter((x: any) => x.status === "failing").length, "/dev": updates, "/comments": stats.data?.needs_attention || 0, "/crosspost": desk.data?.youtube_needs_you || 0,
+    "/photos": (photos.data?.posts || []).filter((x: any) => x.status === "waiting").length,
     "/partners": (box.data?.items || []).find((x: any) => x.id === "partners")?.count || 0,
     "/live": health.data?.verified_problems?.length || 0, "/automation": status.data && !status.data.autopilot ? 1 : 0,
   };

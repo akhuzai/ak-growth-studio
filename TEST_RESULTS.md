@@ -1,5 +1,9 @@
 # Test results
 
+## Photos page - 2026-12-25 (sandbox)
+- 433 tests, all passed, in two overlapping runs (the first was cut by its time limit at 368, the rest ran again). New: `tests/test_photos.py` (9): nothing queued before approval, exactly his pictures in his order, one picture, taken back, no link, a lost answer, free day, bad folders, the link serves only that post, the page from start to end. Meta and the public link are mocked: no real post was made.
+- Looked at in Chrome at 390 and 1440 px in Arabic with the eight real pictures: reorder, remove, approve.
+
 ## Rescue edits - 2026-12-22 (sandbox, branch agent/rescue)
 - Full suite: **264 passed** in 263.81s. New: `tests/test_studio_rescue.py` (network mocked, real FFmpeg on synthetic clips).
 - Manual: 1080x1920 samples from synthetic videos rendered and looked at (order, cuts, loop: last frame 7.967 s -> first frame 8.000 s of the source; sound -14 LUFS, same length as the picture). No real Reel and no real YouTube call.

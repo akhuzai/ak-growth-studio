@@ -1,4 +1,9 @@
-# Project status — 2026-11-28
+# Project status — 2026-12-25
+
+## Now (2026-12-25)
+- **Photos page** (`studio/photos.py`, `api/routes_photos.py`, `pages/Photos.tsx`) sent to the Developer page; the first photo post is prepared. Not tried on the real Instagram yet (Meta and the link are mocked in tests).
+- 13 approved Reels, one every two days at 19:00 from 25 Dec. After each upload: location and 5 Collab partners by hand in Instagram.
+- Instagram views are lower than before the app; report sent to Instagram on 25 Dec, comments and likes stay at the light level.
 
 ## Now (2026-12-22)
 `akgs/office/` (central AI, director, memory, approvals, research) is built and tested with a mocked AI; it reaches the Mac through the Developer page. Newest owner rule: nothing is published, sent or changed without his approval, YouTube edits included.

@@ -1,4 +1,4 @@
-"""A public address for ONE video file, for the few minutes Instagram needs to fetch it.
+"""A public address for ONE video file (or the pictures of one post), for the few minutes Instagram needs to fetch it.
 
 Trial Reels only work when Instagram fetches the file itself from a public https address (video_url). Nothing else on the computer is reachable:
 a separate small server answers one random path with one file, and a free tunnel without an account (localhost.run, else Cloudflare's quick tunnel)
@@ -83,17 +83,18 @@ def binary() -> Path:
     return exe
 
 
-def _handler(path: Path, name: str):
-    size = path.stat().st_size
+def _handler(files: dict[str, Path]):
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
 
         def _send(self, body: bool) -> None:
-            if self.path.split("?")[0] != f"/{name}":
+            path = files.get(self.path.split("?")[0][1:])
+            if path is None:
                 self.send_error(404)
                 return
+            size = path.stat().st_size
             a, b, code = 0, size - 1, 200
             m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
             if m and (m[1] or m[2]):
@@ -103,7 +104,7 @@ def _handler(path: Path, name: str):
                     return
                 code = 206
             self.send_response(code)
-            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Type", "image/jpeg" if path.suffix == ".jpg" else "video/mp4")
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(b - a + 1))
             if code == 206:
@@ -125,11 +126,17 @@ def _handler(path: Path, name: str):
     return H
 
 
+def beside(name: str, i: int) -> str:
+    """The address of picture number i of the same post (0 is the address itself)."""
+    return f"{name[:-4]}-{i}{name[-4:]}" if i else name
+
+
 @contextlib.contextmanager
-def local(path: Path):
-    """(port, name) of the one-file server on this computer."""
-    name = secrets.token_urlsafe(24) + ".mp4"
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), _handler(path, name))
+def local(path: Path, more: tuple[Path, ...] = ()):
+    """(port, name) of the one-file server on this computer. The other pictures of a post are beside it (see beside)."""
+    name = secrets.token_urlsafe(24) + (".jpg" if path.suffix == ".jpg" else ".mp4")
+    files = {name: path, **{beside(name, i): p for i, p in enumerate(more, 1)}}
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _handler(files))
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -167,12 +174,12 @@ def _process(cmd: list[str], log: Path):
 
 
 @contextlib.contextmanager
-def public(path: Path, wait_s: float = 180):
+def public(path: Path, wait_s: float = 180, more: tuple[Path, ...] = ()):
     """The https address of this one file, read back from outside before it is handed out. Two free services; the second when the first fails."""
     d = get_config().data_dir / "tunnel"
     d.mkdir(parents=True, exist_ok=True)
     size, said = path.stat().st_size, []
-    with local(path) as (port, name):
+    with local(path, more) as (port, name):
         log = d / "ssh.log"
         with _process(_ssh(d, port), log) as p:
             try:

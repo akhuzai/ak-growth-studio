@@ -370,6 +370,7 @@ const AR: Record<string, string> = {
   "Uploads in the last 24 hours": "الرفعات في آخر 24 ساعة",
   "More than that in one day and the extra videos get almost no views, so they wait.": "إذا زاد العدد في اليوم، الزايد ما ياخذ مشاهدات تقريباً، فينتظر.",
   "Subscribers": "المشتركين",
+  "Photos": "الصور", "photo posts for your approval": "بوستات الصور اللي تنتظر موافقتك",
   "Videos": "الفيديوهات",
   "All-time views": "كل المشاهدات",
   "Fan funding: 500 subscribers + 3M Shorts views in 90 days. Ads: 1,000 subscribers + 10M Shorts views in 90 days.": "دعم المعجبين: 500 مشترك + 3 مليون مشاهدة شورتس في 90 يوم. الإعلانات: 1,000 مشترك + 10 مليون مشاهدة شورتس في 90 يوم.",

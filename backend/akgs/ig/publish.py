@@ -175,6 +175,8 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
     if usage.get("quota_usage", 0) >= (usage.get("config") or {}).get("quota_total", 50):
         item.error = "Instagram 24h publishing quota reached"
         return {"blocked": [item.error]}
+    if asset.kind == "photo":
+        return _publish_photos(db, item, client, acct, sleep)
     if item.trial:
         return _publish_trial(db, item, asset, upload_path, client, acct, sleep)
     data = {"media_type": "REELS", "upload_type": "resumable", "caption": item.caption, "share_to_feed": "true"}
@@ -247,6 +249,65 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
     return {"published": item.published_ig_media_id}
 
 
+def _later(db: Session, item: PublishItem, e: Exception) -> dict:
+    if utcnow() - (item.scheduled_for or utcnow()) > timedelta(hours=6):
+        raise GraphError(str(e)[:300], kind="error") from e
+    from ..jobs.core import enqueue
+    item.status, item.error = "pending", f"waiting for the link: {e}"[:300]
+    at = utcnow() + timedelta(minutes=20)
+    enqueue(db, "publish_execute", {}, priority=6, dedupe_key=f"publish_execute:retry:{item.id}:{at:%H%M}", run_after=at, trigger="schedule")
+    return {"blocked": [item.error]}
+
+
+def _publish_photos(db: Session, item: PublishItem, client: GraphClient, acct, sleep) -> dict:
+    """The pictures he approved as one post. Instagram fetches them from a short-lived public address: Meta has no upload for pictures."""
+    from ..studio import photos
+    from . import onelink
+    files = photos.chosen(item)
+    if not files or not all(f.is_file() for f in files):
+        item.status, item.error = "failed", "the approved pictures are not available"
+        return {"failed": item.error}
+    item.status, me = "uploading", f"{acct.ig_user_id}/media"
+    db.commit()                                                    # no write lock while the tunnel starts
+    try:
+        _set_progress(item.id, 5, "preparing the pictures · نجهز الصور")
+        with onelink.public(files[0], more=tuple(files[1:])) as url:
+            one, ids = len(files) == 1, []
+            for i in range(len(files)):
+                c = client.post(me, image_url=onelink.beside(url, i), **({"caption": item.caption} if one else {"is_carousel_item": "true"}))
+                _wait_container(client, str(c["id"]), timeout_s=300, sleep=sleep)
+                ids.append(str(c["id"]))
+                _set_progress(item.id, 20 + int(60 * len(ids) / len(files)), f"sending the pictures · نرفع الصور ({len(ids)}/{len(files)})")
+        item.container_id = ids[0] if one else str(client.post(me, media_type="CAROUSEL", children=",".join(ids), caption=item.caption)["id"])
+        item.status = "processing"
+        db.commit()
+        _wait_container(client, item.container_id, timeout_s=300, sleep=sleep)
+        _set_progress(item.id, 95, "publishing · ننشر")
+        try:
+            pub = client.post(f"{acct.ig_user_id}/media_publish", creation_id=item.container_id)
+        except GraphError as e:
+            if e.kind in ("network", "transient"):                 # it may be up although the answer was lost: he looks before it is ever sent again
+                try:
+                    up = client.get(item.container_id, fields="status_code").get("status_code") == "PUBLISHED"
+                except GraphError:
+                    up = None
+                if up is not False:
+                    raise GraphError("Instagram did not confirm the post. Look at your profile before approving it again · شوف حسابك قبل توافق عليه مرة ثانية", kind="error") from e
+            raise
+    except onelink.NoLink as e:
+        return _later(db, item, e)
+    except (RuntimeError, OSError) as e:
+        raise GraphError(str(e)[:300], kind="error") from e
+    finally:
+        PROGRESS.pop(item.id, None)
+    item.published_ig_media_id, item.status, item.error = str(pub.get("id")), "published", None
+    db.commit()
+    activity.log(db, "publishing_strategist", "Photo post published", "ok", source="instagram_graph_api", external_write=True,
+                 evidence={"ig_media_id": item.published_ig_media_id, "pictures": len(files)})
+    activity.notify(db, "published", "Photo post published · نزل بوست الصور", item.caption.split("\n")[0][:100], level="info", ref={"publish_item": item.id})
+    return {"published": item.published_ig_media_id, "pictures": len(files)}
+
+
 def _publish_trial(db: Session, item: PublishItem, asset: LocalAsset, path: Path, client: GraphClient, acct, sleep) -> dict:
     """Instagram fetches the one file from a short-lived public address (ig/onelink.py). Collab partners are not possible on trials."""
     from ..config import get_config
@@ -270,13 +331,7 @@ def _publish_trial(db: Session, item: PublishItem, asset: LocalAsset, path: Path
             _wait_container(client, item.container_id, sleep=sleep)
         pub = client.post(f"{acct.ig_user_id}/media_publish", creation_id=item.container_id)
     except onelink.NoLink as e:                                    # the free service is busy: nothing was sent, so try again later
-        if utcnow() - (item.scheduled_for or utcnow()) > timedelta(hours=6):
-            raise GraphError(str(e)[:300], kind="error") from e
-        from ..jobs.core import enqueue
-        item.status, item.error = "pending", f"waiting for the link: {e}"[:300]
-        at = utcnow() + timedelta(minutes=20)
-        enqueue(db, "publish_execute", {}, priority=6, dedupe_key=f"publish_execute:retry:{item.id}:{at:%H%M}", run_after=at, trigger="schedule")
-        return {"blocked": [item.error]}
+        return _later(db, item, e)
     except (RuntimeError, OSError) as e:
         raise GraphError(str(e)[:300], kind="error") from e
     finally:

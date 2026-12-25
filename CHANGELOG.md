@@ -1,5 +1,9 @@
 # Changelog
 
+## Photos page (25 Dec 2026)
+- A page only for photo posts. A folder with a `post.json` in Movies/AK Studio/Photos becomes a post that waits for him: he swipes through the pictures, changes their order, removes some, edits the caption and the time, and approves or rejects with a note. The pictures are copied, so the ones he approved are the ones that go up; his folders are only read.
+- An approved post goes up as an ordinary approved item, 19:00 on the first day with nothing else (or his own time). Instagram fetches the pictures from the short-lived link that Trial Reels use; it now serves the pictures of one post. If Instagram's answer is lost after the last step, nothing is sent again by itself.
+
 ## More tags by the kind of car, Collab invites that arrive (25 Dec 2026)
 - Tags: the maker, its Gulf and Bahrain accounts, the big pages and the owners' groups of that car, up to Instagram's 20. An account that allows no tags is left out instead of stopping the upload.
 - Tags, up to 5 Collab partners and the place can change on a Reel he already approved (`POST /api/studio/daily/{id}/people`); it approves nothing. Those partners are invited from Instagram itself after the upload, because an invite named by an app is listed as pending without telling the person.
