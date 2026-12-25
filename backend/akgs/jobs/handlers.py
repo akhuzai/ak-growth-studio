@@ -253,6 +253,19 @@ def h_crosspost_upload(ctx: JobContext):
         raise Retry(str(e), delay_s=e.delay_s) from e
 
 
+@handler("crosspost_own")
+def h_crosspost_own(ctx: JobContext):
+    """One of his own finished long videos, as the file is (crosspost/own.py)."""
+    from ..crosspost import core as xp
+    from ..crosspost import own
+    try:
+        xp.gate(ctx.db, "youtube", manual=True)
+    except xp.Gate as e:
+        raise Blocked(str(e), until_s=1800) from e
+    ctx.require("publish_approved", owner_approved=True)
+    return own.upload(ctx.db, str(ctx.payload.get("name") or ""))
+
+
 @handler("crosspost_compile")
 def h_crosspost_compile(ctx: JobContext):
     """One long themed YouTube video from the owner's own Reels (watch hours; crosspost/compile.py). Runs when he
@@ -894,6 +907,13 @@ def h_studio_daily(ctx: JobContext):
     if r.get("made") and len(daily.waiting()) < daily.KEEP:       # he rejected or approved some meanwhile: go on until the week is full
         enqueue(ctx.db, "studio_daily", {}, priority=4, dedupe_key=f"studio_daily:more:{ctx.job_id}", trigger="event")
     return r
+
+
+@handler("studio_plate")
+def h_studio_plate(ctx: JobContext):
+    """The owner's button: hide the number plate in one video that waits for his approval."""
+    from ..studio import plate
+    return plate.run(ctx.db, str((ctx.payload or {}).get("rid") or ""))
 
 
 @handler("studio_trials")

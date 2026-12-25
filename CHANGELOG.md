@@ -1,5 +1,9 @@
 # Changelog
 
+## Hide the number plate, his own long videos to YouTube (25 Dec 2026)
+- A button above Approve hides the car's number plate in the whole video: a sharp box of the plate's own size, filled from the plate's colours, that moves with the car on every picture. The size is measured per video and per shot. One press brings the plate back; seconds in which no plate was found are named. Approve waits until it is done.
+- A finished long video that waits in Movies/AK Studio/YouTube goes up as it is (8K stays 8K). A file that is still being exported or cut short is refused by its size, its age and its own structure. One file goes up once; an upload that broke off is not repeated until somebody has looked at the channel.
+
 ## A refused upload goes through a link (25 Dec 2026)
 - Instagram's upload host answers "Request processing failed" to good videos (23 Dec once, 25 Dec three times; other projects report the same). The app then lets Instagram fetch the file from the short-lived link that Trial Reels use; if it cannot use the large copy, a 1080 one is sent. The Reel is posted only once, at the end.
 - A failed Reel that went up through the queue leaves the approvals page by itself.

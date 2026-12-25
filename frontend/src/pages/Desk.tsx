@@ -5,7 +5,7 @@ import { ProposalCard } from "../components/Proposal";
 import { Loading } from "../components/ui";
 import { useI18n } from "../i18n";
 
-const file = (id: string) => `/api/studio/recuts/${id}/file`;
+const file = (id: string, plate?: any) => `/api/studio/recuts/${id}/file${plate?.state === "done" ? `?v=${encodeURIComponent(plate.at)}` : ""}`;
 const BH = "Asia/Bahrain";
 const names = (xs: any[]): string[] => (xs || []).map((x) => x.username);
 
@@ -38,6 +38,34 @@ function People({ label, value, onChange, max }: { label: string; value: string[
   );
 }
 
+/** Hide the number plate all through the video, before he decides. The buttons below wait until it is done. */
+function Plate({ p, s, busy, onHide, onUndo }: { p: any; s: (ar: string, en: string) => string; busy: boolean; onHide: () => void; onUndo: () => void }) {
+  const st = p?.state;
+  const clock = (x: number) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, "0")}`;
+  if (st === "queued" || st === "working") return (
+    <div className="mt-7 w-full max-w-[430px]" role="status">
+      <div className="flex items-baseline justify-between text-[14px]"><span>{s("نغطي اللوحة، انتظر شوي", "Hiding the plate, one moment")}</span><b className="num">{p.pct || 0}%</b></div>
+      <div className="mt-2 h-[8px] overflow-hidden rounded-full bg-surface2"><div className="heat h-full rounded-full transition-[width] duration-700" style={{ width: `${Math.max(3, p.pct || 0)}%` }} /></div>
+    </div>
+  );
+  if (st === "done") return (
+    <div className="mt-7 w-full max-w-[430px]">
+      <div className="flex min-h-[52px] items-center justify-between gap-3 rounded-[18px] bg-ok/12 px-4 text-[15px] text-ok">
+        <span>{s("اللوحة مغطاة", "The plate is hidden")}</span>
+        <button disabled={busy} onClick={onUndo} className="h-11 rounded-full px-2 text-[14px] text-fg underline underline-offset-4 disabled:opacity-60">{s("رجّع اللوحة", "Show the plate")}</button>
+      </div>
+      {!!p.open?.length && <p className="mt-2 text-[13px] text-muted">{s("ما لقيت لوحة في هالثواني، شوفها: ", "No plate was found in these seconds, have a look: ")}<bdi className="num">{p.open.slice(0, 5).map(([a, b]: number[]) => `${clock(a)}-${clock(b)}`).join(", ")}</bdi></p>}
+    </div>
+  );
+  return (
+    <div className="mt-7 w-full max-w-[430px]">
+      <button disabled={busy} onClick={onHide} className="h-[52px] w-full rounded-[18px] bg-surface2 text-[16px] font-semibold hover:brightness-110 disabled:opacity-60">{s("غطّ لوحة السيارة", "Hide the number plate")}</button>
+      {st === "none" && <p className="mt-2 text-[13px] text-warn">{s("ما لقيت لوحة سيارة في هالفيديو.", "No number plate was found in this video.")}</p>}
+      {st === "failed" && <p className="mt-2 text-[13px] text-bad" dir="auto">{s("ما ضبطت. جرب مرة ثانية.", "It did not work. Try again.")} {p.why}</p>}
+    </div>
+  );
+}
+
 /** One question on the page: does today's video go on Instagram, with these words and these people?
     His footage fills it. YouTube runs by itself underneath. */
 export default function Desk() {
@@ -51,6 +79,7 @@ export default function Desk() {
   const [arm, setArm] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState(false);
+  const s = (ar: string, en: string) => (lang === "ar" ? ar : en);
   const [cap, setCap] = useState("");
   const [collab, setCollab] = useState<string[]>([]);
   const [tags, setTags] = useState<string[]>([]);
@@ -59,6 +88,8 @@ export default function Desk() {
   const list: any[] = [...daily, ...(data?.waiting || [])];
   const cur = list.find((s) => s.id === sel) || list[0];
   const ig = cur?.target === "instagram";
+  const working = ["queued", "working"].includes(cur?.plate?.state);
+  useEffect(() => { if (!working) return; const i = setInterval(reload, 3000); return () => clearInterval(i); }, [working, reload]);
   // each field follows the server (new Collab names arrive while the page is open) until he changes that field himself
   const mine = useRef<Record<string, boolean>>({});
   useEffect(() => { setArm(null); setErr(null); mine.current = {}; }, [cur?.id]);
@@ -110,7 +141,7 @@ export default function Desk() {
     <div className="mx-auto w-full max-w-[1180px] px-4 pb-10 pt-1 md:px-7">
       {cur ? (
         <section className="grid items-start gap-6 md:grid-cols-[minmax(0,min(40vw,calc((100vh-110px)*9/16)))_minmax(0,1fr)] md:gap-12">
-          <video key={cur.id} src={file(cur.id)} controls autoPlay muted loop playsInline
+          <video key={`${cur.id}${cur.plate?.state === "done"}`} src={file(cur.id, cur.plate)} controls autoPlay muted loop playsInline
             className="mx-auto aspect-[9/16] max-h-[56vh] w-auto max-w-full rounded-[26px] bg-black md:sticky md:top-0 md:max-h-none md:w-full" />
           <div className="min-w-0 md:pt-4">
             <h1 className="text-[24px] font-semibold tracking-[-0.02em] md:text-[34px]">{ig ? t("Today's Reel") : t("New video for YouTube")}</h1>
@@ -122,12 +153,13 @@ export default function Desk() {
               <div className="mt-5 space-y-5">
                 <textarea ref={words} dir="ltr" value={cap} onChange={(e) => { mine.current.cap = true; setCap(e.target.value); }} aria-label={t("Caption")} rows={8}
                   className="!rounded-[18px] !border-transparent !bg-surface !p-4 !text-[14.5px] leading-[1.7]" />
-                <People label={t("Collab invites")} value={collab} onChange={(v) => { mine.current.collab = true; setCollab(v); }} max={3} />
+                <People label={t("Collab invites")} value={collab} onChange={(v) => { mine.current.collab = true; setCollab(v); }} max={5} />
                 <People label={t("Tagged in the video")} value={tags} onChange={(v) => { mine.current.tags = true; setTags(v); }} max={20} />
               </div>
             ) : <p className="mt-5 text-[20px] font-medium"><bdi>{cur.title}</bdi></p>}
-            <div className="mt-7 flex w-full max-w-[430px] gap-3">
-              <button disabled={busy} onClick={approve} className="approve h-[60px] flex-[2] rounded-[20px] text-[19px] font-bold disabled:opacity-60">{t("Approve")}</button>
+            <Plate p={cur.plate} s={s} busy={busy} onHide={() => call(`recuts/${cur.id}/plate`, {})} onUndo={() => call(`recuts/${cur.id}/plate/undo`, {})} />
+            <div className="mt-4 flex w-full max-w-[430px] gap-3">
+              <button disabled={busy || working} onClick={approve} className="approve h-[60px] flex-[2] rounded-[20px] text-[19px] font-bold disabled:opacity-60">{t("Approve")}</button>
               <button disabled={busy} onClick={() => { setNote(false); setArm(arm === cur.id ? null : cur.id); }} aria-expanded={arm === cur.id}
                 className="h-[60px] flex-1 rounded-[20px] bg-bad/15 text-[17px] font-bold text-bad hover:bg-bad/25 disabled:opacity-60">{t("Reject")}</button>
             </div>

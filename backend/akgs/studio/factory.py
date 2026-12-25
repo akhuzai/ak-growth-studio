@@ -108,6 +108,9 @@ def approve(db: Session, rid: str) -> dict:
     side = recut.load(rid)
     if side.get("status") == "published" or side.get("approved_at"):
         return side
+    from .plate import busy
+    if busy(side):
+        raise ValueError("the number plate is still being hidden")
     if side.get("status") != "ready":
         raise ValueError("only an edit that passed every check can be approved")
     side.update(approved_at=utcnow().isoformat(timespec="microseconds"), tries=0, error=None)

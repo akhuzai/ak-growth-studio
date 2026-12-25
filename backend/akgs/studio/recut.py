@@ -378,6 +378,7 @@ def discard(rid: str) -> dict:
         raise ValueError("take this video back first")
     side["status"] = "discarded"
     Path(side["file"]).unlink(missing_ok=True)
+    Path(side["file"]).with_suffix(".plain.mp4").unlink(missing_ok=True)      # the same video with its number plate (studio/plate.py)
     return save(side)
 
 
@@ -406,11 +407,11 @@ def auto_due(db: Session) -> list[dict]:
     if not settings.get(db, K_AUTO):
         return []
     room = max(0, int(settings.get(db, K_PER_DAY) or 0)) - published_today()
-    from . import rescue
+    from . import plate, rescue
     # his standing approval (2026-12-22, in chat): YouTube takes everything by itself; Instagram videos never pass here
     ready = sorted((s for s in all_recuts() if s.get("status") == "ready" and s.get("target") != "instagram"
                     and s.get("series") not in SERIES              # stitched from short pieces: only when he presses it himself (22 Dec 2026)
-                    and not PROMO.search(s.get("title") or "") and not rescue.outdated(db, s)), key=lambda s: (s.get("series") != "edit", -(s.get("estimate") or 0)))
+                    and not PROMO.search(s.get("title") or "") and not plate.busy(s) and not rescue.outdated(db, s)), key=lambda s: (s.get("series") != "edit", -(s.get("estimate") or 0)))
     return ready[:max(0, room)]
 
 

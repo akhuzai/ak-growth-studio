@@ -248,6 +248,33 @@ def youtube_compilation(body: CompileBody, db: Session = Depends(get_db)):
     return {"queued": True, "run": run, "theme": theme or "next", "job_id": j.id}
 
 
+class OwnBody(BaseModel):
+    name: str
+    size: int                     # bytes of the finished file: a copy that is not whole is refused
+    title: str
+    description: str = ""
+    tags: list[str] = []
+    again: bool = False           # an upload that broke off: the channel was looked at and it is not there
+
+
+@router.get("/youtube/own")
+def youtube_own(db: Session = Depends(get_db)):
+    from ..crosspost import own
+    return {"folder": str(own.folder()), "videos": own.rows(db)}
+
+
+@router.post("/youtube/own")
+def youtube_own_add(body: OwnBody, db: Session = Depends(get_db)):
+    """One of his own long videos, waiting in AK Studio/YouTube, goes up as it is."""
+    from ..crosspost import own
+    if not xp.connected(db, "youtube"):
+        raise HTTPException(400, "Connect YouTube first")
+    try:
+        return own.ask(db, body.name, body.size, body.title, body.description, body.tags, body.again)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @router.get("/youtube/long")
 def youtube_long(theme: str | None = None, db: Session = Depends(get_db)):
     """Long-video factory: schedule, next slot, next theme preview (clips + estimated length), history."""

@@ -258,7 +258,7 @@ def _line_todo(db: Session) -> list[dict]:
     """Finished videos from his album that are still smaller than their original, the next to go up first."""
     soon = (utcnow() + timedelta(minutes=45)).isoformat()
     return sorted((s for s in sides("ready") if s.get("album_id") and not s.get("trial") and not (s.get("difference") or {}).get("original_file")
-                   and not s.get("full_failed") and (s.get("goes_up_at") or "9") > soon), key=lambda s: s.get("goes_up_at") or "9")
+                   and not s.get("full_failed") and not s.get("plate") and (s.get("goes_up_at") or "9") > soon), key=lambda s: s.get("goes_up_at") or "9")
 
 
 def full_line(db: Session, *, seconds: float = 1500) -> dict | None:
@@ -570,6 +570,9 @@ def approve(db: Session, rid: str, *, caption: str, collaborators: list[str], us
         raise ValueError("this is not a daily Reel")
     if side.get("trial"):
         raise ValueError("this video is in a Trial test")
+    from .plate import busy
+    if busy(side):
+        raise ValueError("the number plate is still being hidden")
     if side.get("status") != "ready" or side.get("approved_at"):
         raise ValueError("this video is already approved" if side.get("approved_at") else "this video is not ready")
     text = caption.strip()
