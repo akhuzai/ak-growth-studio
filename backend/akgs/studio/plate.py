@@ -24,7 +24,7 @@ WORK = 720                      # width the video is measured at
 SEED_EVERY = 6
 LOOK_EVERY = 2                  # the fast detector, close to the plate; the car's movement carries it over the pictures between
 FINE_EVERY = 6                  # the slower, more exact detector
-EDGE = .02                      # his words, 25 Dec 2026: a sharp box exactly as large as the plate, no soft edge, no shadow. This much of its width is only for safety
+EDGE = .012                     # his words, 25 Dec 2026: a sharp box exactly as large as the plate, no soft edge, no shadow. This much of its width is only for safety
 MORE = 2                        # besides the main plate: its other half behind a bag, a car ahead
 LOST = .45                      # position not known better than this many plate widths: not claimed to be covered
 
@@ -391,26 +391,101 @@ def _follow(src: Path, size: tuple[int, int], s: float, detect: Detector, guess:
             cy, sy = solve(step[:, 1], unit, at, oy, sure / (.035 * typical[at]), 1., n)
             c = np.stack([cx, cy], 1)
         bw = np.exp(lw)
-    # its exact size: from the finds that show all of it, freed from the tilt (a find is an upright box around a tilted plate)
+    # its exact size, measured in this video and in each shot of it: every car has another plate (long, square, small). From the finds that show all of
+    # it, freed from the tilt (a find is an upright box around a tilted plate).
     fw, fh, t = (o[:, 3] - o[:, 1]) / bw[at], (o[:, 4] - o[:, 2]) / bw[at], np.abs(ang[at])
     full = ~short & (trust > .3) & (np.abs(ox - cx[at]) < .3 * bw[at])
-    pick = full & (o[:, 5] > .6) if (full & (o[:, 5] > .6)).sum() >= 8 else full
-    if pick.sum() < 3:
-        pick = np.ones(len(o), bool)
-    pw = float(np.median((fw * np.cos(t) - fh * np.sin(t))[pick] / np.cos(2 * t[pick])))
-    ph = float(np.median((fh * np.cos(t) - fw * np.sin(t))[pick] / np.cos(2 * t[pick])))
-    if pick.sum() >= 8 and pw < .8 * (reach[1] - reach[0]):      # most finds are the same part of it: then its length is what the widest sure finds show
-        pw, mid = reach[1] - reach[0], (reach[0] + reach[1]) / 2
-    else:
-        mid = float(np.median(((ox - cx[at]) / bw[at])[pick]))
-    ph, midy = min(max(ph, .12 * pw), .62 * pw), float(np.median(((oy - cy[at]) / bw[at])[pick]))
-    mx, my = mid * bw, midy * bw
+    dw, dh = (fw * np.cos(t) - fh * np.sin(t)) / np.cos(2 * t), (fh * np.cos(t) - fw * np.sin(t)) / np.cos(2 * t)
+
+    def size_of(m: np.ndarray) -> tuple[float, float, float, float]:
+        pick = m & (o[:, 5] > .6) if (m & (o[:, 5] > .6)).sum() >= 8 else m
+        if pick.sum() < 3:
+            pick = np.ones(len(o), bool)
+        pw, mid = float(np.median(dw[pick])), float(np.median(((ox - cx[at]) / bw[at])[pick]))
+        if pick.sum() >= 8 and pw < .8 * (reach[1] - reach[0]):  # most finds are the same part of it: then its length is what the widest sure finds show
+            pw, mid = reach[1] - reach[0], (reach[0] + reach[1]) / 2
+        return pw, min(max(float(np.median(dh[pick])), .12 * pw), .75 * pw), mid, float(np.median(((oy - cy[at]) / bw[at])[pick]))
+    whole = size_of(full)
+    g = np.tile(np.float64(whole), (n, 1))                       # width, height, and how far its middle is from the line, in units of bw
+    shots = [(lo, hi) for lo, hi in zip([0, *cuts], [*cuts, n]) if hi > lo]
+    for lo, hi in shots:
+        m = full & (at >= lo) & (at < hi)
+        if m.sum() >= 12:
+            g[lo:hi] = size_of(m)
+    mx, my = g[:, 2] * bw, g[:, 3] * bw
     X, Y = cx + mx * np.cos(ang) - my * np.sin(ang), cy + mx * np.sin(ang) + my * np.cos(ang)
-    extra = np.clip(np.stack([sx, sy], 1) / bw[:, None] - .03, 0, .2)      # only where the place is less sure
-    box = np.stack([X, Y, (pw * (1 + 2 * EDGE) + 2 * extra[:, 0]) * bw, (ph + 2 * EDGE * pw + 2 * extra[:, 1]) * bw, np.degrees(ang)], 1)
+    box = np.stack([X, Y, g[:, 0] * bw, g[:, 1] * bw, np.degrees(ang)], 1)
+    known = ~lost & (np.maximum(sx, sy) < .06 * bw)
+    box = _to_the_edge(src, (w, h), box, known, shots)
+    extra = np.clip(np.stack([sx, sy], 1) - .03 * bw[:, None], 0, .2 * bw[:, None])      # only where the place is less sure
+    box[:, 2:4] += 2 * EDGE * box[:, 2:3] + 2 * extra
     box[lost] = np.nan
     box[:, :4] *= s
     return {"box": box, "cuts": cuts, "seen": len(set(at.tolist())) / n, "covered": float(np.mean(~lost)), "lost": np.flatnonzero(lost).tolist(), "frames": n, "again": attempt}
+
+
+def _to_the_edge(src: Path, size: tuple[int, int], box: np.ndarray, known: np.ndarray, shots: list[tuple[int, int]]) -> np.ndarray:
+    """The detector's box is a little loose. Many pictures of the plate, laid on each other, show its real border: the box is drawn to it, shot by shot."""
+    pw, ph, view = 260, 130, 1.36
+    want: dict[int, int] = {}
+    for i, (lo, hi) in enumerate(shots):
+        ks = np.flatnonzero(known[lo:hi]) + lo
+        if len(ks) >= 12:
+            want.update({int(k): i for k in ks[np.unique(np.linspace(0, len(ks) - 1, 60).astype(int))]})
+    if not want:
+        return box
+    pile: dict[int, list] = {}
+    last = max(want)
+    for k, im in enumerate(frames(src, size)):
+        if k in want:
+            cx, cy, bw, bh, a = box[k]
+            a = np.radians(a)
+            m = np.float64([[np.cos(a) * bw * view / pw, -np.sin(a) * bh * view / ph, 0], [np.sin(a) * bw * view / pw, np.cos(a) * bh * view / ph, 0]])
+            m[:, 2] = np.float64([cx, cy]) - m[:, :2] @ np.float64([(pw - 1) / 2, (ph - 1) / 2])
+            pile.setdefault(want[k], []).append(cv2.warpAffine(im, m, (pw, ph), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE))
+        if k >= last:
+            break
+    out = box.copy()
+    for i, p in pile.items():
+        mean = cv2.GaussianBlur(np.median(np.stack(p), axis=0).astype(np.float32), (3, 3), 0)
+        x0, x1, y0, y1 = _border(mean, view)
+        lo, hi = shots[i]
+        a = np.radians(box[lo:hi, 4])
+        ox, oy = (x0 + x1) / 2 * box[lo:hi, 2], (y0 + y1) / 2 * box[lo:hi, 3]
+        out[lo:hi, 0] += ox * np.cos(a) - oy * np.sin(a)
+        out[lo:hi, 1] += ox * np.sin(a) + oy * np.cos(a)
+        out[lo:hi, 2] *= x1 - x0
+        out[lo:hi, 3] *= y1 - y0
+    return out
+
+
+def _border(im: np.ndarray, view: float) -> tuple[float, float, float, float]:
+    """Left, right, top, bottom of the plate in the piled picture, as shares of the detector's box (-.5 .. .5 = that box). A side without a clear edge stays."""
+    h, w = im.shape[:2]
+    res = []
+    for flip, (n, inner, outer) in (((False, False), (w, .06, .05)), ((False, True), (w, .06, .05)), ((True, False), (h, .20, .08)), ((True, True), (h, .20, .08))):
+        up, end = flip
+        pic = im.transpose(1, 0, 2) if up else im                # the side looked for is now a column
+        pic = pic[:, ::-1] if end else pic
+        step = np.abs(np.gradient(pic, axis=1)).max(2)           # how sharply the colour changes along each row
+        across = pic.shape[0]
+        a, b = int(across * (.5 - .40 / view)), int(across * (.5 + .40 / view))
+        at = n * (.5 - .5 / view)                                # where the detector's side is
+        c0, c1 = max(1, int(at - outer * n / view)), int(at + inner * n / view) + 1
+        found = []
+        for part in np.array_split(np.arange(a, b), 5):          # a wide lens bends the plate: the outermost of five pieces counts
+            line = step[part].mean(0)
+            seen = line[c0:c1]
+            top = seen.max()
+            if top < 6 or top < 2.2 * np.median(step[part]):
+                continue
+            hit = np.flatnonzero(seen >= .6 * top)[0]            # the first strong edge from outside, not the frame around the number
+            while hit + 1 < len(seen) and seen[hit + 1] > seen[hit]:
+                hit += 1
+            found.append(c0 + hit)
+        side = -.5 if len(found) < 3 else (np.sort(found)[0] - n / 2) * view / n
+        res.append(min(max(side, -.62), -.28))
+    return res[0], -res[1], res[2], -res[3]
 
 
 # --------------------------------------------------------------------------- 4. the blur
