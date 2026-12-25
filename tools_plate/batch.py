@@ -20,8 +20,8 @@ for i in sys.argv[1].split(','):
     src=V%i; c=cv2.VideoCapture(src); size=(int(c.get(3)),int(c.get(4))); t=time.time()
     r=P.track(Path(src),size,det)
     if r is None: print(i,'NO PLATE','s',round(time.time()-t),flush=True); (HERE/f'{i}.none').touch(); continue
-    b=r['box']; np.save(HERE/f'{i}.npy',b); t=time.time()-t
-    if MODE=='track': print(i,'n',len(b),'cuts',r['cuts'],'seen %.2f cov %.4f lost %d'%(r['seen'],r['covered'],len(r['lost'])),r['lost'][:4],'s',round(t),flush=True); continue
+    b=r['box']; np.save(HERE/f'{i}.npy',b); [np.save(HERE/f'{i}_more{j}.npy',m) for j,m in enumerate(r['more'])]; t=time.time()-t
+    if MODE=='track': print(i,'n',len(b),'cuts',r['cuts'],'seen %.2f cov %.4f lost %d'%(r['seen'],r['covered'],len(r['lost'])),r['lost'][:4],'more',len(r['more']),'s',round(t),flush=True); continue
     n=len(b); cov=[]; left=[]; size_j=[]
     k=-1
     while True:
@@ -34,9 +34,9 @@ for i in sys.argv[1].split(','):
         for side in (3.2,5.0):
             for d in det.crop(im,x[0],x[1],side*w,1,.5):
                 if abs((d[0]+d[2])/2-x[0])<w and abs((d[1]+d[3])/2-x[1])<w and (d[2]-d[0])>.5*w: cov.append((inside(x,d),k))
-        P.hide(im,x)
+        P.hide(im,x); [P.hide(im,m[k]) for m in r['more']]
         for d in det.crop(im,x[0],x[1],3.6*w,1,.35):
             if (d[2]-d[0])>.4*w and abs((d[0]+d[2])/2-x[0])<w: left.append((round(d[4],2),k,round(inside(x,d),2)))
     cc=np.array([a for a,_ in cov]) if cov else np.array([1.]); low=sorted(cov)[:4]
     v=np.abs(np.diff(b[:,:2],axis=0)).max(1)/b[:-1,2]
-    print(i,'n',n,'cuts',r['cuts'],'seen %.2f cov %.3f lost %d'%(r['seen'],r['covered'],len(r['lost'])),'| judged',len(cov),'full %.3f'%np.mean(cc>.97),'low',[(round(a,2),k) for a,k in low],'| after',[l for l in left if l[2]<.9][:4],len(left),'| step %.2f'%np.nanmax(v),'s',round(t),flush=True)
+    print(i,'n',n,'cuts',r['cuts'],'seen %.2f cov %.3f lost %d'%(r['seen'],r['covered'],len(r['lost'])),'more',len(r['more']),'| judged',len(cov),'full %.3f'%np.mean(cc>.97),'low',[(round(a,2),k) for a,k in low],'| after',[l for l in left if l[2]<.9][:4],len(left),'| step %.2f'%np.nanmax(v),'s',round(t),flush=True)

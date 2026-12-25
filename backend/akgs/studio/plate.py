@@ -25,6 +25,7 @@ SEED_EVERY = 6
 LOOK_EVERY = 2                  # the fast detector, close to the plate; the car's movement carries it over the pictures between
 FINE_EVERY = 6                  # the slower, more exact detector
 GROW_X, GROW_Y = .09, .18       # the blur is this much larger than the plate, on each side
+MORE = 2                        # besides the main plate: its other half behind a bag, a car ahead
 LOST = .45                      # position not known better than this many plate widths: not claimed to be covered
 
 
@@ -86,7 +87,7 @@ def _tiles(w: int, h: int) -> list[tuple[int, int, int]]:
 
 def _sized(d: tuple, w: int) -> bool:
     bw, bh = d[2] - d[0], d[3] - d[1]
-    return bw > w * .018 and bh > 3 and 1.0 <= bw / bh <= 9
+    return bw > w * .018 and bh > 3 and 1.15 <= bw / bh <= 9
 
 
 def main_line(seeds: list[tuple], cuts: list[int], w: int) -> list[tuple]:
@@ -241,7 +242,8 @@ def solve(step: np.ndarray, doubt: np.ndarray, at: np.ndarray, seen: np.ndarray,
 
 
 def track(src: Path, size: tuple[int, int], detect: Detector, on: Callable[[float], None] | None = None) -> dict | None:
-    """{"box": (n, 5) cx, cy, w, h, angle for every picture in pixels of the video (NaN = no plate there), ...}, or None when no plate is found."""
+    """{"box": (n, 5) cx, cy, w, h, angle for every picture in pixels of the video (NaN = no plate there), "more": the same for another part or
+    another car's plate that is seen for long, ...}, or None when no plate is found."""
     W, H = size
     w = min(WORK, W)
     h = round(H * w / W / 2) * 2
@@ -262,7 +264,38 @@ def track(src: Path, size: tuple[int, int], detect: Detector, on: Callable[[floa
     line = main_line(seeds, cuts, w)
     if n < 3 or sum(p[4] for p in line) < 1.2 or len(line) < 3:
         return None
-    guess = _guess(line, cuts, n)
+    first = _follow(src, (w, h), W / w, detect, _guess(line, cuts, n), cuts, n, True, lambda x: on(.3 + .5 * x))
+    if first is None:
+        return None
+    first["more"] = []
+    left = seeds
+    for i in range(MORE):                                        # what the first line does not explain: the rest of a plate behind a strap or a bag, a car ahead
+        for b in [first["box"], *first["more"]]:
+            left = [p for p in left if not _within(b[int(p[0])] * w / W, p)]
+        line = main_line(left, cuts, w)
+        if len(line) < max(8, .12 * n / SEED_EVERY) or np.median([p[4] for p in line]) < .4:
+            break
+        g = _guess(line, cuts, n)
+        k = np.arange(n)
+        g[(k < line[0][0] - SEED_EVERY) | (k > line[-1][0] + SEED_EVERY)] = np.nan
+        far = np.min(np.abs(k[:, None] - np.array([p[0] for p in line])[None]), axis=1)
+        g[far > 24] = np.nan
+        more = _follow(src, (w, h), W / w, detect, g, cuts, n, False, lambda x, i=i: on(.8 + .1 * (i + x)))
+        if more is None:
+            break
+        first["more"].append(more["box"])
+    on(1.)
+    return first
+
+
+def _within(box: np.ndarray, p: tuple) -> bool:
+    """Is this find (frame, cx, cy, width, ...) already under the blur?"""
+    return bool(np.isfinite(box).all() and abs(p[1] - box[0]) < box[2] / 2 + .2 * p[3] and abs(p[2] - box[1]) < box[3] / 2 + .3 * p[3])
+
+
+def _follow(src: Path, size: tuple[int, int], s: float, detect: Detector, guess: np.ndarray, cuts: list[int], n: int, main: bool, on: Callable[[float], None]) -> dict | None:
+    """One plate through the whole video, from a rough guess of where it is."""
+    w, h = size
     still = np.float64([[1, 0, 0], [0, 1, 0]])
     motion, doubt = np.tile(still, (n - 1, 1, 1)), np.full(n - 1, 60.)
     obs: list[tuple] = []
@@ -289,7 +322,7 @@ def track(src: Path, size: tuple[int, int], detect: Detector, on: Callable[[floa
                     if _sized(d, w) and .45 < dw / bw < 2.2 and abs((d[0] + d[2]) / 2 - cx) < 1.1 * bw and abs((d[1] + d[3]) / 2 - cy) < .8 * bw:
                         obs.append((k, *d[:4], d[4] * better))
             if k % 30 == 0:
-                on(.3 + .3 * (attempt + k / n))
+                on(min(1., (attempt + k / n) / 2))
         if len(obs) < 3:
             return None
         o = np.array(obs)
@@ -310,10 +343,10 @@ def track(src: Path, size: tuple[int, int], detect: Detector, on: Callable[[floa
         far = np.hypot(cx - guess[:, 0], cy - guess[:, 1]) / bw
         lost = ~np.isfinite(guess[:, 0]) | (np.maximum(sx, sy) > LOST * bw)
         off = ~lost & (np.nan_to_num(far) > .35)
-        if attempt == 2 or (attempt and not lost.any()) or not (off.any() or lost.any()):
+        if attempt == 2 or not (off.any() or (main and lost.any())) or (attempt and not (main and lost.any())):
             break
         guess = np.where(lost[:, None], np.nan, np.stack([cx, cy, bw], 1))
-        if lost.any():                                           # a shot of a few pictures, a jump in the edit: look at each of them with both detectors
+        if lost.any() and main:                                  # a shot of a few pictures, a jump in the edit: look at each of them with both detectors
             guess = _search(src, (w, h), detect, guess, lost, np.nanmedian(bw))
         todo = np.convolve(off | (lost & np.isfinite(guess[:, 0])), np.ones(7), "same") > 0
         if not todo.any():
@@ -350,13 +383,16 @@ def track(src: Path, size: tuple[int, int], detect: Detector, on: Callable[[floa
         bw = np.exp(lw)
     # the angle: from how the body turns, brought back slowly to level (his camera sits on the car, the plate is level most of the time)
     ang, _ = solve(turn, np.radians(.12) * doubt, np.arange(n), np.zeros(n), np.full(n, 1 / np.radians(12)), 1., n, rounds=1)
+    tall = (reach[3] - reach[2]) / (.62 * (reach[1] - reach[0]))
+    if tall > 1:                                                 # no plate is that tall: something else was mixed in
+        mid = (reach[2] + reach[3]) / 2
+        reach[2], reach[3] = mid + (reach[2] - mid) / tall, mid + (reach[3] - mid) / tall
     extra = np.clip(np.stack([sx, sy], 1) / bw[:, None], 0, .25)
     pw, ph = (reach[1] - reach[0]) * bw, (reach[3] - reach[2]) * bw
     mx, my = (reach[0] + reach[1]) / 2 * bw, (reach[2] + reach[3]) / 2 * bw
     X, Y = cx + mx * np.cos(ang) - my * np.sin(ang), cy + mx * np.sin(ang) + my * np.cos(ang)
     box = np.stack([X, Y, pw * (1 + 2 * GROW_X) + 2 * extra[:, 0] * bw, ph * (1 + 2 * GROW_Y) + 2 * extra[:, 1] * bw, np.degrees(ang)], 1)
     box[lost] = np.nan
-    s = W / w
     box[:, :4] *= s
     return {"box": box, "cuts": cuts, "seen": len(set(at.tolist())) / n, "covered": float(np.mean(~lost)), "lost": np.flatnonzero(lost).tolist(), "frames": n, "again": attempt}
 
@@ -390,7 +426,7 @@ def hide(im: np.ndarray, box: np.ndarray) -> None:
     roi[:] = (roi * (1 - m) + flat * m + .5).astype(np.uint8)
 
 
-def render(src: Path, out: Path, box: np.ndarray, probe: dict, on: Callable[[float], None] | None = None) -> None:
+def render(src: Path, out: Path, boxes: list[np.ndarray], probe: dict, on: Callable[[float], None] | None = None) -> None:
     """The same video, same size, same sound, with the plate blurred on every picture. The picture stays in the video's own colour form (no conversion)."""
     w, h, fps = int(probe["width"]), int(probe["height"]), float(probe.get("fps") or 30)
     rate = next((r for v, r in ((29.97, "30000/1001"), (59.94, "60000/1001"), (23.976, "24000/1001")) if abs(fps - v) < .01), f"{fps:g}")
@@ -400,14 +436,14 @@ def render(src: Path, out: Path, box: np.ndarray, probe: dict, on: Callable[[flo
     cmd = [ffmpeg_bin(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{w}x{h}", "-r", rate, "-i", "pipe:0", "-i", str(src),
            "-map", "0:v:0", "-map", "1:a:0?", "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p", *tags,
            "-c:a", "copy", "-movflags", "+faststart", str(out)]
-    log = out.with_suffix(".log")
+    log, total = out.with_suffix(".log"), len(boxes[0])
     with open(log, "wb") as err:
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err)
         n = 0
         try:
             for b in _pipe(src, w, h, "yuv420p", w * h * 3 // 2):
                 im = np.frombuffer(bytearray(b), np.uint8)
-                if n < len(box):
+                for box in boxes if n < total else ():
                     q, half = w * h // 4, box[n] * (.5, .5, .5, .5, 1)
                     hide(im[:w * h].reshape(h, w), box[n])
                     hide(im[w * h:w * h + q].reshape(h // 2, w // 2), half)
@@ -415,7 +451,7 @@ def render(src: Path, out: Path, box: np.ndarray, probe: dict, on: Callable[[flo
                 p.stdin.write(im.data)
                 n += 1
                 if on and n % 15 == 0:
-                    on(n / max(1, len(box)))
+                    on(n / max(1, total))
             p.stdin.close()
         except BrokenPipeError:
             pass
@@ -423,9 +459,9 @@ def render(src: Path, out: Path, box: np.ndarray, probe: dict, on: Callable[[flo
             code = p.wait()
     why = log.read_text(errors="ignore")[-300:]
     log.unlink(missing_ok=True)
-    if code != 0 or n != len(box):
+    if code != 0 or n != total:
         out.unlink(missing_ok=True)
-        raise RuntimeError(f"the video could not be written ({n} of {len(box)} pictures): {why}")
+        raise RuntimeError(f"the video could not be written ({n} of {total} pictures): {why}")
 
 
 # --------------------------------------------------------------------------- 5. the button on the approvals page
@@ -530,7 +566,7 @@ def run(db, rid: str) -> dict:
             _state(rid, state="none")
             activity.log(db, "editor", f"No number plate found: {side['title']}", "ok", source="opencv", evidence={"recut": rid})
             return {"plate": "none"}
-        render(src, tmp, r["box"], pr, lambda x: PROGRESS.__setitem__(rid, .7 + .29 * x))
+        render(src, tmp, [r["box"], *r["more"]], pr, lambda x: PROGRESS.__setitem__(rid, .7 + .29 * x))
         side = recut.load(rid)
         if side.get("status") != "ready" or side.get("approved_at"):
             return {"skipped": "this video does not wait any more"}

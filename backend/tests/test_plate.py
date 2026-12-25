@@ -82,7 +82,7 @@ def _shown(box, k):
 @pytest.mark.parametrize("blind", [lambda n: False, lambda n: n % 5 < 3])
 def test_the_plate_is_covered_on_every_picture(film, blind):
     r = plate.track(film, (W, H), Eye(blind))
-    assert r["frames"] == N and r["lost"] == [] and r["covered"] == 1
+    assert r["frames"] == N and r["lost"] == [] and r["covered"] == 1 and r["more"] == []
     out = [_shown(r["box"][k], k) for k in range(N)]
     assert max(out) < .06, [(k, round(o, 2)) for k, o in enumerate(out) if o > .06]
     assert np.median(r["box"][:, 2] / [_truth(k)[2] for k in range(N)]) < 1.6                 # it does not swallow the car
@@ -95,7 +95,7 @@ def test_no_plate_no_blur(film):
 def test_the_number_is_gone_and_the_rest_is_the_same(film, tmp_path):
     r = plate.track(film, (W, H), Eye())
     out, pr = tmp_path / "o.mp4", summarize_probe(ffprobe(film))
-    plate.render(film, out, r["box"], pr)
+    plate.render(film, out, [r["box"], *r["more"]], pr)
     q = summarize_probe(ffprobe(out))
     assert (q["width"], q["height"], q["fps"], q["has_audio"]) == (W, H, pr["fps"], True) and abs(q["duration"] - pr["duration"]) < .1
     a, b = list(plate.frames(film, (W, H))), list(plate.frames(out, (W, H)))
