@@ -81,3 +81,28 @@ def test_a_refusal_and_a_break(db, box):
     n, _ = _net()
     own.ask(db, "VID_1.mp4", size, "x", "", [], again=True)
     assert own.upload(db, "VID_1.mp4", transport=n.transport())["published"] == "abc123"
+
+
+def test_long_videos_take_no_place_and_his_own_press_goes_up(db, tmp_path):
+    from akgs.crosspost import core as xp
+
+    from .test_crosspost import _reel, _switch_on
+    _switch_on(db, tiktok_on=False)
+    _yt_connected(db)
+    for i in range(xp.YT_DAY_HARD):
+        xp.note_upload(db, f"v{i}")
+    assert not xp.upload_room(db, old=False)
+    own._save(db, "a.mp4", state="published", id="v0")
+    assert xp.upload_room(db, old=False)                                   # one of them was a long video
+    xp.note_upload(db, "short")
+    m = _reel(db, tmp_path, ig="m-press")
+    db.commit()
+    with pytest.raises(xp.Gate):
+        xp.upload(db, m.id, "youtube")
+    n, sent = _net()
+    try:
+        xp.upload(db, m.id, "youtube", force=True, transport=n.transport())
+    except xp.Gate:
+        pytest.fail("he pressed Post himself")
+    except Exception:  # noqa: BLE001 - the rest of the upload is tested in test_crosspost
+        pass

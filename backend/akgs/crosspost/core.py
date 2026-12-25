@@ -497,9 +497,11 @@ def note_upload(db: Session, video_id: str | None, now: datetime | None = None) 
 
 
 def recent_uploads(db: Session, now: datetime | None = None) -> list[datetime]:
-    """When each video of the last 24 h went up on the channel (this app's and his own), oldest first."""
-    from . import inventory
+    """When each video of the last 24 h went up on the channel (this app's and his own), oldest first.
+    His long videos (own.py) take no place from the Shorts."""
+    from . import inventory, own
     now = now or utcnow()
+    long_ones = {r.get("id") for r in own.rows(db).values()}
     got: dict[str, datetime] = {}
     for v in inventory.load(db).get("videos") or []:
         t = inventory.parse_ts(v.get("published_at"))
@@ -507,7 +509,7 @@ def recent_uploads(db: Session, now: datetime | None = None) -> list[datetime]:
             got[v.get("id")] = t
     for vid, at in settings.get(db, K_UPLOADS) or []:
         got.setdefault(vid, datetime.fromisoformat(at))
-    return sorted(t for t in got.values() if now - timedelta(hours=24) < t <= now)
+    return sorted(t for vid, t in got.items() if vid not in long_ones and now - timedelta(hours=24) < t <= now)
 
 
 def upload_room(db: Session, now: datetime | None = None, *, old: bool = True) -> bool:
@@ -625,7 +627,7 @@ def upload(db: Session, media_id: int, p: str, *, force: bool = False, client=No
             return found
         if st == "processing" or (st == "uploading" and not _stale(ps, STALE_UPLOAD_H)):
             return {"busy": st}
-    if p == "youtube" and not upload_room(db, old=False):
+    if p == "youtube" and not force and not upload_room(db, old=False):      # force: he asked for this one himself
         why = f"waiting: {YT_DAY_HARD} videos went up in the last 24 h, one more would get almost no views"
         set_ps(db, m, p, status="queued", note=why)
         raise Gate(why)
