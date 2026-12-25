@@ -5,7 +5,7 @@
 - Plate, real detector, 28 of his posted Reels: every picture covered (some of them with earlier versions). An independent look for a plate left uncovered on the newest version: 95 = 1.000, 105 = .984, 303 = .954, 1 = .909 (the lowest overlap in those four was .83, the box is fitted tighter than the detector's own box). Known weak: Reel 7 (drag car with a parachute bag) covers only half of the plate.
 - 2160x3840, 240 pictures (enlarged from a 720 Reel), through the real page and button: 55 s on 2 cores, all covered.
 - Completeness check on his real exports: 010 and 011 whole, 013 (still exporting) refused.
-- Not proven yet: a real upload of an 8K file.
+- Real uploads: five 8K files (1.1 to 4.3 GB) went to YouTube on 25-26 Dec, public, covers set.
 
 ## Photos page - 2026-12-25 (sandbox)
 - 433 tests, all passed, in two overlapping runs (the first was cut by its time limit at 368, the rest ran again). New: `tests/test_photos.py` (9): nothing queued before approval, exactly his pictures in his order, one picture, taken back, no link, a lost answer, free day, bad folders, the link serves only that post, the page from start to end. Meta and the public link are mocked: no real post was made.
