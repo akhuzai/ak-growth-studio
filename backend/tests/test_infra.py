@@ -124,41 +124,72 @@ def test_backup_restore_and_migration_roundtrip(cfg, db):
         backup.restore_backup(bad)
 
 
-def test_a_dropped_upload_is_sent_again_and_posted_once(db, connected, meta, cfg, tmp_path):
-    """25 Dec 2026: rupload answered 400 "Request processing failed" while the container said IN_PROGRESS."""
+def test_a_refused_upload_goes_through_the_link_and_is_posted_once(db, connected, meta, cfg, tmp_path, monkeypatch):
+    """25 Dec 2026: rupload answered 400 "Request processing failed" three times to a good file."""
+    import contextlib
+
     import httpx
 
-    from akgs.ig import publish
+    from akgs.ig import onelink, publish
+    from akgs.ig.account import active_account, client_for
     from akgs.ig.graph import GraphError
+    from akgs.media import delivery
     v = make_video(tmp_path / "ready.mp4", seconds=3)
     settings.set_(db, "autopilot.enabled", True)
     settings.set_(db, "publishing.mode", "approved_queue")
-    real, drops, waits = meta.handler, [2], []
+    links, bad, sent = [], [0], []
 
     def handler(request):
-        if request.url.host == "rupload.facebook.com" and drops[0] > 0:
-            drops[0] -= 1
+        if request.url.host == "rupload.facebook.com":
             request.read()
             return httpx.Response(400, json={"debug_info": {"retriable": False, "type": "ProcessingFailedError", "message": "Request processing failed"}})
-        return real(request)
+        if request.url.path.endswith("/container1") and bad[0] and links:
+            bad[0] -= 1
+            return httpx.Response(200, json={"status_code": "ERROR", "status": "Error: 2207076"})
+        r = meta.handler(request)
+        if request.url.path.endswith("/media") and request.method == "POST":
+            sent.append(meta.requests[-1][2])
+        return r
 
-    def item():
-        a = db.query(LocalAsset).filter(LocalAsset.path == str(v)).first() or LocalAsset(path=str(v), filename="ready.mp4", kind="video", ext=".mp4", size=v.stat().st_size, mtime=0, status="edit")
-        db.add(a)
-        db.flush()
-        i = PublishItem(asset_id=a.id, caption="Test", mode="approved_queue", approved_by_owner=True)
+    @contextlib.contextmanager
+    def link(p, *a, **k):
+        links.append(p.name)
+        yield "https://x.lhr.life/v.mp4"
+    monkeypatch.setattr(onelink, "public", link)
+    a = LocalAsset(path=str(v), filename="ready.mp4", kind="video", ext=".mp4", size=v.stat().st_size, mtime=0, status="edit")
+    db.add(a)
+    db.flush()
+
+    def go():
+        i = PublishItem(asset_id=a.id, caption="Test", mode="approved_queue", approved_by_owner=True, user_tags=["insta360"])
         db.add(i)
         db.commit()
-        return i
-    from akgs.ig.account import active_account, client_for
-    c = client_for(db, active_account(db))
-    c.http = httpx.Client(transport=httpx.MockTransport(handler))
-    assert publish.publish_item(db, item(), agent_actions={"publish_approved"}, client=c, sleep=waits.append).get("published")
-    assert waits == [45, 180] and len(meta.published) == 1 and drops[0] == 0
-    drops[0] = 9
-    with pytest.raises(GraphError, match="processing failed"):
-        publish.publish_item(db, item(), agent_actions={"publish_approved"}, client=c, sleep=lambda s: None)
-    assert drops[0] == 6 and len(meta.published) == 1
+        c = client_for(db, active_account(db))
+        c.http = httpx.Client(transport=httpx.MockTransport(handler))
+        return i, publish.publish_item(db, i, agent_actions={"publish_approved"}, client=c, sleep=lambda s: None)
+    i, r = go()
+    assert r.get("published") and len(meta.published) == 1 and links == ["ready.mp4"] and i.status == "published"
+    assert sent[-1]["video_url"] == "https://x.lhr.life/v.mp4" and "upload_type" not in sent[-1] and sent[-1]["caption"] == "Test" and "insta360" in sent[-1]["user_tags"]
+    # Instagram cannot use the large copy: a 1080 one
+    small, real = tmp_path / "small.mp4", delivery.ensure_api_ready
+    small.write_bytes(v.read_bytes())
+    monkeypatch.setattr(delivery, "ensure_api_ready", lambda p, d, name, *x, **k: (small, "smaller") if "1080" in name else real(p, d, name, *x, **k))
+    links.clear()
+    bad[0] = 1
+    assert go()[1].get("published") and links == ["ready.mp4", "small.mp4"] and len(meta.published) == 2
+    links.clear()
+    bad[0] = 9
+    with pytest.raises(GraphError, match="container ERROR"):
+        go()
+    assert len(links) == 2 and len(meta.published) == 2
+
+    @contextlib.contextmanager
+    def busy(*a, **k):
+        raise onelink.NoLink("busy")
+        yield
+    monkeypatch.setattr(onelink, "public", busy)
+    i, r = go()
+    assert "blocked" in r and i.status == "pending" and len(meta.published) == 2
 
 
 def test_publishing_modes(db, connected, meta, cfg, tmp_path):

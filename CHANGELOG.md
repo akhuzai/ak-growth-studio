@@ -1,7 +1,8 @@
 # Changelog
 
-## An upload Instagram drops is sent again (25 Dec 2026)
-- Instagram's upload host sometimes answers "Request processing failed" to a good video (23 and 25 Dec). The app now sends the file again by itself, up to 3 times, before anything is posted; it can never be posted twice.
+## A refused upload goes through a link (25 Dec 2026)
+- Instagram's upload host answers "Request processing failed" to good videos (23 Dec once, 25 Dec three times; other projects report the same). The app then lets Instagram fetch the file from the short-lived link that Trial Reels use; if it cannot use the large copy, a 1080 one is sent. The Reel is posted only once, at the end.
+- A failed Reel that went up through the queue leaves the approvals page by itself.
 - A Reel whose upload failed goes up right away when he approves it again, not at the end of the line, and keeps its 5 Collab names (4 or 5 names no longer block Approve).
 
 ## Photos page (25 Dec 2026)

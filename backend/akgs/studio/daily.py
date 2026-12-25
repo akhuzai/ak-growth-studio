@@ -655,11 +655,14 @@ def refresh(db: Session) -> None:
     """Bring the page in line with what the upload really did."""
     for s in sides("ready"):
         item = db.get(PublishItem, s.get("publish_item_id") or 0) if s.get("approved_at") else None
+        if item is None and s.get("error") and not s.get("trial"):          # its upload failed, then this very file went up through the queue
+            item = (db.query(PublishItem).join(LocalAsset, LocalAsset.id == PublishItem.asset_id)
+                    .filter(LocalAsset.path == str(s.get("file")), PublishItem.status == "published", PublishItem.trial.is_(False)).first())
         if item is None:
             continue
         if item.status == "published":
             m = db.query(Media).filter(Media.ig_media_id == item.published_ig_media_id).first()
-            s.update(status="published", published_at=utcnow().isoformat(timespec="seconds"), url=m.permalink if m else None)
+            s.update(status="published", published_at=utcnow().isoformat(timespec="seconds"), url=m.permalink if m else None, error=None)
             recut.save(s)
             if s.get("invite_by_hand"):
                 activity.notify(db, "collab_invites", "نزل الريل، باقي دعوات الكولاب واللوكيشن من الإنستغرام",

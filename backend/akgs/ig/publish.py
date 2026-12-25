@@ -134,10 +134,6 @@ def _container(db: Session, client: GraphClient, acct_id: str, data: dict) -> di
         return client.post(f"{acct_id}/media", **rest, **({"user_tags": json.dumps(ok)} if ok else {}))
 
 
-# Instagram's upload host sometimes answers "Request processing failed" to a good file (23 and 25 Dec 2026); the same file sent again went through.
-UPLOAD_AGAIN = (45, 180)
-
-
 def _send_file(db: Session, client: GraphClient, acct_id: str, item: PublishItem, data: dict, path: Path) -> None:
     """One attempt: a new container and the whole file into it. Nothing is posted here, and a container that got no file just expires."""
     c = _container(db, client, acct_id, data)
@@ -157,6 +153,43 @@ def _send_file(db: Session, client: GraphClient, acct_id: str, item: PublishItem
         if extra:
             e.args = (f"{e.args[0] if e.args else e} [{extra}]",)
         raise
+
+
+def _by_link(db: Session, client: GraphClient, acct_id: str, item: PublishItem, data: dict, path: Path, source: Path, sleep) -> None:
+    """Meta's upload host refuses good files with "Request processing failed" (23 and 25 Dec 2026, and in other projects since November).
+    Then Instagram fetches the same file from a short-lived public address, as for Trial Reels. If it cannot use the large copy, a 1080 one is sent.
+    Leaves a finished container; nothing is posted here."""
+    from ..config import get_config
+    from ..media import delivery
+    from . import onelink
+    rest = {k: v for k, v in data.items() if k != "upload_type"}
+    for last in (False, True):
+        item.status = "uploading"
+        db.commit()                                                # no write lock while the tunnel starts
+        _set_progress(item.id, 40, "sending the video through a link · نرسل الفيديو برابط")
+        try:
+            with onelink.public(path) as url:
+                item.container_id = str(_container(db, client, acct_id, {**rest, "video_url": url})["id"])
+                item.status = "processing"
+                db.commit()
+                _set_progress(item.id, 75, "Instagram is processing the video · إنستقرام يعالج الفيديو")
+                _wait_container(client, item.container_id, sleep=sleep)
+            return
+        except GraphError as e:
+            if last or not str(e).startswith("container ERROR"):
+                raise
+            activity.log(db, "publishing_strategist", "Instagram could not use the large copy; sending a 1080 one", "warn", source="instagram_graph_api",
+                         evidence={"publish_item": item.id, "reason": str(e)[:200]})
+            db.commit()
+            small, why = delivery.ensure_api_ready(source, get_config().sub("previews"), f"instagram_1080_{item.id}",
+                                                   lambda pct, step: _set_progress(item.id, 1 + int(pct * 0.35), step))
+            if why is None:
+                raise                                              # it was not larger than that: another copy changes nothing
+            path = small
+        except (RuntimeError, OSError) as e:
+            if isinstance(e, onelink.NoLink):
+                raise
+            raise GraphError(str(e)[:300], kind="error") from e
 
 
 def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], client: GraphClient | None = None,
@@ -217,6 +250,7 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
         data["user_tags"] = json.dumps([{"username": u.lstrip("@")} for u in item.user_tags][:20])
     item.status = "uploading"
     db.flush()
+    from . import onelink
     try:
         from ..config import get_config
         from ..media import delivery
@@ -232,25 +266,23 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
                          source="ffmpeg", evidence={"asset": asset.filename, "reason": why,
                                                     "note": "the original file is untouched"})
         _set_progress(item.id, 20, "preparing the upload · نجهز الرفع")
-        for wait in (*UPLOAD_AGAIN, None):
-            try:
-                _send_file(db, client, acct.ig_user_id, item, data, upload_path)
-                break
-            except GraphError as e:
-                if wait is None or e.status != 400 or "processing failed" not in str(e).lower():
-                    raise
-                activity.log(db, "publishing_strategist", "Instagram dropped the upload; sending the file again", "warn", source="instagram_graph_api",
-                             evidence={"publish_item": item.id, "again_in_s": wait, "reason": str(e)[:200]})
-                db.commit()                                        # no write lock while waiting
-                _set_progress(item.id, 20, "Instagram dropped the upload, trying again · الإنستغرام قطع الرفع، نعيد")
-                sleep(wait)
-        item.status = "processing"
-        db.flush()
-        _set_progress(item.id, 75, "Instagram is processing the video · إنستقرام يعالج الفيديو")
-        _wait_container(client, item.container_id, sleep=sleep, on_tick=lambda t: _set_progress(
-            item.id, 75 + int(min(t, 300) / 300 * 19), "Instagram is processing the video · إنستقرام يعالج الفيديو"))
+        try:
+            _send_file(db, client, acct.ig_user_id, item, data, upload_path)
+            item.status = "processing"
+            db.flush()
+            _set_progress(item.id, 75, "Instagram is processing the video · إنستقرام يعالج الفيديو")
+            _wait_container(client, item.container_id, sleep=sleep, on_tick=lambda t: _set_progress(
+                item.id, 75 + int(min(t, 300) / 300 * 19), "Instagram is processing the video · إنستقرام يعالج الفيديو"))
+        except GraphError as e:
+            if e.status != 400 or "processing failed" not in str(e).lower():
+                raise
+            activity.log(db, "publishing_strategist", "Instagram refused the direct upload; it fetches the file from a link instead", "warn",
+                         source="instagram_graph_api", evidence={"publish_item": item.id, "reason": str(e)[:200]})
+            _by_link(db, client, acct.ig_user_id, item, data, upload_path, Path(asset.path) if not item.preview_id else upload_path, sleep)
         _set_progress(item.id, 95, "publishing · ننشر")
         pub = client.post(f"{acct.ig_user_id}/media_publish", creation_id=item.container_id)
+    except onelink.NoLink as e:
+        return _later(db, item, e)
     finally:
         PROGRESS.pop(item.id, None)
     item.published_ig_media_id = str(pub.get("id"))

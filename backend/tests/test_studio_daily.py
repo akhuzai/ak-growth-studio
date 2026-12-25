@@ -130,6 +130,19 @@ def test_a_dropped_upload_approved_again_goes_up_now_with_all_five(db, made):
         daily.approve(db, s["id"], caption="x", collaborators=five, user_tags=[])
 
 
+def test_a_failed_reel_posted_through_the_queue_stops_waiting(db, made):
+    _m, s, _c = made
+    a = daily.approve(db, s["id"], caption="x", collaborators=[], user_tags=[])
+    it = db.get(PublishItem, a["publish_item_id"])
+    it.status, it.error = "failed", "Request processing failed"
+    db.commit()
+    daily.refresh(db)
+    db.add(PublishItem(asset_id=it.asset_id, caption="x", mode="approved_queue", approved_by_owner=True, status="published", published_ig_media_id="m1"))
+    db.commit()
+    daily.refresh(db)
+    assert daily.waiting() == [] and recut.load(s["id"])["status"] == "published" and recut.load(s["id"])["error"] is None
+
+
 def test_the_hour_follows_the_weekday(db, cfg):
     now = utcnow().replace(hour=20)                                 # 23:00 in Bahrain: tomorrow
     d = (now + timedelta(hours=3) + timedelta(days=1)).weekday()
