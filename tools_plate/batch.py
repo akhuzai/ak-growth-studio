@@ -4,9 +4,9 @@ from pathlib import Path
 HERE=Path(os.environ.get('PL','/tmp/plate')); sys.path.insert(0,str(HERE))
 import importlib.util
 if 'akgs' not in sys.modules:
-    pr=types.ModuleType('akgs.media.probe'); pr.ffmpeg_bin=lambda:'ffmpeg'
+    pr=types.ModuleType('akgs.media.probe'); pr.ffmpeg_bin=lambda:'ffmpeg'; pr.ffprobe=None
     for m in ('akgs','akgs.media','akgs.studio'): sys.modules[m]=types.ModuleType(m); sys.modules[m].__path__=[]
-    sys.modules['akgs.media.probe']=pr
+    sys.modules['akgs.media.probe']=pr; mo=types.ModuleType('akgs.models'); mo.utcnow=None; sys.modules['akgs.models']=mo
 sp=importlib.util.spec_from_file_location('akgs.studio.plate',HERE/'plate.py'); P=importlib.util.module_from_spec(sp); sys.modules['akgs.studio.plate']=P; sp.loader.exec_module(P)
 V=os.environ.get('VID','/mnt/user-data/uploads/Movies/AK Reels/reel_%s.mp4')
 det=P.Detector(HERE/'yolo-v9-t-384-license-plates-end2end.onnx',HERE/'yolo-v9-s-608-license-plates-end2end.onnx')
@@ -14,16 +14,20 @@ cv2.setNumThreads(int(os.environ.get('TH','2')))
 def inside(box,d,n=9):
     cx,cy,w,h,a=box; a=np.radians(a); X,Y=np.meshgrid(np.linspace(d[0],d[2],n*2),np.linspace(d[1],d[3],n)); X=X-cx;Y=Y-cy
     return float(np.mean((np.abs(X*np.cos(a)+Y*np.sin(a))<=w/2)&(np.abs(-X*np.sin(a)+Y*np.cos(a))<=h/2)))
+T0=time.time(); MODE=os.environ.get('MODE','both')
 for i in sys.argv[1].split(','):
+    if MODE=='track' and ((HERE/f'{i}.npy').exists() or (HERE/f'{i}.none').exists() or time.time()-T0>float(os.environ.get('STOP','1e9'))): continue
     src=V%i; c=cv2.VideoCapture(src); size=(int(c.get(3)),int(c.get(4))); t=time.time()
     r=P.track(Path(src),size,det)
     if r is None: print(i,'NO PLATE','s',round(time.time()-t),flush=True); (HERE/f'{i}.none').touch(); continue
-    b=r['box']; np.save(HERE/f'{i}.npy',b); t=time.time()-t; n=len(b); cov=[]; left=[]; size_j=[]
+    b=r['box']; np.save(HERE/f'{i}.npy',b); t=time.time()-t
+    if MODE=='track': print(i,'n',len(b),'cuts',r['cuts'],'seen %.2f cov %.4f lost %d'%(r['seen'],r['covered'],len(r['lost'])),r['lost'][:4],'s',round(t),flush=True); continue
+    n=len(b); cov=[]; left=[]; size_j=[]
     k=-1
     while True:
         ok,im=c.read(); k+=1
         if not ok or k>=n: break
-        if k%7: continue
+        if k%11: continue
         x=b[k]
         if not np.isfinite(x).all(): continue
         w=x[2]/(1+2*P.GROW_X)

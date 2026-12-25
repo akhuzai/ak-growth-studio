@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from .. import activity, settings
 from ..jobs.core import enqueue
 from ..models import Media
-from ..studio import daily, edits, factory, recut, rescue, service
+from ..studio import daily, edits, factory, plate, recut, rescue, service
 from ..security.core import PathNotAllowed, safe_resolve
 from .deps import Auth, get_db
 
@@ -26,7 +26,9 @@ def _public(side: dict) -> dict:
                                      "sources", "estimate", "estimate_note", "title", "description", "tags", "status",
                                      "qc", "video_id", "url", "published_at", "error", "media_id", "original", "difference", "loop",
                                      "approved_at", "goes_up_at",
-                                     "caption", "collaborators", "user_tags", "target", "place", "invite_by_hand")}
+                                     "caption", "collaborators", "user_tags", "target", "place", "invite_by_hand", "plate")}
+    if plate.busy(side):
+        out["plate"] = {**side["plate"], "pct": round(100 * plate.PROGRESS.get(side["id"], 0))}
     out["file_name"] = (side.get("file") or "").rsplit("/", 1)[-1] or None
     return out
 
@@ -221,6 +223,23 @@ def people_daily(rid: str, body: PeopleBody, db: Session = Depends(get_db)):
 def unapprove_daily(rid: str, db: Session = Depends(get_db)):
     try:
         return _public(daily.take_back(db, rid))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/recuts/{rid}/plate")
+def hide_plate(rid: str, db: Session = Depends(get_db)):
+    """His button: blur the car's number plate all through this video, before he decides on it."""
+    try:
+        return _public(plate.ask(db, rid))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/recuts/{rid}/plate/undo")
+def show_plate(rid: str):
+    try:
+        return _public(plate.undo(rid))
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 

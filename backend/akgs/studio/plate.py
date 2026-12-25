@@ -7,20 +7,24 @@ and backwards. A picture in which nothing can be read is therefore still covered
 Detector: YOLOv9 licence plate models of open-image-models (MIT), run by the OpenCV that is already in the app. Everything stays on this computer."""
 from __future__ import annotations
 
+import hashlib
+import os
 import subprocess
 from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from ..media.probe import ffmpeg_bin
+from ..media.probe import ffmpeg_bin, ffprobe
+from ..models import utcnow
 
 WORK = 720                      # width the video is measured at
 SEED_EVERY = 6
 LOOK_EVERY = 2                  # the fast detector, close to the plate; the car's movement carries it over the pictures between
 FINE_EVERY = 6                  # the slower, more exact detector
-GROW_X, GROW_Y = .10, .22       # the blur is this much larger than the plate, on each side
+GROW_X, GROW_Y = .09, .18       # the blur is this much larger than the plate, on each side
 LOST = .45                      # position not known better than this many plate widths: not claimed to be covered
 
 
@@ -48,21 +52,28 @@ class Detector:
         return [(a + x0, b + y0, c + x0, d + y0, p) for a, b, c, d, p in self(im[y0:y0 + side, x0:x0 + side], which, floor)]
 
 
-def frames(src: Path, size: tuple[int, int]):
-    """Pictures of the video at this size, one after another."""
-    w, h = size
-    p = subprocess.Popen([ffmpeg_bin(), "-v", "error", "-i", str(src), "-map", "0:v:0", "-vf", f"scale={w}:{h}:flags=area", "-fps_mode", "passthrough",
-                          "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"], stdout=subprocess.PIPE, bufsize=w * h * 3)
+def _pipe(src: Path, w: int, h: int, fmt: str, n: int):
+    p = subprocess.Popen([ffmpeg_bin(), "-v", "error", "-i", str(src), "-map", "0:v:0", "-vf", f"scale={w}:{h}:flags=area",
+                          "-f", "rawvideo", "-pix_fmt", fmt, "pipe:1"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=n)
     try:
         while True:
-            b = p.stdout.read(w * h * 3)
-            if len(b) < w * h * 3:
+            b = p.stdout.read(n)
+            if len(b) < n:
+                if p.wait() != 0:
+                    raise RuntimeError("the video could not be read")
                 return
-            yield np.frombuffer(b, np.uint8).reshape(h, w, 3)
+            yield b
     finally:
         p.stdout.close()
         p.kill()
         p.wait()
+
+
+def frames(src: Path, size: tuple[int, int]):
+    """Pictures of the video at this size, one after another."""
+    w, h = size
+    for b in _pipe(src, w, h, "bgr24", w * h * 3):
+        yield np.frombuffer(b, np.uint8).reshape(h, w, 3)
 
 
 # --------------------------------------------------------------------------- 1. where is the car's own plate, roughly
@@ -116,6 +127,54 @@ def _guess(line: list[tuple], cuts: list[int], n: int) -> np.ndarray:
         if m.any():
             for c in range(3):
                 out[lo:hi, c] = np.interp(np.arange(lo, hi), a[m, 0], a[m, c + 1])
+    return out
+
+
+def _rear(im: np.ndarray, cx: float, cy: float, bw: float) -> tuple | None:
+    h, w = im.shape[:2]
+    x0, x1, y0, y1 = max(0, int(cx - 1.3 * bw)), min(w, int(cx + 1.3 * bw)), max(0, int(cy - 1.2 * bw)), min(h, int(cy + .4 * bw))
+    return (cv2.cvtColor(im[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY), cx - x0, cy - y0, bw) if x1 - x0 > 30 and y1 - y0 > 30 else None
+
+
+def _same_rear(im: np.ndarray, ref: tuple) -> tuple | None:
+    """The same back of the car at another size (a jump in the edit), when the detector reads nothing."""
+    g, best = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY), (0., None)
+    for z in np.geomspace(.3, 2.6, 19):
+        t = cv2.resize(ref[0], None, fx=z, fy=z, interpolation=cv2.INTER_AREA if z < 1 else cv2.INTER_LINEAR)
+        if min(t.shape) < 20 or t.shape[0] >= g.shape[0] or t.shape[1] >= g.shape[1]:
+            continue
+        _, v, _, at = cv2.minMaxLoc(cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED))
+        if v > best[0]:
+            best = (v, (at[0] + ref[1] * z, at[1] + ref[2] * z, ref[3] * z))
+    return best[1] if best[0] > .5 else None
+
+
+def _search(src: Path, size: tuple[int, int], detect: Detector, guess: np.ndarray, lost: np.ndarray, usual: float) -> np.ndarray:
+    """A look over the whole picture where the plate is not known: every picture of short gaps, every third one of long gaps."""
+    w, h = size
+    out, near = guess.copy(), {}
+    gap = np.split(np.flatnonzero(lost), np.flatnonzero(np.diff(np.flatnonzero(lost)) > 1) + 1)
+    want = {int(k) for g in gap for i, k in enumerate(g) if len(g) <= 12 or i % 3 == 0 or i == len(g) - 1}
+    ref = None
+    for k, im in enumerate(frames(src, size)):
+        if np.isfinite(guess[k]).all() and k + 1 < len(lost) and lost[k + 1]:
+            ref = _rear(im, *guess[k])                           # the last sight of the car before the gap
+        if k not in want:
+            continue
+        found = [(d[0] + x0, d[1] + y0, d[2] + x0, d[3] + y0, d[4]) for x0, y0, s in _tiles(w, h) for i in (0, 1) for d in detect(im[y0:y0 + s, x0:x0 + s], i, .3)]
+        found = [d for d in found if _sized(d, w) and .25 * usual < d[2] - d[0] < 4 * usual]
+        if found:
+            d = max(found, key=lambda d: d[4] * np.sqrt(d[2] - d[0]) * (1 - .8 * abs((d[0] + d[2]) / 2 / w - .5)))
+            near[k] = ((d[0] + d[2]) / 2, (d[1] + d[3]) / 2, d[2] - d[0])
+        elif ref is not None and (same := _same_rear(im, ref)):
+            near[k] = same
+    for g in gap:
+        have = [int(k) for k in g if int(k) in near]
+        if have:                                                 # only around a find: where nothing is seen for long there is no plate
+            for k in g:
+                b = min(have, key=lambda x: abs(x - k))
+                if abs(b - k) <= 12:
+                    out[k] = near[b]
     return out
 
 
@@ -204,10 +263,11 @@ def track(src: Path, size: tuple[int, int], detect: Detector, on: Callable[[floa
     if n < 3 or sum(p[4] for p in line) < 1.2 or len(line) < 3:
         return None
     guess = _guess(line, cuts, n)
-    motion, doubt = np.tile(np.float64([[1, 0, 0], [0, 1, 0]]), (n - 1, 1, 1)), np.full(n - 1, 60.)
+    still = np.float64([[1, 0, 0], [0, 1, 0]])
+    motion, doubt = np.tile(still, (n - 1, 1, 1)), np.full(n - 1, 60.)
     obs: list[tuple] = []
     todo = np.ones(n, bool)
-    for attempt in range(2):                                     # the second time only where the first guess was off
+    for attempt in range(3):                                     # again only where the first guess was off or nothing was known
         prev = None
         for k, im in enumerate(frames(src, (w, h))):
             if not todo[k]:
@@ -215,8 +275,10 @@ def track(src: Path, size: tuple[int, int], detect: Detector, on: Callable[[floa
                 continue
             g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
             cx, cy, bw = guess[k]
-            if prev is not None and k not in cuts and np.isfinite(guess[k - 1]).all() and k - 1 < n - 1:
+            if prev is not None and np.isfinite(guess[k - 1]).all():
                 motion[k - 1], doubt[k - 1] = body_motion(prev, g, *guess[k - 1])
+                if k in cuts and doubt[k - 1] > 1.5:             # a real cut; a flame or a flash looks like one, but the car goes on moving evenly
+                    motion[k - 1], doubt[k - 1] = still, 60.
             prev = g
             if np.isfinite(cx):
                 found = [(d, 1.) for d in detect.crop(im, cx, cy, 6.5 * bw, 0)] if k % LOOK_EVERY == 0 else []
@@ -227,7 +289,7 @@ def track(src: Path, size: tuple[int, int], detect: Detector, on: Callable[[floa
                     if _sized(d, w) and .45 < dw / bw < 2.2 and abs((d[0] + d[2]) / 2 - cx) < 1.1 * bw and abs((d[1] + d[3]) / 2 - cy) < .8 * bw:
                         obs.append((k, *d[:4], d[4] * better))
             if k % 30 == 0:
-                on(.3 + .35 * (attempt + k / n) / 1)
+                on(.3 + .3 * (attempt + k / n))
         if len(obs) < 3:
             return None
         o = np.array(obs)
@@ -247,19 +309,47 @@ def track(src: Path, size: tuple[int, int], detect: Detector, on: Callable[[floa
         bw = np.exp(lw)
         far = np.hypot(cx - guess[:, 0], cy - guess[:, 1]) / bw
         lost = ~np.isfinite(guess[:, 0]) | (np.maximum(sx, sy) > LOST * bw)
-        off = ~lost & (far > .35)
-        if attempt or not off.any():
+        off = ~lost & (np.nan_to_num(far) > .35)
+        if attempt == 2 or (attempt and not lost.any()) or not (off.any() or lost.any()):
             break
         guess = np.where(lost[:, None], np.nan, np.stack([cx, cy, bw], 1))
-        todo = np.convolve(off, np.ones(7), "same") > 0
+        if lost.any():                                           # a shot of a few pictures, a jump in the edit: look at each of them with both detectors
+            guess = _search(src, (w, h), detect, guess, lost, np.nanmedian(bw))
+        todo = np.convolve(off | (lost & np.isfinite(guess[:, 0])), np.ones(7), "same") > 0
+        if not todo.any():
+            break
         obs = [x for x in obs if not todo[int(x[0])]]
+        for k in np.flatnonzero(lost & np.isfinite(guess[:, 0])):
+            gx, gy, gw = guess[k]
+            obs.append((k, gx - gw / 2, gy - gw * .14, gx + gw / 2, gy + gw * .14, .12))
+    for last in (False, True):
+        # the whole plate, not the half that was found: how far the finds reach from the line, as a share of its width
+        keep = (trust > .3) & (np.abs(ox - cx[at]) < .8 * bw[at]) & (np.abs(oy - cy[at]) < .3 * bw[at])
+        if keep.sum() < 3:
+            keep = np.ones(len(o), bool)
+        part = [(o[keep, i] - (cx, cy)[j][at[keep]]) / bw[at[keep]] for i, j in ((1, 0), (3, 0), (2, 1), (4, 1))]
+        reach = [np.percentile(v, q) for v, q in zip(part, (5, 95, 8, 92))]
+        wide = trust[keep] > .5                                  # something in front (a mount, a tow strap) hides the rest most of the time: a few sure, wide finds count
+        if wide.sum() >= 8:
+            m = max(4, int(.015 * wide.sum()))
+            reach[0], reach[1] = min(reach[0], max(np.sort(part[0][wide])[m - 1], -1.3)), max(reach[1], min(np.sort(part[1][wide])[-m], 1.3))
+        if last:
+            break
+        # now that its length is known, a short find is the left or the right part of it: put the line where that part belongs, and learn no size from it
+        long = (reach[1] - reach[0]) * bw[at]
+        short = o[:, 3] - o[:, 1] < .82 * long
+        by_left, by_right = o[:, 1] - reach[0] * bw[at], o[:, 3] - reach[1] * bw[at]
+        near = np.where(np.abs(by_left - cx[at]) < np.abs(by_right - cx[at]), by_left, by_right)
+        sure = trust * np.where(short, .5, 1.)
+        lw, _ = solve(grow, .004 * doubt, at, np.log(np.where(short, bw[at], (o[:, 3] - o[:, 1]) / (reach[1] - reach[0]))), np.where(short, .02, sure) / .10, 1., n)
+        for _ in range(2):
+            step = np.einsum("nij,nj->ni", motion[:, :, :2], c[:-1]) + motion[:, :, 2] - c[:-1]
+            cx, sx = solve(step[:, 0], unit, at, np.where(short, near, (by_left + by_right) / 2), sure / (.05 * typical[at]), 1., n)
+            cy, sy = solve(step[:, 1], unit, at, oy, sure / (.035 * typical[at]), 1., n)
+            c = np.stack([cx, cy], 1)
+        bw = np.exp(lw)
     # the angle: from how the body turns, brought back slowly to level (his camera sits on the car, the plate is level most of the time)
     ang, _ = solve(turn, np.radians(.12) * doubt, np.arange(n), np.zeros(n), np.full(n, 1 / np.radians(12)), 1., n, rounds=1)
-    # the whole plate, not the half that was found: how far the finds reach from the line, as a share of its width
-    keep = (trust > .3) & (np.abs(ox - cx[at]) < .5 * bw[at]) & (np.abs(oy - cy[at]) < .3 * bw[at])
-    if keep.sum() < 3:
-        keep = np.ones(len(o), bool)
-    reach = [np.percentile((o[keep, i] - (cx, cy)[j][at[keep]]) / bw[at[keep]], q) for i, j, q in ((1, 0, 6), (3, 0, 94), (2, 1, 8), (4, 1, 92))]
     extra = np.clip(np.stack([sx, sy], 1) / bw[:, None], 0, .25)
     pw, ph = (reach[1] - reach[0]) * bw, (reach[3] - reach[2]) * bw
     mx, my = (reach[0] + reach[1]) / 2 * bw, (reach[2] + reach[3]) / 2 * bw
@@ -278,7 +368,7 @@ def hide(im: np.ndarray, box: np.ndarray) -> None:
         return
     cx, cy, bw, bh, ang = box
     H, W = im.shape[:2]
-    soft = max(2., bh * .16)
+    soft = max(2., bh * .09)
     a = np.radians(ang)
     rx = abs(np.cos(a)) * bw / 2 + abs(np.sin(a)) * bh / 2 + 2 * soft
     ry = abs(np.sin(a)) * bw / 2 + abs(np.cos(a)) * bh / 2 + 2 * soft
@@ -292,7 +382,182 @@ def hide(im: np.ndarray, box: np.ndarray) -> None:
     yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
     dx, dy = xx - cx, yy - cy
     u, v = np.abs(dx * np.cos(a) + dy * np.sin(a)), np.abs(-dx * np.sin(a) + dy * np.cos(a))
-    r = bh * .22
+    r = bh * .18
     out = np.hypot(np.maximum(u - bw / 2 + r, 0), np.maximum(v - bh / 2 + r, 0)) + np.minimum(np.maximum(u - bw / 2 + r, v - bh / 2 + r), 0) - r
-    m = np.clip(1 - out / soft, 0, 1)[..., None]
+    m = np.clip(1 - out / soft, 0, 1)
+    if roi.ndim == 3:
+        m = m[..., None]
     roi[:] = (roi * (1 - m) + flat * m + .5).astype(np.uint8)
+
+
+def render(src: Path, out: Path, box: np.ndarray, probe: dict, on: Callable[[float], None] | None = None) -> None:
+    """The same video, same size, same sound, with the plate blurred on every picture. The picture stays in the video's own colour form (no conversion)."""
+    w, h, fps = int(probe["width"]), int(probe["height"]), float(probe.get("fps") or 30)
+    rate = next((r for v, r in ((29.97, "30000/1001"), (59.94, "60000/1001"), (23.976, "24000/1001")) if abs(fps - v) < .01), f"{fps:g}")
+    st = next((x for x in ffprobe(src).get("streams", []) if x.get("codec_type") == "video"), {})
+    tags = [a for flag, key in (("-colorspace", "color_space"), ("-color_primaries", "color_primaries"), ("-color_trc", "color_transfer"), ("-color_range", "color_range"))
+            if st.get(key) not in (None, "", "unknown") for a in (flag, st[key])]
+    cmd = [ffmpeg_bin(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{w}x{h}", "-r", rate, "-i", "pipe:0", "-i", str(src),
+           "-map", "0:v:0", "-map", "1:a:0?", "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p", *tags,
+           "-c:a", "copy", "-movflags", "+faststart", str(out)]
+    log = out.with_suffix(".log")
+    with open(log, "wb") as err:
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err)
+        n = 0
+        try:
+            for b in _pipe(src, w, h, "yuv420p", w * h * 3 // 2):
+                im = np.frombuffer(bytearray(b), np.uint8)
+                if n < len(box):
+                    q, half = w * h // 4, box[n] * (.5, .5, .5, .5, 1)
+                    hide(im[:w * h].reshape(h, w), box[n])
+                    hide(im[w * h:w * h + q].reshape(h // 2, w // 2), half)
+                    hide(im[w * h + q:].reshape(h // 2, w // 2), half)
+                p.stdin.write(im.data)
+                n += 1
+                if on and n % 15 == 0:
+                    on(n / max(1, len(box)))
+            p.stdin.close()
+        except BrokenPipeError:
+            pass
+        finally:
+            code = p.wait()
+    why = log.read_text(errors="ignore")[-300:]
+    log.unlink(missing_ok=True)
+    if code != 0 or n != len(box):
+        out.unlink(missing_ok=True)
+        raise RuntimeError(f"the video could not be written ({n} of {len(box)} pictures): {why}")
+
+
+# --------------------------------------------------------------------------- 5. the button on the approvals page
+REPO = "https://github.com/ankandrew/open-image-models/releases/download/assets/"
+MODELS = (("yolo-v9-t-384-license-plates-end2end.onnx", "888397b96d761c89db40bc9c305838e8652660f5e282c2cadebbe8d2951a77a8"),
+          ("yolo-v9-s-608-license-plates-end2end.onnx", "2b878b38d9aa07b6ddc3ea75c4ffcb39869bc5c218e0a14002f60ab2f7b0be9a"))
+PROGRESS: dict[str, float] = {}
+
+
+def models(transport=None) -> list[Path]:
+    """The two detector files (36 MB), fetched once and only as exactly these files."""
+    import httpx
+
+    from ..config import get_config
+    out = []
+    for name, sha in MODELS:
+        f = get_config().sub("models") / name
+        if not (f.is_file() and hashlib.sha256(f.read_bytes()).hexdigest() == sha):
+            with httpx.Client(timeout=120, follow_redirects=True, transport=transport) as c:
+                r = c.get(REPO + name)
+                r.raise_for_status()
+            if hashlib.sha256(r.content).hexdigest() != sha:
+                raise RuntimeError("the plate detector is not the file that was checked")
+            tmp = f.with_suffix(".part")
+            tmp.write_bytes(r.content)
+            os.replace(tmp, f)
+        out.append(f)
+    return out
+
+
+def plain(side: dict) -> Path:
+    """The same video as it was before the plate was hidden."""
+    f = Path(side["file"])
+    return f.with_name(f"{f.stem}.plain{f.suffix}")
+
+
+def busy(side: dict) -> bool:
+    p = side.get("plate") or {}
+    return p.get("state") in ("queued", "working") and (p.get("at") or "") > (utcnow() - timedelta(hours=2)).isoformat()     # a job that died never locks a video
+
+
+def _free(side: dict) -> None:
+    if side.get("status") != "ready" or side.get("approved_at") or side.get("trial"):
+        raise ValueError("only a video that waits for your approval can change")
+
+
+def ask(db, rid: str) -> dict:
+    """He pressed the button: the work is queued, and the video cannot be approved until it is done."""
+    from ..jobs.core import enqueue
+    from . import recut
+    side = recut.load(rid)
+    _free(side)
+    if busy(side):
+        return side
+    if (side.get("plate") or {}).get("state") == "done":
+        raise ValueError("the plate is already hidden")
+    side["plate"] = {"state": "queued", "at": utcnow().isoformat(timespec="seconds")}
+    recut.save(side)
+    enqueue(db, "studio_plate", {"rid": rid}, priority=9, dedupe_key=f"studio_plate:{rid}", trigger="owner", max_attempts=2)
+    return side
+
+
+def undo(rid: str) -> dict:
+    from . import recut
+    side = recut.load(rid)
+    _free(side)
+    if busy(side):
+        raise ValueError("the plate is still being hidden")
+    p = plain(side)
+    if (side.get("plate") or {}).get("state") != "done" or not p.is_file():
+        raise ValueError("there is nothing to bring back")
+    os.replace(p, side["file"])
+    side["plate"] = None
+    return recut.save(side)
+
+
+def _state(rid: str, **k) -> None:
+    from . import recut
+    side = recut.load(rid)                                       # as it is now: he may have changed it meanwhile
+    side["plate"] = {**k, "at": utcnow().isoformat(timespec="seconds")}
+    recut.save(side)
+
+
+def run(db, rid: str) -> dict:
+    from .. import activity
+    from ..media import probe as P
+    from ..models import LocalAsset
+    from . import recut
+    side = recut.load(rid)
+    if side.get("status") != "ready" or side.get("approved_at"):
+        return {"skipped": "this video does not wait any more"}
+    db.commit()                                                  # no write lock while the video is worked on
+    src = Path(side["file"])
+    tmp = src.with_name(f"{src.stem}.plate.mp4")
+    PROGRESS[rid] = 0.
+    _state(rid, state="working")
+    try:
+        pr = P.summarize_probe(P.ffprobe(src))
+        size = (int(pr["width"]), int(pr["height"]))
+        r = track(src, size, Detector(*models()), lambda x: PROGRESS.__setitem__(rid, .7 * min(1., x)))
+        if r is None:
+            _state(rid, state="none")
+            activity.log(db, "editor", f"No number plate found: {side['title']}", "ok", source="opencv", evidence={"recut": rid})
+            return {"plate": "none"}
+        render(src, tmp, r["box"], pr, lambda x: PROGRESS.__setitem__(rid, .7 + .29 * x))
+        side = recut.load(rid)
+        if side.get("status") != "ready" or side.get("approved_at"):
+            return {"skipped": "this video does not wait any more"}
+        os.replace(src, plain(side))
+        os.replace(tmp, src)
+        fps = float(pr.get("fps") or 30)
+        _state(rid, state="done", covered=round(r["covered"], 4), open=_spans(r["lost"], fps))
+        a = db.query(LocalAsset).filter(LocalAsset.path == str(src)).first()
+        if a is not None:
+            a.size, a.mtime = src.stat().st_size, src.stat().st_mtime
+        activity.log(db, "editor", f"Number plate hidden: {side['title']}", "ok", source="opencv",
+                     evidence={"recut": rid, "pictures": r["frames"], "covered": round(r["covered"], 4), "no_plate_s": _spans(r["lost"], fps)[:10]})
+        return {"plate": "done", "covered": r["covered"]}
+    except Exception as e:
+        _state(rid, state="failed", why=str(e)[:200])
+        raise
+    finally:
+        PROGRESS.pop(rid, None)
+        tmp.unlink(missing_ok=True)
+
+
+def _spans(lost: list[int], fps: float) -> list[list[float]]:
+    """[[from, to]] in seconds where no plate was found, so nothing is blurred there."""
+    out: list[list[float]] = []
+    for k in lost:
+        if out and k / fps - out[-1][1] < .3:
+            out[-1][1] = round((k + 1) / fps, 2)
+        else:
+            out.append([round(k / fps, 2), round((k + 1) / fps, 2)])
+    return out

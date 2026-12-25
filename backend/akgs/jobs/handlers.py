@@ -896,6 +896,13 @@ def h_studio_daily(ctx: JobContext):
     return r
 
 
+@handler("studio_plate")
+def h_studio_plate(ctx: JobContext):
+    """The owner's button: hide the number plate in one video that waits for his approval."""
+    from ..studio import plate
+    return plate.run(ctx.db, str((ctx.payload or {}).get("rid") or ""))
+
+
 @handler("studio_trials")
 def h_studio_trials(ctx: JobContext):
     """Results of the running test first, then the next test for his approval. Publishes nothing."""
