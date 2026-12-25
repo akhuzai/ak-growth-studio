@@ -124,6 +124,43 @@ def test_backup_restore_and_migration_roundtrip(cfg, db):
         backup.restore_backup(bad)
 
 
+def test_a_dropped_upload_is_sent_again_and_posted_once(db, connected, meta, cfg, tmp_path):
+    """25 Dec 2026: rupload answered 400 "Request processing failed" while the container said IN_PROGRESS."""
+    import httpx
+
+    from akgs.ig import publish
+    from akgs.ig.graph import GraphError
+    v = make_video(tmp_path / "ready.mp4", seconds=3)
+    settings.set_(db, "autopilot.enabled", True)
+    settings.set_(db, "publishing.mode", "approved_queue")
+    real, drops, waits = meta.handler, [2], []
+
+    def handler(request):
+        if request.url.host == "rupload.facebook.com" and drops[0] > 0:
+            drops[0] -= 1
+            request.read()
+            return httpx.Response(400, json={"debug_info": {"retriable": False, "type": "ProcessingFailedError", "message": "Request processing failed"}})
+        return real(request)
+
+    def item():
+        a = db.query(LocalAsset).filter(LocalAsset.path == str(v)).first() or LocalAsset(path=str(v), filename="ready.mp4", kind="video", ext=".mp4", size=v.stat().st_size, mtime=0, status="edit")
+        db.add(a)
+        db.flush()
+        i = PublishItem(asset_id=a.id, caption="Test", mode="approved_queue", approved_by_owner=True)
+        db.add(i)
+        db.commit()
+        return i
+    from akgs.ig.account import active_account, client_for
+    c = client_for(db, active_account(db))
+    c.http = httpx.Client(transport=httpx.MockTransport(handler))
+    assert publish.publish_item(db, item(), agent_actions={"publish_approved"}, client=c, sleep=waits.append).get("published")
+    assert waits == [45, 180] and len(meta.published) == 1 and drops[0] == 0
+    drops[0] = 9
+    with pytest.raises(GraphError, match="processing failed"):
+        publish.publish_item(db, item(), agent_actions={"publish_approved"}, client=c, sleep=lambda s: None)
+    assert drops[0] == 6 and len(meta.published) == 1
+
+
 def test_publishing_modes(db, connected, meta, cfg, tmp_path):
     from akgs.ig import publish
     from akgs import policy

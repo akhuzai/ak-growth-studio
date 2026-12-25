@@ -134,6 +134,31 @@ def _container(db: Session, client: GraphClient, acct_id: str, data: dict) -> di
         return client.post(f"{acct_id}/media", **rest, **({"user_tags": json.dumps(ok)} if ok else {}))
 
 
+# Instagram's upload host sometimes answers "Request processing failed" to a good file (23 and 25 Dec 2026); the same file sent again went through.
+UPLOAD_AGAIN = (45, 180)
+
+
+def _send_file(db: Session, client: GraphClient, acct_id: str, item: PublishItem, data: dict, path: Path) -> None:
+    """One attempt: a new container and the whole file into it. Nothing is posted here, and a container that got no file just expires."""
+    c = _container(db, client, acct_id, data)
+    item.container_id = str(c["id"])
+    size = path.stat().st_size
+    _set_progress(item.id, 22, "uploading the video · نرفع الفيديو")
+    try:
+        client.request("POST", f"{RUPLOAD}/{client.version}/{item.container_id}",
+                       headers={"Authorization": f"OAuth {client.token}", "offset": "0", "file_size": str(size), "Content-Length": str(size)},
+                       timeout=httpx.Timeout(30.0, read=900.0, write=900.0), max_retries=0,
+                       content=lambda: _file_chunks(path, lambda n: _set_progress(
+                           item.id, 22 + int(53 * n / max(1, size)), f"uploading the video · نرفع الفيديو ({n // 1048576}/{max(1, size // 1048576)} MB)")))
+    except GraphError as e:
+        if e.kind in ("network", "transient") and _container_accepted(client, item.container_id):
+            return                                                 # Instagram has the file even though its reply did not reach us: carry on
+        extra = _container_diagnosis(client, item.container_id)
+        if extra:
+            e.args = (f"{e.args[0] if e.args else e} [{extra}]",)
+        raise
+
+
 def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], client: GraphClient | None = None,
                  sleep=time.sleep) -> dict:
     asset = db.get(LocalAsset, item.asset_id)
@@ -207,27 +232,18 @@ def publish_item(db: Session, item: PublishItem, *, agent_actions: set[str], cli
                          source="ffmpeg", evidence={"asset": asset.filename, "reason": why,
                                                     "note": "the original file is untouched"})
         _set_progress(item.id, 20, "preparing the upload · نجهز الرفع")
-        c = _container(db, client, acct.ig_user_id, data)
-        item.container_id = str(c["id"])
-        size = upload_path.stat().st_size
-        _set_progress(item.id, 22, "uploading the video · نرفع الفيديو")
-        try:
-            client.request("POST", f"{RUPLOAD}/{client.version}/{item.container_id}",
-                           headers={"Authorization": f"OAuth {client.token}", "offset": "0", "file_size": str(size),
-                                    "Content-Length": str(size)},
-                           timeout=httpx.Timeout(30.0, read=900.0, write=900.0), max_retries=0,
-                           content=lambda: _file_chunks(upload_path, lambda n: _set_progress(
-                               item.id, 22 + int(53 * n / max(1, size)), f"uploading the video · نرفع الفيديو ({n // 1048576}/{max(1, size // 1048576)} MB)")))
-        except GraphError as e:
-            if e.kind in ("network", "transient") and _container_accepted(client, item.container_id):
-                e = None  # Instagram has the file even though its reply did not reach us: carry on
-            if e is None:
-                pass
-            else:
-                extra = _container_diagnosis(client, item.container_id)
-                if extra:
-                    e.args = (f"{e.args[0] if e.args else e} [{extra}]",)
-                raise
+        for wait in (*UPLOAD_AGAIN, None):
+            try:
+                _send_file(db, client, acct.ig_user_id, item, data, upload_path)
+                break
+            except GraphError as e:
+                if wait is None or e.status != 400 or "processing failed" not in str(e).lower():
+                    raise
+                activity.log(db, "publishing_strategist", "Instagram dropped the upload; sending the file again", "warn", source="instagram_graph_api",
+                             evidence={"publish_item": item.id, "again_in_s": wait, "reason": str(e)[:200]})
+                db.commit()                                        # no write lock while waiting
+                _set_progress(item.id, 20, "Instagram dropped the upload, trying again · الإنستغرام قطع الرفع، نعيد")
+                sleep(wait)
         item.status = "processing"
         db.flush()
         _set_progress(item.id, 75, "Instagram is processing the video · إنستقرام يعالج الفيديو")

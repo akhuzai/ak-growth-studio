@@ -1,5 +1,5 @@
 """The daily Instagram Reel: his format, real people only, and nothing leaves before his approval. Network MOCKED."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -64,7 +64,7 @@ def test_nothing_goes_out_without_his_press_and_it_can_never_go_to_youtube(clien
     assert db.query(PublishItem).count() == 0
     d = client.get("/api/studio/desk").json()
     assert [x["id"] for x in d["daily"]] == [s["id"]] and d["daily"][0]["caption"] == s["caption"]
-    bad = client.post(f"/api/studio/daily/{s['id']}/approve", json={"caption": "x", "collaborators": ["a", "b", "c", "d"]})
+    bad = client.post(f"/api/studio/daily/{s['id']}/approve", json={"caption": "x", "collaborators": list("abcdef")})
     assert bad.status_code == 400
     r = client.post(f"/api/studio/daily/{s['id']}/approve", json={"caption": "My words 🔥 #GTR35", "collaborators": ["@ali.gtr"],
                                                                   "user_tags": ["insta360", "gtr.club"]})
@@ -109,6 +109,25 @@ def test_a_failed_upload_comes_back_with_the_reason(db, made):
     it.status, it.error = "failed", "invalid user tag"
     daily.refresh(db)
     assert daily.waiting()[0]["error"] == "invalid user tag"
+
+
+def test_a_dropped_upload_approved_again_goes_up_now_with_all_five(db, made):
+    _m, s, _c = made
+    five = ["theghostmount", "drag_bah", "drag973", "super_tuner", "bhwheely"]
+    a = daily.approve(db, s["id"], caption="x", collaborators=[], user_tags=["insta360"])
+    daily.people(db, s["id"], collaborators=five, user_tags=["insta360"], place="Bahrain")
+    it = db.get(PublishItem, a["publish_item_id"])
+    it.status, it.error, it.scheduled_for = "failed", "Request processing failed", utcnow() - timedelta(minutes=10)
+    db.commit()
+    daily.refresh(db)
+    from akgs.studio import factory
+    assert datetime.fromisoformat(factory.desk(db)["daily_next"]) <= utcnow()
+    b = daily.approve(db, s["id"], caption="x", collaborators=five, user_tags=["insta360"])
+    new = db.get(PublishItem, b["publish_item_id"])
+    assert new.id != it.id and new.scheduled_for <= utcnow() and new.collaborators == [] and b["invite_by_hand"] == five and b["place"] == "Bahrain"
+    assert [c["username"] for c in b["collaborators"]] == five
+    with pytest.raises(ValueError):
+        daily.approve(db, s["id"], caption="x", collaborators=five, user_tags=[])
 
 
 def test_the_hour_follows_the_weekday(db, cfg):

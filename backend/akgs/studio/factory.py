@@ -199,7 +199,9 @@ def desk(db: Session) -> dict:
     out = [s for s in recut.all_recuts() if s.get("status") == "published"]
     out.sort(key=lambda s: s.get("published_at") or "", reverse=True)
     ig_line = sorted((s for s in daily.sides("ready") if s.get("approved_at")), key=lambda s: s["goes_up_at"])
-    return {"daily": daily.waiting(), "daily_line": ig_line, "daily_next": daily.next_slot(db, now).isoformat(timespec="minutes"),
+    ig = daily.waiting()
+    first = now if ig and daily.missed(db, ig[0]) else daily.next_slot(db, now)
+    return {"daily": ig, "daily_line": ig_line, "daily_next": first.isoformat(timespec="minutes"),
             "waiting": [] if auto else waiting(), "auto": auto, "line": [{**s, "goes_up_at": when[i]} for i, s in enumerate(line)], "published": out[:12],
             "next_free": when[0], "uploads_24h": len(xp.recent_uploads(db, now)), "uploads_max": xp.YT_DAY_OLD,
             "analyzed": st["analyzed"], "total": st["total"], "working": st["queue"],

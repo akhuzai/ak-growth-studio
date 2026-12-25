@@ -555,6 +555,13 @@ def _names(xs: list[str], n: int) -> list[str]:
     return list(dict.fromkeys(out))[:n]
 
 
+def missed(db: Session, side: dict) -> bool:
+    """He approved this video for today and only its upload failed: a new approval sends it now, not at the end of the line."""
+    a = db.query(LocalAsset).filter(LocalAsset.path == str(side.get("file"))).first()
+    return a is not None and db.query(PublishItem).filter(PublishItem.asset_id == a.id, PublishItem.status == "failed", PublishItem.trial.is_(False),
+                                                          PublishItem.scheduled_for > utcnow() - timedelta(days=1)).count() > 0
+
+
 def approve(db: Session, rid: str, *, caption: str, collaborators: list[str], user_tags: list[str]) -> dict:
     """The owner's approval of this one video with exactly this text and these people."""
     from ..jobs.core import enqueue
@@ -570,9 +577,11 @@ def approve(db: Session, rid: str, *, caption: str, collaborators: list[str], us
         raise ValueError("the caption must have 1 to 2,200 characters")
     if len(re.findall(r"#[\w\u0600-\u06FF]+", text)) > 30:
         raise ValueError("Instagram allows up to 30 hashtags")
-    if len(_names(collaborators, 99)) > MAX_PARTNERS:
-        raise ValueError("Instagram allows up to 3 Collab partners for videos posted from an app")
-    people, tags, f = _names(collaborators, 3), _names(user_tags, 20), Path(side["file"])
+    who = _names(collaborators, 99)
+    if len(who) > MAX_INVITES:
+        raise ValueError("Instagram allows up to 5 Collab partners")
+    by_hand = who if side.get("invite_by_hand") or len(who) > MAX_PARTNERS else []      # invited from Instagram itself after the upload (see people)
+    people, tags, f = [] if by_hand else who, _names(user_tags, 20), Path(side["file"])
     if not f.is_file():
         raise ValueError("the video file is gone")
     a = db.query(LocalAsset).filter(LocalAsset.path == str(f)).first()
@@ -582,9 +591,9 @@ def approve(db: Session, rid: str, *, caption: str, collaborators: list[str], us
                        status="edit", probe=P.summarize_probe(P.ffprobe(f)))
         db.add(a)
         db.flush()
-    when = next_slot(db)
+    when = utcnow() if missed(db, side) else next_slot(db)
     item = PublishItem(asset_id=a.id, caption=text, mode="approved_queue", approved_by_owner=True, scheduled_for=when,
-                       collaborators=people, user_tags=[t for t in tags if t.lower() not in [p.lower() for p in people]])
+                       collaborators=people, user_tags=[t for t in tags if t.lower() not in [p.lower() for p in who]])
     db.add(item)
     db.flush()
     enqueue(db, "publish_execute", {}, priority=6, dedupe_key=f"publish_execute:{when.isoformat()}", run_after=when, trigger="owner")
@@ -603,9 +612,10 @@ def approve(db: Session, rid: str, *, caption: str, collaborators: list[str], us
     memory.decide(db, "video", rid, "edited" if changes else "approved", features=memory.features_of(side), changes=changes)
     side.update(caption=text, title=text.split("\n")[0][:100], approved_at=utcnow().isoformat(timespec="microseconds"),
                 goes_up_at=when.isoformat(timespec="minutes"), publish_item_id=item.id, error=None,
-                collaborators=[{"username": p, "why": "approved"} for p in people], user_tags=[{"username": t, "why": "approved"} for t in tags])
+                collaborators=[{"username": p, "why": "approved"} for p in who], user_tags=[{"username": t, "why": "approved"} for t in tags],
+                invite_by_hand=by_hand)
     activity.log(db, "editor", f"Owner approved the daily Reel: {side['title']}", "ok",
-                 evidence={"recut": rid, "publish_item": item.id, "collaborators": people, "tags": tags})
+                 evidence={"recut": rid, "publish_item": item.id, "collaborators": who, "tags": tags})
     return recut.save(side)
 
 

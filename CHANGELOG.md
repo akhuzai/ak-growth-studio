@@ -1,5 +1,9 @@
 # Changelog
 
+## An upload Instagram drops is sent again (25 Dec 2026)
+- Instagram's upload host sometimes answers "Request processing failed" to a good video (23 and 25 Dec). The app now sends the file again by itself, up to 3 times, before anything is posted; it can never be posted twice.
+- A Reel whose upload failed goes up right away when he approves it again, not at the end of the line, and keeps its 5 Collab names (4 or 5 names no longer block Approve).
+
 ## Photos page (25 Dec 2026)
 - A page only for photo posts. A folder with a `post.json` in Movies/AK Studio/Photos becomes a post that waits for him: he swipes through the pictures, changes their order, removes some, edits the caption and the time, and approves or rejects with a note. The pictures are copied, so the ones he approved are the ones that go up; his folders are only read.
 - An approved post goes up as an ordinary approved item, 19:00 on the first day with nothing else (or his own time). Instagram fetches the pictures from the short-lived link that Trial Reels use; it now serves the pictures of one post. If Instagram's answer is lost after the last step, nothing is sent again by itself.
