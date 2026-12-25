@@ -281,7 +281,7 @@ def track(src: Path, size: tuple[int, int], detect: Detector, on: Callable[[floa
         far = np.min(np.abs(k[:, None] - np.array([p[0] for p in line])[None]), axis=1)
         g[far > 24] = np.nan
         more = _follow(src, (w, h), W / w, detect, g, cuts, n, False, lambda x, i=i: on(.8 + .1 * (i + x)))
-        if more is None:
+        if more is None or np.nanmedian(more["box"][:, 2]) > 1.3 * np.nanmedian(first["box"][:, 2]):      # larger than the plate of the car in front of us: a gauge or a title
             break
         first["more"].append(more["box"])
     on(1.)
@@ -360,6 +360,7 @@ def _follow(src: Path, size: tuple[int, int], s: float, detect: Detector, guess:
     for lo, hi in zip([0, *cuts], [*cuts, n]):                   # the exact detector never agrees in this shot: a gauge, a box, a sign - not a plate
         if looks[lo:hi].sum() >= 6 and hits[lo:hi].sum() < .06 * looks[lo:hi].sum():
             lost[lo:hi] = True
+    lost |= bw > .85 * w                                         # nothing is that close
     if lost.all():
         return None
     for last in (False, True):
