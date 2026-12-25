@@ -1,7 +1,6 @@
 # Changelog
 
-## Red number for failed uploads, YouTube limit (26 Dec 2026)
-- The daily YouTube limit no longer counts his long videos, and never holds a Reel that he sends himself.
+## Red number for failed uploads (26 Dec 2026, on main, not sent to the Mac yet)
 - A failed upload no longer counts as a problem once he rejected that video or it went up on a later try.
 
 ## Hide the number plate, his own long videos to YouTube (25 Dec 2026)
