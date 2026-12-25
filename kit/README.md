@@ -1,11 +1,15 @@
 Shorts from the owner's own footage. Not cartoons.
-English = Kokoro voice "puck" (speaker 18) + word captions. Arabic = word captions over the real engine sound, NO synthetic voice (he rejected it).
+VOICE (26 Dec 2026): he found the Kokoro and Supertonic voices weak. Use vidIQ mcp__vidIQ__vidiq_voiceover_generate only:
+- English = Liam TX3LPaxmHKxFdv7VOQHJ. Arabic = Mazen rPNcQ53R703tTmtue1AT (simple standard Arabic; never the word that means "flame", write "nar").
+- One call costs 14 credits for up to 1000 characters TOTAL, however many lines. Free plan: 150 a month plus a small daily claim (vidiq_daily_credits_claim). So write scripts for 4 videos of one language at once, send every line in one scriptLines call with output "url_and_audio" and maxCredits 14: the MP3 is saved to a local file and the reply gives startSeconds and durationSeconds of each line.
+- Save the MP3 as liam.mp3 or mazen.mp3 and the line times as liam.json ([text,start,duration] list) or mazen.json ({key:[start,duration]}); see the examples. make.py reads them.
+- If credits run out, make captions over the real engine sound with no voice. Never go back to the old voices.
 1. pip install --break-system-packages sherpa-onnx soundfile librosa
 2. mkdir -p /home/claude/tts /home/claude/real; voice.py goes in tts; make.py, kok.py and the specs in real. Download and untar in /home/claude/tts from
    https://github.com/k2-fsa/sherpa-onnx/releases/download : tts-models/kokoro-multi-lang-v1_0.tar.bz2, tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2 (only times the Arabic captions), asr-models/sherpa-onnx-whisper-turbo.tar.bz2 (checks the words)
 3. cat lexicon-extra.txt >> kokoro-multi-lang-v1_0/lexicon-us-en.txt . IMPORTANT: a word missing from the lexicon is silently skipped ("OOV word skipped" in the output), which happens with car names. Add a line for every new name and rebuild until no OOV line is printed.
 4. cp CairoBlack.ttf ~/.fonts ; fc-cache -f . Anton is already installed.
-5. KS=18 python3 make.py spec.json [en|ar] . Read the "heard" line: it must contain the whole script.
+5. python3 make.py spec.json [en|ar] . Read the "heard" line: it must contain the whole script.
 
 Skills to use (copies, MIT, in kit/skills):
 - Before writing a script read skills/instagram-agent/ig-reel/SKILL.md and skills/marketing/video/SKILL.md.

@@ -8,6 +8,10 @@ vo=[]
 if ar:
     x,_=librosa.load('rank_ar_voice.mp3',sr=SR)
     for a,d in AR_T:vo.append(librosa.effects.trim(x[int(a*SR):int((a+d)*SR)],top_db=36)[0])
+elif 1:
+    x,_=librosa.load('liam.mp3',sr=SR)
+    import json
+    for _t,a,d in json.load(open('liam.json'))[:7]:vo.append(librosa.effects.trim(x[int(a*SR):int((a+d)*SR)],top_db=36)[0])
 else:
     T=ktts()
     for t in EN:
