@@ -24,7 +24,7 @@ WORK = 720                      # width the video is measured at
 SEED_EVERY = 6
 LOOK_EVERY = 2                  # the fast detector, close to the plate; the car's movement carries it over the pictures between
 FINE_EVERY = 6                  # the slower, more exact detector
-GROW_X, GROW_Y = .09, .18       # the blur is this much larger than the plate, on each side
+EDGE = .02                      # his words, 25 Dec 2026: a sharp box exactly as large as the plate, no soft edge, no shadow. This much of its width is only for safety
 MORE = 2                        # besides the main plate: its other half behind a bag, a car ahead
 LOST = .45                      # position not known better than this many plate widths: not claimed to be covered
 
@@ -363,6 +363,8 @@ def _follow(src: Path, size: tuple[int, int], s: float, detect: Detector, guess:
     lost |= bw > .85 * w                                         # nothing is that close
     if lost.all():
         return None
+    # the angle: from how the body turns, brought back slowly to level (his camera sits on the car, the plate is level most of the time)
+    ang, _ = solve(turn, np.radians(.12) * doubt, np.arange(n), np.zeros(n), np.full(n, 1 / np.radians(12)), 1., n, rounds=1)
     for last in (False, True):
         # the whole plate, not the half that was found: how far the finds reach from the line, as a share of its width
         keep = (trust > .3) & (np.abs(ox - cx[at]) < .8 * bw[at]) & (np.abs(oy - cy[at]) < .3 * bw[at])
@@ -389,17 +391,23 @@ def _follow(src: Path, size: tuple[int, int], s: float, detect: Detector, guess:
             cy, sy = solve(step[:, 1], unit, at, oy, sure / (.035 * typical[at]), 1., n)
             c = np.stack([cx, cy], 1)
         bw = np.exp(lw)
-    # the angle: from how the body turns, brought back slowly to level (his camera sits on the car, the plate is level most of the time)
-    ang, _ = solve(turn, np.radians(.12) * doubt, np.arange(n), np.zeros(n), np.full(n, 1 / np.radians(12)), 1., n, rounds=1)
-    tall = (reach[3] - reach[2]) / (.62 * (reach[1] - reach[0]))
-    if tall > 1:                                                 # no plate is that tall: something else was mixed in
-        mid = (reach[2] + reach[3]) / 2
-        reach[2], reach[3] = mid + (reach[2] - mid) / tall, mid + (reach[3] - mid) / tall
-    extra = np.clip(np.stack([sx, sy], 1) / bw[:, None], 0, .25)
-    pw, ph = (reach[1] - reach[0]) * bw, (reach[3] - reach[2]) * bw
-    mx, my = (reach[0] + reach[1]) / 2 * bw, (reach[2] + reach[3]) / 2 * bw
+    # its exact size: from the finds that show all of it, freed from the tilt (a find is an upright box around a tilted plate)
+    fw, fh, t = (o[:, 3] - o[:, 1]) / bw[at], (o[:, 4] - o[:, 2]) / bw[at], np.abs(ang[at])
+    full = ~short & (trust > .3) & (np.abs(ox - cx[at]) < .3 * bw[at])
+    pick = full & (o[:, 5] > .6) if (full & (o[:, 5] > .6)).sum() >= 8 else full
+    if pick.sum() < 3:
+        pick = np.ones(len(o), bool)
+    pw = float(np.median((fw * np.cos(t) - fh * np.sin(t))[pick] / np.cos(2 * t[pick])))
+    ph = float(np.median((fh * np.cos(t) - fw * np.sin(t))[pick] / np.cos(2 * t[pick])))
+    if pick.sum() >= 8 and pw < .8 * (reach[1] - reach[0]):      # most finds are the same part of it: then its length is what the widest sure finds show
+        pw, mid = reach[1] - reach[0], (reach[0] + reach[1]) / 2
+    else:
+        mid = float(np.median(((ox - cx[at]) / bw[at])[pick]))
+    ph, midy = min(max(ph, .12 * pw), .62 * pw), float(np.median(((oy - cy[at]) / bw[at])[pick]))
+    mx, my = mid * bw, midy * bw
     X, Y = cx + mx * np.cos(ang) - my * np.sin(ang), cy + mx * np.sin(ang) + my * np.cos(ang)
-    box = np.stack([X, Y, pw * (1 + 2 * GROW_X) + 2 * extra[:, 0] * bw, ph * (1 + 2 * GROW_Y) + 2 * extra[:, 1] * bw, np.degrees(ang)], 1)
+    extra = np.clip(np.stack([sx, sy], 1) / bw[:, None] - .03, 0, .2)      # only where the place is less sure
+    box = np.stack([X, Y, (pw * (1 + 2 * EDGE) + 2 * extra[:, 0]) * bw, (ph + 2 * EDGE * pw + 2 * extra[:, 1]) * bw, np.degrees(ang)], 1)
     box[lost] = np.nan
     box[:, :4] *= s
     return {"box": box, "cuts": cuts, "seen": len(set(at.tolist())) / n, "covered": float(np.mean(~lost)), "lost": np.flatnonzero(lost).tolist(), "frames": n, "again": attempt}
@@ -407,31 +415,33 @@ def _follow(src: Path, size: tuple[int, int], s: float, detect: Detector, guess:
 
 # --------------------------------------------------------------------------- 4. the blur
 def hide(im: np.ndarray, box: np.ndarray) -> None:
-    """Blur one plate in place: about six colour patches wide, so no digit can be brought back, with soft round edges outside the plate."""
+    """Blur one plate in place: a sharp box, filled from the plate's own colours only, about six patches wide so no digit can be brought back."""
     if not np.isfinite(box).all():
         return
-    cx, cy, bw, bh, ang = box
+    cx, cy, bw, bh, ang = (float(v) for v in box)
     H, W = im.shape[:2]
-    soft = max(2., bh * .09)
     a = np.radians(ang)
-    rx = abs(np.cos(a)) * bw / 2 + abs(np.sin(a)) * bh / 2 + 2 * soft
-    ry = abs(np.sin(a)) * bw / 2 + abs(np.cos(a)) * bh / 2 + 2 * soft
-    x0, x1, y0, y1 = max(0, int(cx - rx)), min(W, int(cx + rx) + 1), max(0, int(cy - ry)), min(H, int(cy + ry) + 1)
-    if x1 - x0 < 4 or y1 - y0 < 4:
+    rx, ry = abs(np.cos(a)) * bw / 2 + abs(np.sin(a)) * bh / 2 + 2, abs(np.sin(a)) * bw / 2 + abs(np.cos(a)) * bh / 2 + 2
+    x0, x1, y0, y1 = max(0, int(cx - rx)), min(W, int(cx + rx) + 2), max(0, int(cy - ry)), min(H, int(cy + ry) + 2)
+    if x1 - x0 < 3 or y1 - y0 < 3:
         return
+    w, h = max(6, round(bw)), max(3, round(bh))
+    # from the plate laid flat (w x h) to the picture
+    m = np.float64([[np.cos(a) * bw / w, -np.sin(a) * bh / h, 0], [np.sin(a) * bw / w, np.cos(a) * bh / h, 0]])
+    m[:, 2] = np.float64([cx, cy]) - m[:, :2] @ np.float64([(w - 1) / 2, (h - 1) / 2]) - (x0, y0)
     roi = im[y0:y1, x0:x1]
-    h, w = roi.shape[:2]
-    tiny = cv2.resize(roi, (max(3, round(7 * w / bw)), max(2, round(2 * h / bh))), interpolation=cv2.INTER_AREA)
-    flat = cv2.GaussianBlur(cv2.resize(tiny, (w, h), interpolation=cv2.INTER_CUBIC), (0, 0), max(1., bh * .18))
+    size = (roi.shape[1], roi.shape[0])
+    flat = cv2.warpAffine(roi, m, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+    tiny = cv2.resize(flat, (6, 2), interpolation=cv2.INTER_AREA)
+    flat = cv2.GaussianBlur(cv2.resize(tiny, (w, h), interpolation=cv2.INTER_LINEAR), (0, 0), max(1., h * .2), borderType=cv2.BORDER_REPLICATE)
+    put = cv2.warpAffine(flat, m, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
     dx, dy = xx - cx, yy - cy
     u, v = np.abs(dx * np.cos(a) + dy * np.sin(a)), np.abs(-dx * np.sin(a) + dy * np.cos(a))
-    r = bh * .18
-    out = np.hypot(np.maximum(u - bw / 2 + r, 0), np.maximum(v - bh / 2 + r, 0)) + np.minimum(np.maximum(u - bw / 2 + r, v - bh / 2 + r), 0) - r
-    m = np.clip(1 - out / soft, 0, 1)
+    k = np.clip(np.minimum(bw / 2 - u, bh / 2 - v) + .5, 0, 1)   # one pixel, so a tilted edge is not a staircase
     if roi.ndim == 3:
-        m = m[..., None]
-    roi[:] = (roi * (1 - m) + flat * m + .5).astype(np.uint8)
+        k = k[..., None]
+    roi[:] = (roi * (1 - k) + put * k + .5).astype(np.uint8)
 
 
 def render(src: Path, out: Path, boxes: list[np.ndarray], probe: dict, on: Callable[[float], None] | None = None) -> None:

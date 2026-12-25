@@ -12,7 +12,7 @@ V=os.environ.get('VID','/mnt/user-data/uploads/Movies/AK Reels/reel_%s.mp4')
 det=P.Detector(HERE/'yolo-v9-t-384-license-plates-end2end.onnx',HERE/'yolo-v9-s-608-license-plates-end2end.onnx')
 cv2.setNumThreads(int(os.environ.get('TH','2')))
 def inside(box,d,n=9):
-    cx,cy,w,h,a=box; a=np.radians(a); X,Y=np.meshgrid(np.linspace(d[0],d[2],n*2),np.linspace(d[1],d[3],n)); X=X-cx;Y=Y-cy
+    cx,cy,w,h,a=box; a=np.radians(a); ix,iy=.07*(d[2]-d[0]),.16*(d[3]-d[1]); X,Y=np.meshgrid(np.linspace(d[0]+ix,d[2]-ix,n*2),np.linspace(d[1]+iy,d[3]-iy,n)); X=X-cx;Y=Y-cy
     return float(np.mean((np.abs(X*np.cos(a)+Y*np.sin(a))<=w/2)&(np.abs(-X*np.sin(a)+Y*np.cos(a))<=h/2)))
 T0=time.time(); MODE=os.environ.get('MODE','both')
 for i in sys.argv[1].split(','):
@@ -30,7 +30,7 @@ for i in sys.argv[1].split(','):
         if k%11: continue
         x=b[k]
         if not np.isfinite(x).all(): continue
-        w=x[2]/(1+2*P.GROW_X)
+        w=x[2]
         for side in (3.2,5.0):
             for d in det.crop(im,x[0],x[1],side*w,1,.5):
                 if abs((d[0]+d[2])/2-x[0])<w and abs((d[1]+d[3])/2-x[1])<w and (d[2]-d[0])>.5*w: cov.append((inside(x,d),k))
