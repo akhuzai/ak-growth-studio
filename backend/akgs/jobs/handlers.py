@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import timedelta
+from pathlib import Path
 
 from .. import activity, backup, policy, settings
 from ..ai.router import BudgetExceeded, budget_status
@@ -719,6 +720,16 @@ def h_publish(ctx: JobContext):
 
 
 # --------------------------------------------------------------------------- health / cost / policy / system
+def _open_failures(db, since) -> int:
+    """Failed uploads that still need a look: not those he has rejected since (the video is gone) or that went up on a later try."""
+    n = 0
+    for p in db.query(PublishItem).filter(PublishItem.status == "failed", PublishItem.created_at >= since):
+        a = db.get(LocalAsset, p.asset_id)
+        later = db.query(PublishItem).filter(PublishItem.asset_id == p.asset_id, PublishItem.id > p.id).count()
+        n += bool(a and Path(a.path).is_file() and not later)
+    return n
+
+
 @handler("health_check")
 def h_health(ctx: JobContext):
     db = ctx.db
@@ -732,7 +743,7 @@ def h_health(ctx: JobContext):
     failed = db.query(CommentAction).filter(CommentAction.status == "failed", CommentAction.executed_at >= since).count()
     if failed >= 10:
         problems.append(f"{failed} failed comment actions in 6h")
-    pf = db.query(PublishItem).filter(PublishItem.status == "failed", PublishItem.created_at >= since).count()
+    pf = _open_failures(db, since)
     if pf:
         problems.append(f"{pf} failed publishing attempt(s)")
     neg = db.query(Comment).filter(Comment.received_at >= utcnow() - timedelta(days=2), Comment.sentiment == "negative").count()

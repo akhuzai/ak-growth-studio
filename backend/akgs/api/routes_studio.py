@@ -291,6 +291,7 @@ def discard(rid: str, body: DiscardBody | None = None, db: Session = Depends(get
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     memory.decide(db, "video", rid, "rejected", features=memory.features_of(side), note=body.reason if body else None)
+    enqueue(db, "health_check", {}, priority=6, dedupe_key="health_check:owner", trigger="owner")      # its failed upload is no problem any more
     if side.get("series") == daily.SERIES:
         enqueue(db, "studio_daily", {}, priority=6, dedupe_key="studio_daily:owner", trigger="owner")
     return _public(side)

@@ -1,5 +1,8 @@
 # Changelog
 
+## Red number for failed uploads (26 Dec 2026, on main, not sent to the Mac yet)
+- A failed upload no longer counts as a problem once he rejected that video or it went up on a later try.
+
 ## Hide the number plate, his own long videos to YouTube (25 Dec 2026)
 - A button above Approve hides the car's number plate in the whole video: a sharp box of the plate's own size, filled from the plate's colours, that moves with the car on every picture. The size is measured per video and per shot. One press brings the plate back; seconds in which no plate was found are named. Approve waits until it is done.
 - A finished long video that waits in Movies/AK Studio/YouTube goes up as it is (8K stays 8K). A file that is still being exported or cut short is refused by its size, its age and its own structure. One file goes up once; an upload that broke off is not repeated until somebody has looked at the channel.
