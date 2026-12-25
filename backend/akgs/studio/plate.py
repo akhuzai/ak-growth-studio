@@ -97,7 +97,7 @@ def main_line(seeds: list[tuple], cuts: list[int], w: int) -> list[tuple]:
     s = np.array(sorted(seeds))
     k, x, y, bw, p = s.T
     shot = np.searchsorted(cuts, k, side="right")
-    gain = p * np.clip(np.sqrt(bw / (.12 * w)), .35, 1.4)
+    gain = p * np.clip(np.sqrt(bw / (.12 * w)), .35, 1.05)
     best, back = gain.copy(), np.full(len(s), -1)
     for j in range(1, len(s)):
         i = np.arange(j)
@@ -299,7 +299,7 @@ def _follow(src: Path, size: tuple[int, int], s: float, detect: Detector, guess:
     still = np.float64([[1, 0, 0], [0, 1, 0]])
     motion, doubt = np.tile(still, (n - 1, 1, 1)), np.full(n - 1, 60.)
     obs: list[tuple] = []
-    todo = np.ones(n, bool)
+    todo, looks, hits = np.ones(n, bool), np.zeros(n, bool), np.zeros(n, bool)
     for attempt in range(3):                                     # again only where the first guess was off or nothing was known
         prev = None
         for k, im in enumerate(frames(src, (w, h))):
@@ -317,10 +317,12 @@ def _follow(src: Path, size: tuple[int, int], s: float, detect: Detector, guess:
                 found = [(d, 1.) for d in detect.crop(im, cx, cy, 6.5 * bw, 0)] if k % LOOK_EVERY == 0 else []
                 if k % FINE_EVERY == 0:
                     found += [(d, 1.5) for d in detect.crop(im, cx, cy, 3.6 * bw, 1)]
+                    looks[k] = True
                 for d, better in found:
                     dw = d[2] - d[0]
                     if _sized(d, w) and .45 < dw / bw < 2.2 and abs((d[0] + d[2]) / 2 - cx) < 1.1 * bw and abs((d[1] + d[3]) / 2 - cy) < .8 * bw:
                         obs.append((k, *d[:4], d[4] * better))
+                        hits[k] |= better > 1 and d[4] >= .35
             if k % 30 == 0:
                 on(min(1., (attempt + k / n) / 2))
         if len(obs) < 3:
@@ -355,6 +357,11 @@ def _follow(src: Path, size: tuple[int, int], s: float, detect: Detector, guess:
         for k in np.flatnonzero(lost & np.isfinite(guess[:, 0])):
             gx, gy, gw = guess[k]
             obs.append((k, gx - gw / 2, gy - gw * .14, gx + gw / 2, gy + gw * .14, .12))
+    for lo, hi in zip([0, *cuts], [*cuts, n]):                   # the exact detector never agrees in this shot: a gauge, a box, a sign - not a plate
+        if looks[lo:hi].sum() >= 6 and hits[lo:hi].sum() < .06 * looks[lo:hi].sum():
+            lost[lo:hi] = True
+    if lost.all():
+        return None
     for last in (False, True):
         # the whole plate, not the half that was found: how far the finds reach from the line, as a share of its width
         keep = (trust > .3) & (np.abs(ox - cx[at]) < .8 * bw[at]) & (np.abs(oy - cy[at]) < .3 * bw[at])
