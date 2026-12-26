@@ -16,7 +16,7 @@ PLAN={
 'tyre':[[z('tyre_a')],[z('tyre_b',1,1,1.12,.5,.45)],[z('tyre_b',1.5,1.1,1),],[z('tyre_a',1.5,1,1.12,.7,.5)],[z('tyre_slick_a',1.5),z('tyre_slick_b',1.5)]],
 'super':[[z('super_a')],[z('super_b',1)],[z('super_b',.5,1.02,1.12)],[z('super_c',1)],[z('super_a',2,1,1.12)]],
 }
-CLIP={'engine':(39,29.0,'PORSCHE GT3 RS|9,000 RPM'),'brakes':(67,24.0,'FERRARI 488|CHALLENGE'),'dct':(95,14.2,'NISSAN GT-R|DUAL CLUTCH'),'v8':(67,16.0,'FERRARI 488|FLAT V8'),'wing':(39,9.0,'PORSCHE GT3 RS|860 KG'),'valves':(39,12.0,'بورش GT3 RS|9000 دورة')}
+CLIP={'engine':(39,29.0,'PORSCHE GT3 RS|9,000 RPM'),'brakes':(67,24.0,'FERRARI 488|CHALLENGE'),'dct':(95,14.2,'NISSAN GT-R|DUAL CLUTCH'),'v8':(67,16.0,'FERRARI 488|FLAT-PLANE V8'),'wing':(39,9.0,'PORSCHE GT3 RS|860 KG'),'valves':(39,12.0,'بورش GT3 RS|9000 دورة')}
 BED={'engine':'eng:39:15','brakes':'fric','rotary':'whir:95','dct':'whir:140','v8':'eng:67:8','wing':'wind','valves':'eng:39:18','diff':'whir:70','tyre':'road','super':'whine'}
 def lc(n,o,d):
     x=np.frombuffer(subprocess.run(['ffmpeg','-v','error','-ss',str(o),'-t',str(d),'-i',R%int(n),'-ac','1','-ar',str(SR),'-f','f32le','-'],capture_output=True).stdout,'<f4');return x
