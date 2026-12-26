@@ -18,3 +18,11 @@ Skills to use (copies, MIT, in kit/skills):
 What is breaking out (vidIQ, 25 Dec 2026, car Shorts on channels under 100K subscribers):
 - "Ranking ..." lists are the strongest format: "RANKING THE BEST DYNO RUNS" 2.4M views on a 2.1K channel, "Ranking the CRAZIEST Exhaust Sounds" 3.1M, "Ranking crazy exhaust pipes" 325K on 1.9K. Then "why exhausts shoot flames" (6M) and "car A vs car B" sound battles (100K+).
 - rank.py makes this format from his own clips (title on top, list 5 to 1 filling in, number 1 last). Make one of the two daily videos a ranking or an "A vs B", each time a new theme and new clips: sounds, launches, night runs, wings, one brand. It is his opinion: never claim measured results.
+
+## 3D Shorts (kit/d3), added 26 Dec 2026: the owner asked for realistic 3D
+Real Blender renders. `uv venv --python 3.13 v && uv pip install --python v/bin/python bpy pillow`; copy kit/d3 to a work folder.
+- `lib.py`, `parts.py`: lights, metals, gears, pistons, valves, tyres. `s_*.py`: one scene file per topic, loops that repeat without a seam. `TEST=0.1,0.5 v/bin/python s_x.py` renders single test frames: always look at them before the full render. About 6 s a frame on 2 cores, so keep each video under about 100 frames.
+- `scripts.py` texts and captions, `vo.py`/`vo2.py` cut the voice file by the line durations that vidIQ returns and check each line with Whisper, `build.py NAME` assembles picture, captions, sound and the 3 s real-car ending, `meta.py` titles and descriptions.
+- Done, do not repeat: fire in the cylinder, glowing brakes, rotary, dual clutch, V8 cranks, rear wing, valve float, differential, contact patch, supercharger, turbo, boxer, V12, planetary gears, clutch, damper, spark plug, electric motor, ABS, oil pump.
+- vidIQ: free account gets +20 credits a day through vidiq_daily_credits_claim (after 03:00 Bahrain). One batch of up to 1,000 characters costs 14, enough for about five 13-16 s scripts.
+- When many finished videos are waiting in the app, only publish: prefer the 3D ones, one Arabic and one English a day, and make nothing new.
