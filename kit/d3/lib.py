@@ -24,7 +24,7 @@ def lights(st,c=(0,0,0),S=1.0,e=1.0):
     area(c+Vector((-2.6,-3.2,3.6))*S,c,2.6*S,420*S*S*e,key);area(c+Vector((3.4,1.4,1.8))*S,c,2.2*S,520*S*S*e,rim,1.0*S)
     area(c+Vector((2.4,-4,-.2))*S,c,1.2*S,70*S*S*e,(1,1,1),4*S);area(c+Vector((-3.2,1.6,.4))*S,c,1*S,260*S*S*e,rim,3.5*S)
     area(c+Vector((0,.6,4.6))*S,c,2.5*S,260*S*S*e,(1,1,1))
-    b=box((30*S,.1,30*S),mt='back');b.location=c+Vector((0,back*S,0))
+    b=box((90*S,.1,60*S),mt='back');b.location=c+Vector((0,back*S,0))
     area(c+Vector((0,back*S-1.2*S,-2*S)),c+Vector((0,back*S,.8*S)),2*S,130*S*S*e,rim)
     if floor is not None:
         f=box((30*S,30*S,.1),mt='floor');f.location=(c.x,c.y,floor-.05)

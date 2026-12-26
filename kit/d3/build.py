@@ -13,13 +13,27 @@ PLAN={
 'wing':[[z('wing_down_a')],[z('wing_down_b')],[z('wing_down_b',1,1.1,1.02,.6,.4)],[z('wing_down_a',1,1.1,1)],[z('wing_down_a',1.5,1,1.12,.4,.4)],[z('wing_drs_a',1),z('wing_drs_b',1.5)]],
 'valves':[[z('valves_ok_b')],[z('valves_ok_a',1)],[z('valves_ok_a',2.5,1.1,1),z('valves_float_a',2)],[z('valves_float_b',1)],[z('valves_float_a',2,1,1.12)]],
 'diff':[[z('diff_straight_a')],[z('diff_turn_a',1,1,1.1)],[z('diff_turn_b',1),z('diff_turn_a',1,1.1,1)],[z('diff_slip_a',1.5,1,1.12,.7,.45)],[z('diff_turn_b',1,1.1,1)]],
-'tyre':[[z('tyre_a')],[z('tyre_b',1,1,1.12,.5,.45)],[z('tyre_b',1.5,1.1,1),],[z('tyre_a',1.5,1,1.12,.7,.5)],[z('tyre_slick_a',1.5),z('tyre_slick_b',1.5)]],
+'tyre':[[z('tyre_a')],[z('tyre_b',1,1,1.12,.5,.45)],[z('tyre_b',1.5,1.1,1),],[z('tyre_a',1.5,1,1.12,.7,.5)],[z('tyre_a_slick',1.5),z('tyre_b_slick',1.5)]],
 'super':[[z('super_a')],[z('super_b',1)],[z('super_b',.5,1.02,1.12)],[z('super_c',1)],[z('super_a',2,1,1.12)]],
 }
+PLAN.update({
+'turbo':[[z('turbo_a')],[z('turbo_b',1,1,1.1)],[z('turbo_c',1,1,1.1)],[z('turbo_a',2,1.02,1.12,.8,.42),z('turbo_b',2,1.1,1)]],
+'boxer':[[z('boxer_b',.8)],[z('boxer_a',.8,1,1.1)],[z('boxer_b',1.5,1.1,1)],[z('boxer_a',2.5,1.1,1)]],
+'v12':[[z('v12_a',.8)],[z('v12_b',.7,1,1.08)],[z('v12_a',1,1.1,1)],[z('v12_b',2.5,1,1.1)]],
+'planet':[[z('planet_hold_a')],[z('planet_hold_b',.7,1,1.08)],[z('planet_hold_a',.8,1.02,1.12,.5,.45)],[z('planet_lock_a',1,1.1,1.02)],[z('planet_hold_b',2),z('planet_hold_a',2.5)]],
+'clutch':[[z('clutch_open_b',1,1.02,1.1)],[z('clutch_open_a',1),z('clutch_open_b',2,1.08,1)],[z('clutch_closed_b',1,1,1.06),z('clutch_closed_a',1.5)],[z('clutch_burn_b',1,1,1.08),z('clutch_burn_a',1,1,1.1)]],
+'damper':[[z('damper_a')],[z('damper_a',1.2,1.02,1.12,.5,.5)],[z('damper_b',1)],[z('damper_a',2.6,1.1,1)]],
+'spark':[[z('spark_b',1,1.02,1.12,.55,.55)],[z('spark_a')],[z('spark_b',.5,1.1,1.02,.55,.55)],[z('spark_a',2,1,1.12,.5,.6),z('spark_b',2,1.02,1.1,.55,.55)]],
+'emotor':[[z('emotor_a')],[z('emotor_b',.8,1,1.08)],[z('emotor_a',1.3,1,1.12,.5,.45)],[z('emotor_b',2),z('emotor_a',3)]],
+'abs':[[z('abs_c',1)],[z('abs_b',1,1,1.1)],[z('abs_a',1,1,1.1,.6,.4)],[z('abs_c',1.5,1,1.08),z('abs_a',2,1.1,1)]],
+'pump':[[z('pump_a')],[z('pump_b',.8)],[z('pump_a',.8,1.02,1.12,.5,.45),z('pump_b',1,1.08,1)],[z('pump_a',2,1.1,1)]],
+})
 CLIP={'engine':(39,29.0,'PORSCHE GT3 RS|9,000 RPM'),'brakes':(67,24.0,'FERRARI 488|CHALLENGE'),'dct':(95,14.2,'NISSAN GT-R|DUAL CLUTCH'),'v8':(67,16.0,'FERRARI 488|FLAT-PLANE V8'),'wing':(39,9.0,'PORSCHE GT3 RS|860 KG'),'valves':(39,12.0,'بورش GT3 RS|9000 دورة')}
+CLIP.update({'turbo':(95,14.4,'NISSAN GT-R|TWIN TURBO'),'boxer':(39,14.0,'PORSCHE GT3 RS|FLAT-SIX'),'v12':(21,16.2,'LAMBORGHINI|REVUELTO V12'),'clutch':(53,3.3,'NISSAN SKYLINE|GT-R R34')})
 BED={'engine':'eng:39:15','brakes':'fric','rotary':'whir:95','dct':'whir:140','v8':'eng:67:8','wing':'wind','valves':'eng:39:18','diff':'whir:70','tyre':'road','super':'whine'}
 def lc(n,o,d):
     x=np.frombuffer(subprocess.run(['ffmpeg','-v','error','-ss',str(o),'-t',str(d),'-i',R%int(n),'-ac','1','-ar',str(SR),'-f','f32le','-'],capture_output=True).stdout,'<f4');return x
+BED.update({'turbo':'whine2','boxer':'eng:39:17','v12':'eng:21:4','planet':'whir:85','clutch':'whir:60','damper':'whir:32','spark':'zap','emotor':'whine','abs':'whir:75','pump':'whir:50'})
 def ts(t):return f"{int(t//3600)}:{int(t%3600//60):02d}:{t%60:05.2f}"
 def noise(n,lo,hi,seed=1):
     x=np.random.default_rng(seed).standard_normal(n);X=np.fft.rfft(x);f=np.fft.rfftfreq(n,1/SR);X*=1/(1+np.exp(-(f-lo)/(lo*.15+1)))/(1+np.exp((f-hi)/(hi*.15)));y=np.fft.irfft(X,n);return y/np.abs(y).max()
@@ -31,6 +45,10 @@ def bed(k,n,cuts):
         f=float(a[0])*(1+.25*t/t[-1]);ph=2*np.pi*np.cumsum(f)/SR;y=sum(np.sin(ph*h+h)/h**1.1 for h in(1,2,3,5,8));y*=(1+.25*np.sin(2*np.pi*3.1*t));return .05*y+.05*noise(n,300,2600)
     if k=='whine':
         f=420+260*np.clip(np.sin(2*np.pi*t/5.5),-.3,1);ph=2*np.pi*np.cumsum(f)/SR;y=np.sin(ph)+.5*np.sin(2*ph+1)+.35*np.sin(3*ph)+.8*np.sin(ph/3);return .055*y+.05*noise(n,150,900)
+    if k=='whine2':
+        f=1500+1500*np.clip(t/t[-1]*1.6,0,1);ph=2*np.pi*np.cumsum(f)/SR;return .022*np.sin(ph)+.012*np.sin(2*ph)+.12*noise(n,300,3000)*(.6+.4*t/t[-1])
+    if k=='zap':
+        g_=(np.floor(t*30)%12<9);y=noise(n,1200,9000)*(np.random.default_rng(3).random(n//40+1).repeat(40)[:n]>.55);y2=np.sign(np.sin(2*np.pi*100*t))*.3;e=np.exp(-((t*2.5)%1)*5);return g_*(.10*y*(.4+e)+.03*y2)+.03*noise(n,60,200,2)
     if k=='wind':return .16*noise(n,120,1300)*(1+.35*np.sin(2*np.pi*.31*t))+.05*noise(n,1500,5000,2)
     if k=='road':return .14*noise(n,60,420)+.05*noise(n,700,2600,2)
     if k=='fric':return .10*noise(n,1800,6000)*(.6+.4*np.sin(2*np.pi*7*t))+.10*noise(n,60,300,2)
